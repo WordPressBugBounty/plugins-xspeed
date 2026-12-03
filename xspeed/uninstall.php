@@ -67,12 +67,23 @@ function xspeed_uninstall_cleanup() {
 				switch_to_blog( $id );
 				wp_unschedule_hook( 'xspeed_oc_reclaim' );
 				wp_unschedule_hook( 'xspeed_oc_generation_drain' );
+				wp_unschedule_hook( 'xspeed_oc_extension_expiry' );
 				restore_current_blog();
 				delete_blog_option( $id, 'xspeed_oc_dropin_synced' );
 				delete_blog_option( $id, 'xspeed_oc_sync_attempts' );
 				delete_blog_option( $id, 'xspeed_oc_sync_target' );
 				delete_blog_option( $id, 'xspeed_oc_sync_last_attempt' );
 				delete_blog_option( $id, 'xspeed_oc_sync_last_error' );
+				// Any site's admin page rewrites the extension list, so every
+				// site can hold these rows.
+				delete_blog_option( $id, 'xspeed_oc_installed' );
+				delete_blog_option( $id, 'xspeed_oc_write_refused' );
+				delete_blog_option( $id, 'xspeed_oc_written_lines' );
+				delete_blog_option( $id, 'xspeed_oc_extensions' );
+				delete_blog_option( $id, 'xspeed_oc_extension_failure' );
+				delete_blog_option( $id, 'xspeed_oc_extension_expires' );
+				delete_blog_option( $id, 'xspeed_oc_flush_log' );
+				delete_blog_option( $id, 'xspeed_oc_eviction_readings' );
 				delete_blog_option( $id, 'xspeed_security_edge_pending' );
 				delete_blog_option( $id, 'xspeed_security_purge_attempt_1_4_3' );
 			}
@@ -98,14 +109,27 @@ function xspeed_uninstall_cleanup() {
 	delete_option( 'xspeed_oc_sync_target' );
 	delete_option( 'xspeed_oc_sync_last_attempt' );
 	delete_option( 'xspeed_oc_sync_last_error' );
+	delete_option( 'xspeed_oc_flush_log' );
+	delete_option( 'xspeed_oc_eviction_readings' );
 	delete_option( 'xspeed_oc_namespace_cleanup' );
 	delete_option( 'xspeed_oc_namespace_cleanup_attempts' );
 	delete_option( 'xspeed_oc_cleanup_queued_1_4_5' );
 	delete_option( 'xspeed_oc_reclaim_queued_1_4_6' );
 	delete_option( 'xspeed_oc_reclaim' );
 	delete_option( 'xspeed_oc_generation_drain' );
+	delete_option( 'xspeed_oc_installed' );
+	delete_option( 'xspeed_oc_write_refused' );
+	delete_option( 'xspeed_oc_written_lines' );
+	delete_option( 'xspeed_oc_extensions' );
+	delete_option( 'xspeed_oc_extension_failure' );
+	delete_option( 'xspeed_oc_extension_expires' );
+	if ( defined( 'WP_CONTENT_DIR' ) && file_exists( WP_CONTENT_DIR . '/xspeed-object-cache-extensions.php' ) ) {
+		wp_delete_file( WP_CONTENT_DIR . '/xspeed-object-cache-extensions.php' );
+	}
+	delete_option( 'xspeed_oc_config_written' );
 	wp_unschedule_hook( 'xspeed_oc_reclaim' );
 	wp_unschedule_hook( 'xspeed_oc_generation_drain' );
+	wp_unschedule_hook( 'xspeed_oc_extension_expiry' );
 	delete_option( 'xspeed_last_mobile_separate' );
 	delete_option( 'xspeed_home_cache_verdict' );
 	delete_option( 'xspeed_last_tablet_split' );
@@ -115,6 +139,9 @@ function xspeed_uninstall_cleanup() {
 	// admin who ever confirmed they pasted the server rules has one.
 	if ( function_exists( 'delete_metadata' ) ) {
 		delete_metadata( 'user', 0, 'xspeed_nginx_rules_copied', '', true );
+		// Each admin's Hub link. With it gone a reinstall starts detached, so
+		// no old link keeps a restored grant key usable.
+		delete_metadata( 'user', 0, 'xspeed_hub_link', '', true );
 	}
 	delete_option( 'xspeed_redirect_to_onboarding' );
 	delete_option( 'xspeed_preloader_firewall_block' );
@@ -163,6 +190,25 @@ function xspeed_uninstall_cleanup() {
 			wp_clear_scheduled_hook( 'xspeed_tpa_fetch' );
 			wp_clear_scheduled_hook( 'xspeed_tpa_refresh' );
 			wp_clear_scheduled_hook( 'xspeed_tpa_refresh', array( 'followup' ) );
+			// The Hub's grant-signing key and attached flag are kept per site.
+			// Left behind, a reinstall could report Hub installs as allowed
+			// with the old key before any new attach (#958 review).
+			delete_option( 'xspeed_hub_grant_key' );
+			delete_option( 'xspeed_hub_grant_key_owner' );
+			delete_option( 'xspeed_hub_site_attached' );
+			delete_option( 'xspeed_hub_links_per_blog' );
+			// On multisite each site keeps its admins' Hub links under its own
+			// table prefix (Mcp_Hub::link_key()).
+			global $wpdb;
+			if ( is_multisite() && function_exists( 'delete_metadata' ) && is_object( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' ) ) {
+				delete_metadata( 'user', 0, $wpdb->get_blog_prefix() . 'xspeed_hub_link', '', true );
+			}
+			// The site's own plugin management request: its keypair and
+			// nonce, kept per site (xspeed-hub#732).
+			delete_option( 'xspeed_hub_pm_request' );
+			delete_option( 'xspeed_hub_pm_daily_checked' );
+			wp_clear_scheduled_hook( 'xspeed_hub_pm_request' );
+			wp_clear_scheduled_hook( 'xspeed_hub_pm_request_daily' );
 		}
 	);
 	// Device_Check's notes of pages that ask for the device, and their check.
@@ -171,14 +217,13 @@ function xspeed_uninstall_cleanup() {
 
 	global $wpdb;
 
-	// Hit counters and the Hub attachment flag — ours, and simply never named
-	// here before. xspeed_hit_buffer is BOTH an option and a transient of the
-	// same name (Hit_Counter uses one string for the memory buffer and the
-	// durable counter), so both stores need clearing.
+	// Hit counters — ours, and simply never named here before.
+	// xspeed_hit_buffer is BOTH an option and a transient of the same name
+	// (Hit_Counter uses one string for the memory buffer and the durable
+	// counter), so both stores need clearing.
 	delete_option( 'xspeed_hit_buffer' );
 	delete_transient( 'xspeed_hit_buffer' );
 	delete_option( 'xspeed_hit_daily' );
-	delete_option( 'xspeed_hub_site_attached' );
 	// A finished scan's id waiting to be sent to the Hub, and its event.
 	delete_option( 'xspeed_hub_scan_notice' );
 	wp_clear_scheduled_hook( 'xspeed_hub_scan_notice' );
@@ -240,6 +285,21 @@ function xspeed_uninstall_cleanup() {
 	);
 	foreach ( (array) $wpins_rows as $wpins_row ) {
 		delete_option( $wpins_row );
+	}
+
+	// Licence command rows (#954): the per-licence recheck slot and the
+	// claimed one-time grants. Plain options named by an id or a hash, so
+	// only a prefix sweep finds them.
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- options API has no prefix delete; uninstall only.
+	$licence_rows = $wpdb->get_col(
+		$wpdb->prepare(
+			"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+			$wpdb->esc_like( 'xspeed_licence_recheck_' ) . '%',
+			$wpdb->esc_like( 'xspeed_pgrant_' ) . '%'
+		)
+	);
+	foreach ( (array) $licence_rows as $licence_row ) {
+		delete_option( $licence_row );
 	}
 
 	// Per-URL write-hold records. One transient per held URL, named by a

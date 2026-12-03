@@ -309,11 +309,16 @@ body.xspeed-page.xspeed-dark #wpbody-content {
     color: #fafafa;
   }
 
-  #xspeed-app input:focus,
+  /* One focus look for every field, DESIGN.md §10: the border turns
+     --focus-ring and a 1px ring of the same colour sits on it, 2px in all.
+     Specific enough to beat WordPress's forms.css (`0 0 0 1px #2271b1` and
+     a transparent 2px outline), and no field may add its own `focus:ring-*`
+     on top: a 2px ring over the 1px border drew a 3px band. */
+  #xspeed-app input:not([type=checkbox]):not([type=radio]):not([type=range]):focus,
   #xspeed-app select:focus,
   #xspeed-app textarea:focus {
-    border-color: var(--primary);
-    box-shadow: none;
+    border-color: var(--focus-ring);
+    box-shadow: 0 0 0 1px var(--focus-ring);
     outline: none;
   }
 
@@ -537,4 +542,57 @@ body.xspeed-page.xspeed-dark #wpbody-content {
     margin: 0;
     max-width: 100%;
   }
+}
+
+/* Walkthrough video card (DESIGN.md §24.59). The layout follows the CARD's
+   width, not the viewport's: on the plugin Overview the card is ~780px wide at
+   a 1280px screen, so viewport breakpoints picked the wide layout and squeezed
+   the chapters. The #962 design's breakpoints, except that the poster moves
+   beside the chapters only at 1140px, where they fit three across; before
+   that, two-across chapters ran taller than the poster and left gaps. */
+#xspeed-app .walkthrough { container: walkthrough / inline-size; }
+#xspeed-app .walkthrough-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "poster" "intro" "chapters";
+  gap: 16px 24px;
+  padding: 18px;
+}
+#xspeed-app .walkthrough-poster { grid-area: poster; }
+#xspeed-app .walkthrough-intro { grid-area: intro; }
+/*
+ * Top bar (N6). The bar's width, not the window's, decides what fits: the
+ * WordPress menu and the xSpeed sidebar take about 400 px of a tablet's
+ * window, so viewport breakpoints let the buttons run out of the bar from
+ * 780 to 1040 px and the back link run under Search on phones. Labels go
+ * first, then the status chips; every remaining control stays reachable.
+ */
+#xspeed-app .xspeed-topbar { container-type: inline-size; }
+@container (max-width: 860px) {
+  #xspeed-app .xspeed-topbar .xspeed-topbar-label { display: none; }
+}
+@container (max-width: 720px) {
+  #xspeed-app .xspeed-topbar .xspeed-topbar-chips { display: none; }
+}
+#xspeed-app .walkthrough-chapters-box { grid-area: chapters; container-type: inline-size; min-width: 0; }
+#xspeed-app .walkthrough-chapters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+@container (min-width: 430px) {
+  #xspeed-app .walkthrough-chapters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (min-width: 720px) {
+  #xspeed-app .walkthrough-chapters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container walkthrough (min-width: 560px) {
+  #xspeed-app .walkthrough-grid {
+    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-areas: "poster intro" "chapters chapters";
+  }
+}
+@container walkthrough (min-width: 1140px) {
+  #xspeed-app .walkthrough-grid {
+    grid-template-columns: clamp(340px, 30%, 400px) minmax(0, 1fr);
+    grid-template-areas: "poster intro" "poster chapters";
+    grid-template-rows: auto 1fr;
+  }
+  #xspeed-app .walkthrough-chapters { height: 100%; grid-auto-rows: 1fr; }
 }

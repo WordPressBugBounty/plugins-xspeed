@@ -69,6 +69,11 @@ class Minifier {
 		// owned by XSpeed\Modules\Minify\MinifyModule. We read through
 		// Settings_Manager so schema-validated values are returned even
 		// if the option was hand-edited.
+		// Every hook below needs one of these on. MinifyModule lists them
+		// in PLAIN_FIELDS.
+		if ( Settings_Manager::plain_fields_empty( 'minify', array_keys( \XSpeed\Modules\Minify\MinifyModule::PLAIN_FIELDS ) ) ) {
+			return;
+		}
 		$opts = Settings_Manager::get( 'minify' );
 
 		if ( ! empty( $opts['minify_css'] ) ) {
@@ -495,6 +500,10 @@ class Minifier {
 			return $src;
 		}
 
+		// A purge can leave this file behind a dropped manifest. Its mtime is
+		// all Cache_GC has to go on once no local page references it.
+		if ( ! Asset_Combiner::mark_in_use( self::cache_path( $key, $type ) ) ) { return $src; }
+
 		// Return a URL to the cached file. Built from known constants — never
 		// from str_replace on a filesystem path (which would assume the FS
 		// layout mirrors the URL layout).
@@ -580,10 +589,12 @@ class Minifier {
 		}
 		$key    = md5( $minified );
 		$target = self::cache_path( $key, $type );
-		if ( file_exists( $target ) ) {
+		// Checked by content, not presence: a purge can keep this file now, and
+		// the rebuild it forces is the chance to replace a damaged copy.
+		if ( file_exists( $target ) && md5_file( $target ) === $key ) {
 			return $key;
 		}
-		return Asset_Manifest::write_atomic( $target, $minified ) ? $key : false;
+		return Asset_Combiner::publish_asset( $target, $minified ) ? $key : false;
 	}
 
 	/**
@@ -926,23 +937,23 @@ class Minifier {
 	}
 
 	/**
-	 * Delete every minified and combined asset, network-wide.
+	 * Invalidate every blog's asset manifests while keeping generated files.
 	 *
-	 * Output files are named by content, so an ordinary purge has no reason
-	 * to delete them: a page rendered after it links the same names. Only a
-	 * network purge, an update, an explicit assets purge and deactivation
-	 * come here. Deleting is still a race against renders in flight, which
-	 * may already hold the names of files about to vanish; the purge stamp
-	 * bumped here lets the page cache refuse to store those renders.
+	 * A render can hold an output URL before a purge starts, or publish a page
+	 * after the HTML sweep. Deleting its output would break that page even on
+	 * a site with no edge. Content-addressed files stay available; Cache_GC
+	 * collects old outputs after checking their references. The purge stamp
+	 * makes subsequent renders rebuild sources against the current generation.
 	 *
-	 * @return int Files removed. Most callers are `add_action` callbacks and
-	 *             ignore it; `wp xspeed purge` reports it as a line item.
+	 * @param bool|null $complete Receives whether every invalidation write completed.
+	 * @return int Confirmed manifest removals.
 	 */
-	public static function purge_minified() {
-		$removed = self::rmtree_files( self::min_dir() );
-		if ( $removed > 0 ) {
-			self::bump_purge_stamp();
-		}
+	public static function purge_minified( ?bool &$complete = null ) {
+		$complete = true;
+		$dir     = Asset_Manifest::root();
+		$removed = self::rmtree_files( $dir, $complete );
+		$stamped = self::bump_purge_stamp();
+		$complete = $complete && $stamped;
 		return $removed;
 	}
 
@@ -955,41 +966,84 @@ class Minifier {
 	 * file it links. Outputs nothing links any more are left to Cache_GC.
 	 *
 	 * @param int $blog_id Blog whose manifests to drop.
+	 * @param bool|null $complete Receives whether every manifest was removed.
 	 * @return int Manifests removed.
 	 */
-	public static function purge_manifests( int $blog_id ): int {
+	public static function purge_manifests( int $blog_id, ?bool &$complete = null ): int {
+		$complete = true;
 		$dir     = Asset_Manifest::dir( $blog_id );
-		$removed = self::rmtree_files( $dir );
+		$removed = self::rmtree_files( $dir, $complete );
 		@rmdir( $dir ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- best-effort cleanup of our own cache subdir; WP_Filesystem is unavailable on the frontend purge path.
+		$stamped = self::bump_purge_stamp( $blog_id );
+		$complete = $complete && $stamped;
 		return $removed;
 	}
 
+	/**
+	 * Change the purge stamp before an assets purge sweeps any page.
+	 *
+	 * A render that read the old stamp then cannot store its page once the
+	 * sweep has passed its URL: the write-time check sees the new stamp. The
+	 * manifest removal bumps the stamp again afterwards.
+	 *
+	 * @param bool $network Invalidate every blog, not only the current one.
+	 * @return bool Whether the stamp was written.
+	 */
+	public static function open_invalidation( bool $network ): bool {
+		return self::bump_purge_stamp( is_multisite() && ! $network ? Asset_Manifest::blog_id() : null );
+	}
+
 	/** File holding the purge stamp. Network-wide, like min/ itself. */
-	public static function purge_stamp_path(): string {
-		return rtrim( (string) XSPEED_CACHE_DIR, '/' ) . '/min-purge.stamp';
+	public static function purge_stamp_path( ?int $blog_id = null ): string {
+		return rtrim( (string) XSPEED_CACHE_DIR, '/' ) . '/min-purge' . ( null === $blog_id ? '' : '-' . $blog_id ) . '.stamp';
 	}
 
 	/**
-	 * Token that changes every time purge_minified() deletes something.
+	 * Token that changes on every explicit network-wide asset invalidation.
 	 *
 	 * The page cache reads it when a render starts and again before storing
-	 * the page. A different value means files the page may link were deleted
+	 * the page. A different value means its manifest generation was invalidated
 	 * in between, so the page is served but not cached.
 	 *
-	 * @return string '' when no purge has ever deleted anything.
+	 * @return string '' when no asset invalidation has run.
 	 */
 	public static function purge_stamp(): string {
 		$stamp = @file_get_contents( self::purge_stamp_path() ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- absent until the first purge; tiny cache sidecar read on the front end, where WP_Filesystem is unavailable.
-		return is_string( $stamp ) ? trim( $stamp ) : '';
+		$site = @file_get_contents( self::purge_stamp_path( Asset_Manifest::blog_id() ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- a missing site stamp means no site-scoped purge yet.
+		$stamp = is_string( $stamp ) ? trim( $stamp ) : '';
+		return is_string( $site ) ? $stamp . ':' . trim( $site ) : $stamp;
+	}
+
+	/**
+	 * Whether a retained bundle still needs rebuilding for this purge.
+	 *
+	 * Liveness touches cannot acknowledge a successful publication. The
+	 * receipt survives requests and workers; a missing or unreadable receipt
+	 * retries safely. Capture the generation before building so a purge
+	 * during publication cannot be acknowledged by that older build.
+	 */
+	public static function predates_purge( string $file, ?string $generation = null ): bool {
+		$generation = $generation ?? self::purge_stamp();
+		if ( '' === $generation || ! file_exists( $file ) ) {
+			return false;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- frontend cache metadata; WP_Filesystem needs admin context.
+		$receipt = @file_get_contents( $file . '.generation' ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- missing receipt means rebuild.
+		return $generation !== $receipt;
+	}
+
+	/** Acknowledge only a successful atomic output publication. */
+	public static function record_rebuild( string $file, string $generation ): bool {
+		return '' === $generation || Asset_Manifest::write_atomic( $file . '.generation', $generation );
 	}
 
 	/** Replace the purge stamp with a new random token. */
-	private static function bump_purge_stamp(): void {
-		$path = self::purge_stamp_path();
+	private static function bump_purge_stamp( ?int $blog_id = null ): bool {
+		$path = self::purge_stamp_path( $blog_id );
 		if ( ! is_dir( dirname( $path ) ) ) {
-			return;
+			return true; // No cache tree exists yet.
 		}
-		Asset_Manifest::write_atomic( $path, bin2hex( random_bytes( 8 ) ) );
+		return Asset_Manifest::write_atomic( $path, bin2hex( random_bytes( 8 ) ) );
 	}
 
 	/**
@@ -1000,19 +1054,35 @@ class Minifier {
 	 * combined-<hash>.css the regenerated page no longer referenced.
 	 * (FBS-83114 / FBS-83116)
 	 */
-	private static function rmtree_files( string $dir ): int {
-		if ( ! is_dir( $dir ) ) {
+	private static function rmtree_files( string $dir, bool &$complete ): int {
+		$parent = $dir;
+		while ( true ) {
+			clearstatcache( true, $parent );
+			if ( is_dir( $parent ) && '/' === DIRECTORY_SEPARATOR && ! is_executable( $parent ) ) {
+				$complete = false;
+				return 0;
+			}
+			$next = dirname( $parent );
+			if ( $next === $parent ) { break; }
+			$parent = $next;
+		}
+		if ( ! is_dir( $dir ) ) { return 0; }
+		$removed = 0;
+		$paths = glob( $dir . '/*' );
+		if ( false === $paths || ! is_readable( $dir ) || ( '/' === DIRECTORY_SEPARATOR && ! is_executable( $dir ) ) ) {
+			$complete = false;
 			return 0;
 		}
-		$removed = 0;
-		foreach ( (array) glob( $dir . '/*' ) as $path ) {
+		foreach ( $paths as $path ) {
 			if ( is_dir( $path ) ) {
-				$removed += self::rmtree_files( $path );
+				$removed += self::rmtree_files( $path, $complete );
 				@rmdir( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- best-effort cleanup of our own cache subdir; WP_Filesystem is unavailable on the frontend purge path.
 				continue;
 			}
 			wp_delete_file( $path );
-			++$removed;
+			clearstatcache( true, $path );
+			if ( file_exists( $path ) || is_link( $path ) ) { $complete = false; }
+			else { ++$removed; }
 		}
 		return $removed;
 	}

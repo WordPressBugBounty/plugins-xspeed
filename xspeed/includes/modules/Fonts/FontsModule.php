@@ -38,6 +38,13 @@ final class FontsModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.1.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'font_display_swap' => true,
+		'async_google_css'  => false,
+		'preload_fonts'     => array(),
+	);
+
 	public function ui_metadata(): array {
 		return array(
 			'label'       => __( 'Fonts', 'xspeed' ),
@@ -169,6 +176,9 @@ final class FontsModule extends Module {
 			return;
 		}
 
+		if ( $this->plain_fields_empty( array_keys( self::PLAIN_FIELDS ) ) ) {
+			return;
+		}
 		$opts = $this->get_settings();
 
 		if ( ! empty( $opts['font_display_swap'] ) ) {

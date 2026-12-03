@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { LAYER_Z, useLayer } from './layers';
 import { AlertTriangle, FileStack } from 'lucide-react';
 import { Toggle } from './Toggle';
 import { dropinNotice, type DropinState } from './dropinNotice';
@@ -76,6 +77,7 @@ export function CacheSwitch({
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const confirming = coords !== null;
+  const isTop = useLayer(confirming);
   // Null whenever there is nothing to say before enabling, which is also
   // what makes the toggle immediate.
   const notice = dropinNotice(dropin);
@@ -125,7 +127,7 @@ export function CacheSwitch({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCoords(null);
+      if (e.key === 'Escape' && isTop()) setCoords(null);
     };
     const onScroll = () => setCoords(null);
     document.addEventListener('mousedown', onDown);
@@ -192,7 +194,7 @@ export function CacheSwitch({
             ref={panelRef}
             role="alertdialog"
             aria-labelledby={titleId}
-            style={{ position: 'fixed', top: coords!.top, right: coords!.right, zIndex: 60 }}
+            style={{ position: 'fixed', top: coords!.top, right: coords!.right, zIndex: LAYER_Z.floating }}
             className={`w-[min(19rem,calc(100vw-2rem))] rounded-md border shadow-md p-3 ${
               installing
                 ? 'border-line bg-info-tint'

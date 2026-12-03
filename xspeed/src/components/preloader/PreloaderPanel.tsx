@@ -6,6 +6,7 @@ import { Callout } from '../Callout';
 import { SaveSpinner } from '../SaveIndicator';
 import { api } from '../../api/client';
 import { reconcileSaved } from '../reconcileSaved';
+import { changedFields, seedSettings, trackSave, useInflightAnswers, useSaveOnLeave } from '../inflightSaves';
 import { useVisibleFields } from '../fieldVisibility';
 import type { SchemaField, PreloaderState } from '../../types';
 import type { PanelProps } from '../customPanels';
@@ -16,7 +17,7 @@ import type { SettingOrigin } from '../../types';
 const POLL_INTERVAL_MS = 4000;
 
 export function PreloaderPanel({ module, onSaved }: PanelProps) {
-  const [settings, setSettings] = useState<Record<string, unknown>>(module.settings);
+  const [settings, setSettings] = useState<Record<string, unknown>>(() => seedSettings(module.slug, module.settings));
   const [state, setState] = useState<PreloaderState | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -27,8 +28,28 @@ export function PreloaderPanel({ module, onSaved }: PanelProps) {
   const [actioning, setActioning] = useState<null | 'start' | 'stop'>(null);
   const debounceRef = useRef<number | null>(null);
   const initial = useRef(true);
-  const lastApplied = useRef<string>(JSON.stringify(module.settings));
+  const lastApplied = useRef<string>(JSON.stringify(seedSettings(module.slug, module.settings)));
   useResolvedSettings(module, setSettings, lastApplied);
+  // A save of this module still answering from a screen just left (R13).
+  const saveOwner = useRef({}).current;
+  const moduleRef = useRef(module);
+  moduleRef.current = module;
+  useInflightAnswers(module.slug, saveOwner, () => moduleRef.current.settings, setSettings, lastApplied);
+  // A change still waiting for its debounce is sent when the screen goes
+  // away; leaving within 0.6 s dropped it (R13).
+  const pendingSave = useRef<Record<string, unknown> | null>(null);
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+  useSaveOnLeave({
+    slug: module.slug,
+    owner: saveOwner,
+    label: module.label,
+    pending: pendingSave,
+    timer: debounceRef,
+    baseline: lastApplied,
+    onSaved: onSavedRef,
+    send: (slug, patch) => api.flushModuleSettings(slug, patch),
+  });
   // Live mirror so the save response reconciles against current edits, not
   // the snapshot it was sent with (prevents mid-flight keystroke loss).
   const settingsRef = useRef(settings);
@@ -63,9 +84,12 @@ export function PreloaderPanel({ module, onSaved }: PanelProps) {
       return;
     }
     const serialized = JSON.stringify(settings);
+    pendingSave.current = null;
     if (serialized === lastApplied.current) return;
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    pendingSave.current = settings;
     debounceRef.current = window.setTimeout(async () => {
+      pendingSave.current = null;
       setSaving(true);
       setSaveError(null);
       // Clear the PANEL error too, not just the save-scoped one. Without this
@@ -78,7 +102,9 @@ export function PreloaderPanel({ module, onSaved }: PanelProps) {
       setError(null);
       const sent = settings;
       try {
-        const saved = await api.updateModuleSettings<Record<string, unknown>>(module.slug, sent);
+        // Only what changed since the last save (R13); reconciled against the whole row.
+        const patch = changedFields(sent, lastApplied.current);
+        const saved = await trackSave(module.slug, patch, saveOwner, api.updateModuleSettings<Record<string, unknown>>(module.slug, patch));
         const { next, dirty } = reconcileSaved(sent, saved, settingsRef.current);
         setSettings(next);
         lastApplied.current = dirty ? '' : JSON.stringify(next);

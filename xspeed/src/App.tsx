@@ -30,10 +30,11 @@ import { requestFieldScroll } from './components/scrollToField';
 import { splitFocus } from './components/deepLink';
 import { setSuggestion } from './components/fieldSuggestion';
 import { parseRoute, buildHash, type Route } from './components/nav';
-import { groupById, groupIdForSlug } from './components/sidebarGroups';
+import { adoptModuleGroups, groupById, groupIdForSlug } from './components/sidebarGroups';
 import { mergeProModules } from './upsell/mergeProModules';
 import { useTier } from './upsell/useTier';
 import { api } from './api/client';
+import { SAVE_FAILED_EVENT } from './components/inflightSaves';
 import { useTheme } from './hooks/useTheme';
 import type { Settings, Stats, ModuleDescriptor } from './types';
 
@@ -70,6 +71,7 @@ export function App() {
 
   const modules: ModuleDescriptor[] = useMemo(() => {
     const base = mergeProModules(baseModules, tier);
+    adoptModuleGroups(base);
     return base.map((m) =>
       moduleWithSettingsOverride(m, settingsOverrides[m.slug])
     );
@@ -291,6 +293,26 @@ export function App() {
       toastTimer.current = null;
     }, ms);
   }, []);
+  // A save sent as a settings screen was left failed. That screen is gone,
+  // so the message shows on this one; it went unnoticed before (R13).
+  useEffect(() => {
+    const onFailed = (event: Event) => {
+      const label = (event as CustomEvent<{ label?: string }>).detail?.label ?? '';
+      showToast(
+        label
+          ? sprintf(
+              /* translators: %s: name of the settings screen, e.g. "CSS & JavaScript". */
+              __('Your last change to %s was not saved. Open it again and redo the change.'),
+              label
+            )
+          : __('Your last settings change was not saved. Open the screen again and redo the change.'),
+        10000,
+        true
+      );
+    };
+    window.addEventListener(SAVE_FAILED_EVENT, onFailed);
+    return () => window.removeEventListener(SAVE_FAILED_EVENT, onFailed);
+  }, [showToast]);
   useEffect(() => {
     mountedRef.current = true;
     return () => {

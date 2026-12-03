@@ -37,6 +37,21 @@ abstract class Module {
 	public const MANAGED_SETTINGS = true;
 
 	/**
+	 * Fields Settings_Manager::plain_field() may answer from the stored row
+	 * alone, without the module's read plan: field => its schema default.
+	 *
+	 * Only a `bool` field (default true or false) or a `list` field (default
+	 * an empty array) whose spec names no constant, gate or global, and
+	 * which preserved_keys() does not list. A `bool` whose default is worked
+	 * out at run time is listed with null, and only a stored value answers
+	 * for it. SettingsPlainFieldsTest checks every Free module's list
+	 * against its schema.
+	 *
+	 * @var array<string,bool|array|null>
+	 */
+	public const PLAIN_FIELDS = array();
+
+	/**
 	 * Other module slugs this module needs at boot. Resolved by
 	 * Module_Registry via topological sort; missing deps fail loudly.
 	 *
@@ -104,6 +119,18 @@ abstract class Module {
 	 * @return string[]
 	 */
 	public function preserved_keys(): array {
+		return array();
+	}
+
+	/**
+	 * Preserved keys a settings write keeps from what is stored and never
+	 * takes from its input. For values only the module itself may set, such
+	 * as a connection's token, scopes and owner: a settings profile import
+	 * carried them in, removed the owner and widened the scopes. (#1081)
+	 *
+	 * @return string[] A subset of preserved_keys().
+	 */
+	public function stored_only_keys(): array {
 		return array();
 	}
 
@@ -312,7 +339,9 @@ abstract class Module {
 		// - inspect: a value the schema rejects is refused by name. (#464)
 		// - module: this module's own settings_refusal(), such as Object
 		//   Cache testing a changed Redis login. (#700)
-		$saved = $this->save_checked_settings( is_array( $params ) ? $params : array(), array( 'license', 'blocked', 'constant', 'managed', 'inspect', 'module' ) );
+		// - network: on multisite, settings written into files every site
+		//   reads need a network administrator. (#1081)
+		$saved = $this->save_checked_settings( is_array( $params ) ? $params : array(), array( 'license', 'network', 'blocked', 'constant', 'managed', 'inspect', 'module' ) );
 		if ( is_wp_error( $saved ) ) {
 			return $saved;
 		}
@@ -369,7 +398,17 @@ abstract class Module {
 		if ( 'module_refused' === $code && ( $data['error'] ?? null ) instanceof \WP_Error ) {
 			return $data['error'];
 		}
-		if ( 'license_locked' === $code ) {
+		if ( 'network_shared' === $code ) {
+			return new \WP_Error(
+				'xspeed_network_admin_required',
+				__( 'On a multisite network these settings are written into files every site reads, so only a network administrator can change them. Nothing was changed.', 'xspeed' ),
+				array(
+					'status'       => 403,
+					'capabilities' => array( 'manage_network_options' ),
+				)
+			);
+		}
+				if ( 'license_locked' === $code ) {
 			return new \WP_Error(
 				'xspeed_license_required',
 				sprintf(
@@ -510,6 +549,9 @@ abstract class Module {
 	 * @param array<string,mixed> $spec The field's schema.
 	 */
 	private static function allowed_values( array $spec ): string {
+		if ( ! empty( $spec['raw'] ) ) {
+			return __( 'text on one line, with no tabs or other control characters, so it can be written to wp-config.php as typed', 'xspeed' );
+		}
 		switch ( $spec['type'] ?? '' ) {
 			case 'enum':
 				/* translators: %s: comma-separated option values. */
@@ -782,6 +824,10 @@ abstract class Module {
 	 * names every action, plus '' for a call with no action. See
 	 * Mcp_Tools::RISK_LEVELS.
 	 *
+	 * A synopsis option may set 'mcp_name' to be published under another
+	 * name in its MCP tool: `site` and `workspace` are kept by the Hub
+	 * (Mcp_Tools::RESERVED_ARGUMENT_NAMES).
+	 *
 	 * @return array[]
 	 */
 	public function cli_commands(): array {
@@ -901,6 +947,18 @@ abstract class Module {
 			return $default;
 		}
 		return $stored[ $key ];
+	}
+
+	/**
+	 * Whether every field in $keys reads empty in get_settings(), told
+	 * without building the read plan (Settings_Manager::plain_field()).
+	 * An init boot that registers nothing while they are all off returns
+	 * on true; false means read get_settings() as before.
+	 *
+	 * @param string[] $keys PLAIN_FIELDS field keys.
+	 */
+	final protected function plain_fields_empty( array $keys ): bool {
+		return Settings_Manager::plain_fields_empty( static::SLUG, $keys );
 	}
 
 	final public function get_settings(): array {

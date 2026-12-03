@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
+import { LAYER_Z, useLayer } from './layers';
 
 /**
  * Click-to-open info popover for a field label (DESIGN.md §24.7). A small
@@ -19,6 +20,7 @@ export function InfoPopover({ title, body }: { title?: string; body: string }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const labelId = useId();
   const open = coords !== null;
+  const isTop = useLayer(open);
 
   const place = () => {
     const el = triggerRef.current;
@@ -58,7 +60,10 @@ export function InfoPopover({ title, body }: { title?: string; body: string }) {
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setCoords(null);
+      if (e.key === 'Escape' && isTop()) {
+        setCoords(null);
+        triggerRef.current?.focus();
+      }
     };
     const onScroll = () => setCoords(null);
     document.addEventListener('mousedown', onDown);
@@ -97,7 +102,8 @@ export function InfoPopover({ title, body }: { title?: string; body: string }) {
               top: coords!.top,
               left: coords!.left,
               maxHeight: coords!.maxHeight,
-              zIndex: 60,
+              // Above a dialog it may be opened from (§24.66).
+              zIndex: LAYER_Z.floating,
             }}
             className="w-[min(20rem,calc(100vw-2rem))] overflow-y-auto rounded-md bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 shadow-md p-3"
           >

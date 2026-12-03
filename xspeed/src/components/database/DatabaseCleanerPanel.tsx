@@ -8,9 +8,10 @@ import { SaveSpinner } from '../SaveIndicator';
 import { ProTeaser } from '../../upsell/ProTeaser';
 import { api } from '../../api/client';
 import { reconcileSaved } from '../reconcileSaved';
+import { changedFields, seedSettings, trackSave, useInflightAnswers, useSaveOnLeave } from '../inflightSaves';
 import type { SchemaField } from '../../types';
 import type { PanelProps } from '../customPanels';
-import { renderField } from '../ModulePanel';
+import { renderField, settingControlClass, settingLabelClass, settingRowClass } from '../ModulePanel';
 import { HeldBySetting } from '../DefinedInConfig';
 import type { SettingOrigin } from '../../types';
 import { __, sprintf } from '../../i18n';
@@ -33,7 +34,7 @@ interface CleanResponse {
 }
 
 export function DatabaseCleanerPanel({ module, onSaved }: PanelProps) {
-  const [settings, setSettings] = useState<Record<string, unknown>>(module.settings);
+  const [settings, setSettings] = useState<Record<string, unknown>>(() => seedSettings(module.slug, module.settings));
   const [scan, setScan] = useState<Record<string, ScanRow> | null>(null);
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -48,8 +49,28 @@ export function DatabaseCleanerPanel({ module, onSaved }: PanelProps) {
   const [saving, setSaving] = useState(false);
   const debounceRef = useRef<number | null>(null);
   const initial = useRef(true);
-  const lastApplied = useRef<string>(JSON.stringify(module.settings));
+  const lastApplied = useRef<string>(JSON.stringify(seedSettings(module.slug, module.settings)));
   useResolvedSettings(module, setSettings, lastApplied);
+  // A save of this module still answering from a screen just left (R13).
+  const saveOwner = useRef({}).current;
+  const moduleRef = useRef(module);
+  moduleRef.current = module;
+  useInflightAnswers(module.slug, saveOwner, () => moduleRef.current.settings, setSettings, lastApplied);
+  // A change still waiting for its debounce is sent when the screen goes
+  // away; leaving within 0.6 s dropped it (R13).
+  const pendingSave = useRef<Record<string, unknown> | null>(null);
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
+  useSaveOnLeave({
+    slug: module.slug,
+    owner: saveOwner,
+    label: module.label,
+    pending: pendingSave,
+    timer: debounceRef,
+    baseline: lastApplied,
+    onSaved: onSavedRef,
+    send: (slug, patch) => api.flushModuleSettings(slug, patch),
+  });
   // Live mirror so the save response reconciles against current edits, not
   // the snapshot it was sent with (prevents mid-flight keystroke loss).
   const settingsRef = useRef(settings);
@@ -79,9 +100,12 @@ export function DatabaseCleanerPanel({ module, onSaved }: PanelProps) {
       return;
     }
     const serialized = JSON.stringify(settings);
+    pendingSave.current = null;
     if (serialized === lastApplied.current) return;
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    pendingSave.current = settings;
     debounceRef.current = window.setTimeout(async () => {
+      pendingSave.current = null;
       setSaving(true);
       setSaveError(null);
       // Clear the PANEL error too, not just the save-scoped one. Without this
@@ -94,7 +118,9 @@ export function DatabaseCleanerPanel({ module, onSaved }: PanelProps) {
       setError(null);
       const sent = settings;
       try {
-        const saved = await api.updateModuleSettings<Record<string, unknown>>(module.slug, sent);
+        // Only what changed since the last save (R13); reconciled against the whole row.
+        const patch = changedFields(sent, lastApplied.current);
+        const saved = await trackSave(module.slug, patch, saveOwner, api.updateModuleSettings<Record<string, unknown>>(module.slug, patch));
         const { next, dirty } = reconcileSaved(sent, saved, settingsRef.current);
         setSettings(next);
         lastApplied.current = dirty ? '' : JSON.stringify(next);
@@ -384,8 +410,10 @@ function SettingRow({
     <div
       className={`px-4 sm:px-5 py-4 ${first ? '' : 'border-t border-line'}`}
     >
-      <div className="flex items-start justify-between gap-3 sm:gap-4">
-        <div className="min-w-0 pr-2">
+      {/* The shared row rule: a wide control wraps under its label on a
+          narrow screen instead of squeezing the label to one word a line (N6). */}
+      <div className={settingRowClass(spec)}>
+        <div className={settingLabelClass(spec)}>
           <div className="font-medium text-ink">{label}</div>
           {heldBy && <HeldBySetting by={heldBy} />}
           {spec.description && (
@@ -395,7 +423,7 @@ function SettingRow({
           )}
         </div>
         {!isTypeList && (
-          <fieldset disabled={!!heldBy} className="shrink-0 min-w-0">{renderControl(spec, value, onChange, label)}</fieldset>
+          <fieldset disabled={!!heldBy} className={`${settingControlClass(spec)} min-w-0`}>{renderControl(spec, value, onChange, label)}</fieldset>
         )}
       </div>
       {isTypeList && Object.keys(labels).length > 0 && (

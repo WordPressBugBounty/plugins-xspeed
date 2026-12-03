@@ -153,6 +153,15 @@ final class CacheModule extends Module {
 	public const VERSION = '1.0.0';
 
 	/**
+	 * See Module::PLAIN_FIELDS. Listing_Pages asks the first on every page
+	 * view and Cache::device_suffix() the second (#1028).
+	 */
+	public const PLAIN_FIELDS = array(
+		'purge_affected_only' => true,
+		'mobile_separate'     => false,
+	);
+
+	/**
 	 * Default cache lifetime in hours (7 days).
 	 *
 	 * Named so the readers that need a fallback share ONE value with the
@@ -163,6 +172,9 @@ final class CacheModule extends Module {
 	 * (#284 B5)
 	 */
 	public const DEFAULT_EXPIRY_HOURS = 24 * 7;
+
+	/** The longest page lifetime the Cache expiry setting accepts. */
+	public const MAX_EXPIRY_HOURS = 720;
 
 	public function ui_metadata(): array {
 		return array(
@@ -194,7 +206,7 @@ final class CacheModule extends Module {
 				// disagreed about what "default" means. (#284)
 				'default'     => self::DEFAULT_EXPIRY_HOURS,
 				'min'         => 1,
-				'max'         => 720,
+				'max'         => self::MAX_EXPIRY_HOURS,
 				'label'       => __( 'Cache expiry (hours)', 'xspeed' ),
 				'unit'        => 'hours',
 				'description' => __( 'How long a cached page is kept before xSpeed builds it again. 1 to 720 hours (30 days). When the web server serves cached pages itself (the nginx or Apache fast path), an hourly sweep deletes expired pages, so one is usually served for up to an hour past this time; a very large cache, or a site with little traffic (which runs scheduled tasks less often), can take longer.', 'xspeed' ),
@@ -553,7 +565,7 @@ final class CacheModule extends Module {
 		$seed  = array( '_version' => self::VERSION );
 		$dirty = false;
 		if ( array_key_exists( 'cache_expiry', $legacy ) ) {
-			$seed['cache_expiry'] = max( 1, min( 720, (int) $legacy['cache_expiry'] ) );
+			$seed['cache_expiry'] = max( 1, min( self::MAX_EXPIRY_HOURS, (int) $legacy['cache_expiry'] ) );
 			unset( $legacy['cache_expiry'] );
 			$dirty                = true;
 		}
@@ -892,6 +904,22 @@ final class CacheModule extends Module {
 		$result    = \XSpeed\Cache::purge_url_reported( $url, $cause );
 		$removed   = $result['removed'];
 		$forwarded = implode( ', ', $result['forwarded'] );
+		$kept      = $result['kept'] ?? 0;
+		if ( $kept > 0 ) {
+			// Neither "already cold" nor a success: the page is still on disk
+			// and still served, whatever else went.
+			if ( $removed > 0 ) {
+				/* translators: 1: number of files, 2: URL. */
+				\WP_CLI::log( sprintf( __( 'Removed %1$d other cache file(s) for %2$s.', 'xspeed' ), $removed, $url ) );
+			}
+			if ( '' !== $forwarded ) {
+				/* translators: 1: URL, 2: comma-separated list of edge targets. */
+				\WP_CLI::log( sprintf( __( 'Sent the purge for %1$s to %2$s.', 'xspeed' ), $url, $forwarded ) );
+			}
+			/* translators: 1: number of files or folders, 2: URL. */
+			\WP_CLI::error( sprintf( __( 'Left %1$d cached file(s) or folder(s) for %2$s: a page or sidecar file could not be deleted, its linked CSS and JS could not be checked, or its folder could not be searched, so the page may still be served from cache. Check that the web server can read, list and write wp-content/cache/xspeed.', 'xspeed' ), $kept, $url ) );
+			return;
+		}
 		if ( $removed > 0 ) {
 			\WP_CLI::success(
 				'' === $forwarded

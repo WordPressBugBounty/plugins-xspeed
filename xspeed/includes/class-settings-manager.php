@@ -27,6 +27,27 @@ final class Settings_Manager {
 	public const OPTION_PREFIX = 'xspeed_module_';
 
 	/**
+	 * Modules whose saved settings are written into files every site of a
+	 * network shares: the object cache connection into wp-config.php (or its
+	 * sidecar) and the drop-in, compression and browser-cache rules into the
+	 * root .htaccess. On multisite an MCP call needs a network administrator
+	 * to change them (#1057).
+	 */
+	public const NETWORK_SHARED_MODULES = array( 'object-cache', 'gzip', 'browser-cache' );
+
+	/**
+	 * NETWORK_SHARED_MODULES plus any module an add-on says writes a shared
+	 * file, such as another compression block in the root .htaccess. (#1081)
+	 *
+	 * @return string[]
+	 */
+	public static function network_shared_modules(): array {
+		$extra = function_exists( 'apply_filters' ) ? apply_filters( 'xspeed_network_shared_modules', array() ) : array();
+		$extra = is_array( $extra ) ? array_map( 'strval', $extra ) : array();
+		return array_values( array_unique( array_merge( self::NETWORK_SHARED_MODULES, $extra ) ) );
+	}
+
+	/**
 	 * Marker prefixing a secret value that has been encrypted at rest. A stored
 	 * value without this prefix is legacy plaintext (or empty) and is read back
 	 * verbatim — so the encryption rollout is lazy and non-destructive.
@@ -51,26 +72,41 @@ final class Settings_Manager {
 		if ( ! $module ) {
 			return array();
 		}
-		$schema   = $module->settings_schema();
-		$defaults = self::defaults_from_schema( $schema );
-		$stored   = get_option( self::option_key( $slug ), array() );
+		$plan   = self::read_plan( $slug, $module );
+		$stored = get_option( self::option_key( $slug ), array() );
 		if ( ! is_array( $stored ) ) {
 			$stored = array();
 		}
-		$merged = array_merge( $defaults, $stored );
+		$merged = array_merge( $plan['defaults'], $stored );
 
 		// Strip keys not in schema; coerce types to what the schema declares.
 		$clean = array();
-		foreach ( $schema as $key => $spec ) {
+		foreach ( $plan['fields'] as $key => $field ) {
+			$spec = $field['spec'];
 			// A field whose value is pinned by a wp-config.php constant reads
 			// back from that constant, whatever the option row says. This is
 			// the single resolution point every consumer -- module, REST, CLI,
 			// MCP, and Pro via its own Settings_Manager::get() calls -- passes
 			// through, so status, test and enable can never disagree with what
 			// the drop-in actually connected to. (#398)
-			$constant = self::effective_constant( $slug, $key, $spec );
+			$constant = $field['constant'];
+			/*
+			 * A define xSpeed wrote holds the settings from the last save that
+			 * could write wp-config.php. When a later save could only reach
+			 * the module's external store (the object cache sidecar), that
+			 * store is newer. Showing the old define here made the panel read
+			 * 1 after the admin saved 5, and its next save wrote 1 back
+			 * (QA round 4 on #993). Somebody else's define is still final.
+			 */
+			if ( null !== $constant && $field['self_written'] && self::external_source_may_answer( $slug ) ) {
+				$external = apply_filters( 'xspeed_setting_external_source', null, $slug, $key, $spec );
+				if ( null !== $external ) {
+					$clean[ $key ] = self::coerce( $external, $spec );
+					continue;
+				}
+			}
 			if ( null !== $constant ) {
-				$clean[ $key ] = self::coerce( self::constant_value( $key, $constant, $spec ), $spec );
+				$clean[ $key ] = $field['constant_value'];
 				continue;
 			}
 			// An add-on holding this field at a value while one of its own
@@ -87,7 +123,7 @@ final class Settings_Manager {
 			 * before falling back to the row, or the panel reports the stored
 			 * settings while the drop-in runs on the sidecar's. (#398)
 			 */
-			$external = apply_filters( 'xspeed_setting_external_source', null, $slug, $key, $spec );
+			$external = self::external_source_may_answer( $slug ) ? apply_filters( 'xspeed_setting_external_source', null, $slug, $key, $spec ) : null;
 			if ( null !== $external ) {
 				$clean[ $key ] = self::coerce( $external, $spec );
 				continue;
@@ -101,13 +137,431 @@ final class Settings_Manager {
 		// Carry through any out-of-schema keys the module explicitly preserves
 		// (e.g. the REST-cache route `rules` array) so a schema-driven save
 		// doesn't silently drop them. (FBS-82408)
-		foreach ( $module->preserved_keys() as $key ) {
+		foreach ( $plan['preserved'] as $key ) {
 			if ( array_key_exists( $key, $stored ) ) {
 				$clean[ $key ] = $stored[ $key ];
 			}
 		}
 
 		return $clean;
+	}
+
+	/**
+	 * One PLAIN_FIELDS field of $slug as get() answers it, read from the
+	 * stored row without building the module's read plan. Null when this
+	 * read cannot vouch for get()'s answer; the caller then calls get().
+	 *
+	 * @param string $slug Module slug.
+	 * @param string $key  Field key.
+	 * @return bool|array|null The field's value, or null to call get().
+	 */
+	public static function plain_field( string $slug, string $key ) {
+		$values = self::plain_fields( $slug, array( $key ) );
+		return null === $values ? null : $values[ $key ];
+	}
+
+	/**
+	 * Whether every field in $keys reads empty in get( $slug ), as
+	 * plain_fields() tells it. False when one is set or cannot be told.
+	 *
+	 * @param string   $slug Module slug.
+	 * @param string[] $keys PLAIN_FIELDS field keys.
+	 */
+	public static function plain_fields_empty( string $slug, array $keys ): bool {
+		$values = self::plain_fields( $slug, $keys );
+		if ( null === $values ) {
+			return false;
+		}
+		foreach ( $values as $value ) {
+			if ( ! empty( $value ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * PLAIN_FIELDS fields of $slug as get() answers them, read from the
+	 * stored row without building the module's read plan. Null when this
+	 * read cannot vouch for get()'s answer for every one of them.
+	 *
+	 * An init boot that only asks whether its feature is on built the whole
+	 * plan for that one answer: the schema, its defaults and a coerced value
+	 * for every field, 20 to 90 µs a module on each page view (#1028).
+	 *
+	 * The answer is get()'s by construction. A PLAIN_FIELDS field has no
+	 * constant, gate or global, so no host define or override can pin it,
+	 * and its listed default is the schema's (SettingsPlainFieldsTest). That
+	 * leaves the add-on hold, the external source, a preserved key and the
+	 * row. This declines while either filter could answer, while an `all`
+	 * callback watches every filter (get() would call it), or while the
+	 * module preserves the key raw, and reads the row through the same
+	 * get_option() call as get(), so a network or autoload filter on the row
+	 * reaches both alike. Migrations have run on the row by then: they run
+	 * before the module boots.
+	 *
+	 * @param string   $slug Module slug.
+	 * @param string[] $keys PLAIN_FIELDS field keys.
+	 * @return array<string,bool|array>|null Values by key, or null to call get().
+	 */
+	public static function plain_fields( string $slug, array $keys ): ?array {
+		$module = Module_Registry::get( $slug );
+		if ( ! $module || array() === $module::PLAIN_FIELDS ) {
+			return null;
+		}
+		self::watch_writes();
+		global $wp_filter;
+		if ( ! is_array( $wp_filter ) || isset( $wp_filter['all'] ) ) {
+			return null;
+		}
+		if ( $module::MANAGED_SETTINGS && has_filter( 'xspeed_setting_managed' ) ) {
+			return null;
+		}
+		if ( has_filter( 'xspeed_setting_external_source' ) && self::external_source_may_answer( $slug ) ) {
+			return null;
+		}
+		$preserved = $module->preserved_keys();
+		$stored    = get_option( self::option_key( $slug ), array() );
+		if ( ! is_array( $stored ) ) {
+			$stored = array();
+		}
+		$out = array();
+		foreach ( $keys as $key ) {
+			if ( ! array_key_exists( $key, $module::PLAIN_FIELDS ) || in_array( $key, $preserved, true ) ) {
+				return null;
+			}
+			$default = $module::PLAIN_FIELDS[ $key ];
+			$has     = array_key_exists( $key, $stored );
+			if ( null === $default ) {
+				// A bool whose default is worked out at run time: only a
+				// stored value answers for it.
+				if ( ! $has ) {
+					return null;
+				}
+				$out[ $key ] = (bool) $stored[ $key ];
+				continue;
+			}
+			$value = $has ? $stored[ $key ] : $default;
+			if ( is_bool( $default ) ) {
+				$out[ $key ] = (bool) $value;
+				continue;
+			}
+			$out[ $key ] = is_array( $value ) ? array_values( array_filter( $value, 'is_scalar' ) ) : $default;
+		}
+		return $out;
+	}
+
+	/**
+	 * Callbacks on `xspeed_setting_external_source` that answer for one
+	 * module only, by WordPress's callback id.
+	 *
+	 * @var array<string,string>
+	 */
+	private static array $scoped_sources = array();
+
+	/**
+	 * Hook a callback on `xspeed_setting_external_source` that answers for
+	 * one module and hands every other module's value back unchanged.
+	 *
+	 * Every field read runs that filter. Free's own callbacks answer for the
+	 * object cache and the privacy module only, yet they ran for each of the
+	 * 90-odd fields a page reads, about 0.1 ms a page (#1028). A callback
+	 * hooked here is still an ordinary filter callback, so priorities,
+	 * remove_filter() and add-on callbacks work as before; it is only left
+	 * out of reads of other modules while nothing else is hooked.
+	 *
+	 * @param string   $slug     The one module the callback answers for.
+	 * @param callable $callback Called as ( $value, $slug, $key ), and must
+	 *                           return $value for any other slug.
+	 */
+	public static function add_external_source( string $slug, callable $callback, int $priority = 10 ): void {
+		add_filter( 'xspeed_setting_external_source', $callback, $priority, 3 );
+		if ( function_exists( '_wp_filter_build_unique_id' ) ) {
+			self::$scoped_sources[ _wp_filter_build_unique_id( 'xspeed_setting_external_source', $callback, $priority ) ] = $slug;
+		}
+	}
+
+	/**
+	 * Whether reading $slug's fields has to run `xspeed_setting_external_source`.
+	 *
+	 * False only when WordPress's own hook object holds nothing but callbacks
+	 * from add_external_source() for other modules, and no `all` callback
+	 * watches every filter. Those callbacks return the value they get for
+	 * any other module, so the filter would answer null for every field.
+	 */
+	private static function external_source_may_answer( string $slug ): bool {
+		global $wp_filter;
+		if ( ! is_array( $wp_filter ) || isset( $wp_filter['all'] ) || empty( self::$scoped_sources ) ) {
+			return true;
+		}
+		$hook = $wp_filter['xspeed_setting_external_source'] ?? null;
+		if ( ! $hook instanceof \WP_Hook || ! is_array( $hook->callbacks ) ) {
+			return true;
+		}
+		// Asked once per field, so the answer is kept while the callbacks
+		// are the same array: an unchanged array compares in constant time.
+		$seen = self::$ask_memo;
+		if ( null !== $seen && $seen['slug'] === $slug && $seen['scoped'] === self::$scoped_sources && $seen['callbacks'] === $hook->callbacks ) {
+			return $seen['ask'];
+		}
+		$ask = false;
+		foreach ( $hook->callbacks as $callbacks ) {
+			foreach ( (array) $callbacks as $id => $unused ) {
+				if ( ! isset( self::$scoped_sources[ $id ] ) || $slug === self::$scoped_sources[ $id ] ) {
+					$ask = true;
+					break 2;
+				}
+			}
+		}
+		self::$ask_memo = array(
+			'slug'      => $slug,
+			'scoped'    => self::$scoped_sources,
+			'callbacks' => $hook->callbacks,
+			'ask'       => $ask,
+		);
+		return $ask;
+	}
+
+	/** @var array{slug:string,scoped:array,callbacks:array,ask:bool}|null The last external_source_may_answer() answer. */
+	private static ?array $ask_memo = null;
+
+	/**
+	 * The parts of a get() that do not depend on the option row or on the
+	 * add-on filters: the schema, its defaults, and which constant pins each
+	 * field with the value it gives.
+	 *
+	 * A page view reads the same module's settings dozens of times, and each
+	 * read built the schema, translated its labels and resolved the
+	 * constants of every field again: about 0.2 ms a read, 25-45 reads a page
+	 * (#1028). The row, the managed filter and the external source are still
+	 * read on every call, because an add-on may change its answer without
+	 * writing anything.
+	 */
+	private static function read_plan( string $slug, Module $module ): array {
+		$key = self::memo_key( $slug, $module );
+		if ( null !== $key && isset( self::$memo[ $slug ] ) && self::memo_holds( self::$memo[ $slug ], $key ) ) {
+			return self::$memo[ $slug ]['plan'];
+		}
+		$schema    = self::runtime_schema( $module );
+		$fields    = array();
+		$self      = null;
+		$overrides = get_option( self::OVERRIDE_OPTION, array() );
+		foreach ( $schema as $field => $spec ) {
+			$constant = self::effective_constant_in( $overrides, $slug, $field, $spec );
+			if ( null !== $constant && null === $self ) {
+				$self = self::self_written_constants();
+			}
+			$fields[ $field ] = array(
+				'spec'           => $spec,
+				'constant'       => $constant,
+				'self_written'   => null !== $constant && in_array( $constant, $self, true ),
+				'constant_value' => null !== $constant ? self::coerce( self::constant_value( $field, $constant, $spec ), $spec ) : null,
+			);
+		}
+		$plan = array(
+			'defaults'  => self::defaults_from_schema( $schema ),
+			'fields'    => $fields,
+			'preserved' => $module->preserved_keys(),
+		);
+		if ( null !== $key ) {
+			$key['inputs']       = self::schema_inputs( $schema );
+			$key['plan']         = $plan;
+			self::$memo[ $slug ] = $key;
+		}
+		return $plan;
+	}
+
+	/**
+	 * The module's schema for reading values, built without translating
+	 * xSpeed's strings.
+	 *
+	 * A read plan uses a field's type, default, bounds, options and
+	 * constants, never its label or description, yet building the schema
+	 * translated every label and description of the module: about 200
+	 * strings a page view, and the first one loads the text domain (#1028).
+	 * While the schema is built, `xspeed` answers with the untranslated
+	 * string, the way it does on a site in English, and the domain loaded
+	 * before (if any) is put back afterwards. No Free default, option
+	 * or constant is translated (SettingsRuntimeSchemaTest checks every
+	 * module); the panels, REST, CLI and MCP keep calling settings_schema()
+	 * and get their labels translated as before.
+	 */
+	private static function runtime_schema( Module $module ): array {
+		global $l10n;
+		if ( ! class_exists( 'NOOP_Translations', false ) ) {
+			return $module->settings_schema();
+		}
+		if ( ! is_array( $l10n ) ) {
+			$l10n = array(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- WordPress's translations global; only our own domain is swapped, and put back below.
+		}
+		$had    = array_key_exists( 'xspeed', $l10n );
+		$loaded = $had ? $l10n['xspeed'] : null;
+		// WordPress stores a missing domain as a reference to one shared
+		// NOOP_Translations; unset first so the swap cannot write through it.
+		unset( $l10n['xspeed'] );
+		$untranslated   = new \NOOP_Translations();
+		$l10n['xspeed'] = $untranslated; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- see above.
+		try {
+			return $module->settings_schema();
+		} finally {
+			// Something in the schema may have loaded the domain itself;
+			// that load stays.
+			if ( isset( $l10n['xspeed'] ) && $untranslated === $l10n['xspeed'] ) {
+				if ( $had ) {
+					$l10n['xspeed'] = $loaded; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- see above.
+				} else {
+					unset( $l10n['xspeed'] );
+				}
+			}
+		}
+	}
+
+	/**
+	 * read_plan() results for this request, by module slug. An entry is
+	 * reused only while everything the plan read is unchanged: the module
+	 * object, the blog, the override list, the callbacks on the filters
+	 * constant resolution runs, every constant and global the schema names,
+	 * and no option written since.
+	 *
+	 * @var array<string,array>
+	 */
+	private static array $memo = array();
+
+	/** Bumped by every option write in this request. */
+	private static int $generation = 0;
+
+	private static bool $watching = false;
+
+	/** The filters constant resolution runs, whose callbacks are part of the memo key. */
+	private const MEMO_FILTERS = array( 'xspeed_constant_gate_value', 'xspeed_self_written_constants' );
+
+	/** Drop every memoized read plan. */
+	public static function forget_memo(): void {
+		self::$memo = array();
+		++self::$generation;
+	}
+
+	/**
+	 * What a memoized read plan must match, or null when this slug is never
+	 * memoized.
+	 *
+	 * The object cache module is left out: which constant wins there depends
+	 * on the sidecar file, which a save in this request rewrites without an
+	 * option write.
+	 */
+	private static function memo_key( string $slug, Module $module ): ?array {
+		if ( 'object-cache' === $slug || ! self::writes_reach_memo() ) {
+			return null;
+		}
+		global $wp_filter;
+		$filters = array();
+		foreach ( self::MEMO_FILTERS as $name ) {
+			$hook             = $wp_filter[ $name ] ?? null;
+			// The callbacks array itself: an unchanged one is the same array
+			// and compares in constant time, where listing its ids cost a
+			// few microseconds a read.
+			$filters[ $name ] = is_object( $hook ) && isset( $hook->callbacks ) ? (array) $hook->callbacks : array();
+		}
+		return array(
+			'module'     => $module,
+			'generation' => self::$generation,
+			'blog'       => function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0,
+			'overrides'  => get_option( self::OVERRIDE_OPTION, array() ),
+			'filters'    => $filters,
+		);
+	}
+
+	/** Hooks whose firing drops the memo. */
+	private const MEMO_RESETS = array( 'added_option', 'updated_option', 'deleted_option', 'add_site_option', 'update_site_option', 'delete_site_option', 'switch_blog', 'xspeed_settings_saved' );
+
+	/**
+	 * Whether an option write in this request drops the memo.
+	 *
+	 * A schema can take a default from another option (Critical CSS decides
+	 * a fresh install from earlier Pro options), so a plan is only safe to
+	 * keep while every option write reaches forget_memo(). Where the write
+	 * hooks are not WordPress's own, or someone removed ours, nothing is
+	 * memoized.
+	 */
+	private static function writes_reach_memo(): bool {
+		global $wp_filter;
+		self::watch_writes();
+		foreach ( array( 'added_option', 'updated_option', 'deleted_option' ) as $hook ) {
+			$registered = $wp_filter[ $hook ] ?? null;
+			if ( ! is_object( $registered ) || ! method_exists( $registered, 'has_filter' )
+				|| false === $registered->has_filter( $hook, array( self::class, 'forget_memo' ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Hook forget_memo() on every write that drops the memo, once a request.
+	 * plain_fields() does it too: it stands in for what was the request's
+	 * first get(), and these hooks have always been in place from then on.
+	 */
+	private static function watch_writes(): void {
+		if ( ! self::$watching && function_exists( 'add_action' ) ) {
+			self::$watching = true;
+			foreach ( self::MEMO_RESETS as $hook ) {
+				add_action( $hook, array( self::class, 'forget_memo' ), 10, 0 );
+			}
+		}
+	}
+
+	/** Does a memo entry still answer for the inputs in $key? */
+	private static function memo_holds( array $entry, array $key ): bool {
+		foreach ( array( 'generation', 'blog', 'overrides', 'filters' ) as $field ) {
+			if ( $entry[ $field ] !== $key[ $field ] ) {
+				return false;
+			}
+		}
+		return $entry['module'] === $key['module'] && $entry['inputs'] === self::read_inputs( array_keys( $entry['inputs']['constants'] ), array_keys( $entry['inputs']['globals'] ) );
+	}
+
+	/**
+	 * The constants and globals a schema can resolve a field from, with
+	 * their current values.
+	 */
+	private static function schema_inputs( array $schema ): array {
+		$constants = array();
+		$globals   = array();
+		foreach ( $schema as $spec ) {
+			if ( ! is_array( $spec ) ) {
+				continue;
+			}
+			foreach ( (array) ( $spec['constants'] ?? array() ) as $name ) {
+				if ( is_string( $name ) && '' !== $name ) {
+					$constants[ $name ] = true;
+				}
+			}
+			foreach ( (array) ( $spec['constants_when'] ?? array() ) as $gate ) {
+				if ( is_array( $gate ) && is_string( $gate['constant'] ?? null ) && '' !== $gate['constant'] ) {
+					$constants[ $gate['constant'] ] = true;
+				}
+			}
+			$var = is_array( $spec['global_source'] ?? null ) ? ( $spec['global_source']['var'] ?? '' ) : '';
+			if ( is_string( $var ) && '' !== $var ) {
+				$globals[ $var ] = true;
+			}
+		}
+		return self::read_inputs( array_keys( $constants ), array_keys( $globals ) );
+	}
+
+	/**
+	 * @param string[] $constants Constant names.
+	 * @param string[] $globals   Global variable names.
+	 */
+	private static function read_inputs( array $constants, array $globals ): array {
+		$out = array( 'constants' => array(), 'globals' => array() );
+		foreach ( $constants as $name ) {
+			$out['constants'][ $name ] = defined( $name ) ? array( constant( $name ) ) : null;
+		}
+		foreach ( $globals as $name ) {
+			$out['globals'][ $name ] = array_key_exists( $name, $GLOBALS ) ? array( $GLOBALS[ $name ] ) : null;
+		}
+		return $out;
 	}
 
 	/**
@@ -404,7 +858,23 @@ final class Settings_Manager {
 	 * @param array  $spec Field spec from settings_schema().
 	 */
 	public static function effective_constant( string $slug, string $key, array $spec ): ?string {
-		if ( self::is_overridden( $slug, $key ) ) {
+		return self::effective_constant_in( get_option( self::OVERRIDE_OPTION, array() ), $slug, $key, $spec );
+	}
+
+	/**
+	 * effective_constant() against an override list the caller already read.
+	 *
+	 * read_plan() resolves every field of a schema in one go. Reading the
+	 * list once for the whole schema instead of once per field took about
+	 * 220 option reads off every uncached page (#1028).
+	 *
+	 * @param mixed  $overrides The stored override list.
+	 * @param string $slug      Module slug.
+	 * @param string $key       Field key.
+	 * @param array  $spec      Field spec from settings_schema().
+	 */
+	private static function effective_constant_in( $overrides, string $slug, string $key, array $spec ): ?string {
+		if ( self::is_overridden_in( $overrides, $slug, $key ) ) {
 			return null;
 		}
 
@@ -472,7 +942,17 @@ final class Settings_Manager {
 	 * enable() guard that otherwise protects a host's define. (#398)
 	 */
 	public static function is_overridden( string $slug, string $key ): bool {
-		$all = get_option( self::OVERRIDE_OPTION, array() );
+		return self::is_overridden_in( get_option( self::OVERRIDE_OPTION, array() ), $slug, $key );
+	}
+
+	/**
+	 * is_overridden() against an override list the caller already read.
+	 *
+	 * @param mixed  $all  The stored override list.
+	 * @param string $slug Module slug.
+	 * @param string $key  Field key.
+	 */
+	private static function is_overridden_in( $all, string $slug, string $key ): bool {
 		if ( ! is_array( $all ) || ! in_array( $key, (array) ( $all[ $slug ] ?? array() ), true ) ) {
 			return false;
 		}
@@ -505,7 +985,9 @@ final class Settings_Manager {
 		if ( ! $module ) {
 			return null;
 		}
-		$spec = $module->settings_schema()[ $key ] ?? null;
+		// Only the field's constants are read, and read_plan() asks this for
+		// each pinned field: no labels to translate.
+		$spec = self::runtime_schema( $module )[ $key ] ?? null;
 		if ( ! is_array( $spec ) ) {
 			return null;
 		}
@@ -756,6 +1238,16 @@ final class Settings_Manager {
 		$value = 0 === strpos( $constant, '$' )
 			? self::global_value( $spec )
 			: constant( $constant );
+		/*
+		 * A constant whose value is not the field's value as it stands: an
+		 * array such as WP_REDIS_SSL_CONTEXT, or a name such as
+		 * WP_REDIS_CLUSTER whose presence means a setting. The field names a
+		 * reader that takes the constant's name and value; the drop-in calls
+		 * the same reader, so the panel and the runtime agree. (#938)
+		 */
+		if ( isset( $spec['constant_reader'] ) && is_callable( $spec['constant_reader'] ) && 0 !== strpos( $constant, '$' ) ) {
+			return call_user_func( $spec['constant_reader'], $constant, $value );
+		}
 		$part  = $spec['constant_pair'] ?? '';
 
 		if ( ! is_array( $value ) || ( 'user' !== $part && 'password' !== $part ) ) {
@@ -1007,6 +1499,12 @@ final class Settings_Manager {
 			}
 		}
 
+		// Backstop for a write path that did not run save()'s `network` check:
+		// these settings land in files every site of the network reads.
+		if ( ! self::network_write_allowed( $slug ) ) {
+			$input = array();
+		}
+
 		// Consent belongs to the site owner. An MCP call, whatever its scope,
 		// may withdraw it but never grant it: switching usage analytics on
 		// sends data off the site on the owner's behalf. Same choke point, so
@@ -1055,8 +1553,9 @@ final class Settings_Manager {
 		// caller that routes through update() to SET a preserved key (e.g. a
 		// migration/profile writing `mobile_separate_review`) has it silently
 		// stripped, because it isn't in $current yet. (FBS-83144)
+		$stored_only = $module->stored_only_keys();
 		foreach ( $module->preserved_keys() as $key ) {
-			if ( array_key_exists( $key, $input ) ) {
+			if ( array_key_exists( $key, $input ) && ! in_array( $key, $stored_only, true ) ) {
 				$clean[ $key ] = $input[ $key ];
 			}
 		}
@@ -1218,6 +1717,32 @@ final class Settings_Manager {
 	 *
 	 * @return array<string,mixed>
 	 */
+	/**
+	 * Only the fields the module's option row holds, coerced and with secrets
+	 * decrypted. Nothing is filled in from constants or defaults, so a field
+	 * a host define supplies is absent here.
+	 *
+	 * @param string $slug Module slug.
+	 * @return array<string,mixed>
+	 */
+	public static function stored_row( string $slug ): array {
+		$module = Module_Registry::get( $slug );
+		if ( ! $module ) {
+			return array();
+		}
+		$stored = get_option( self::option_key( $slug ), array() );
+		if ( ! is_array( $stored ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( $module->settings_schema() as $key => $spec ) {
+			if ( array_key_exists( $key, $stored ) ) {
+				$out[ $key ] = self::coerce( $stored[ $key ], $spec );
+			}
+		}
+		return $out;
+	}
+
 	public static function stored_with_defaults( string $slug ): array {
 		$module = Module_Registry::get( $slug );
 		if ( ! $module ) {
@@ -1433,6 +1958,14 @@ final class Settings_Manager {
 			'memcached_host',
 			'memcached_port',
 			'memcached_user',
+			// Server lists and node names can carry a login inside the URL
+			// (tls://user:pass@host), and the TLS paths name files on the
+			// server. (#1065)
+			'redis_servers',
+			'redis_sentinel_service',
+			'redis_tls_ca',
+			'redis_tls_cert',
+			'redis_tls_key',
 			'key_prefix',
 			// Cloudflare. The same reasoning that withholds redis_user /
 			// redis_host applies at least as strongly here: an account email
@@ -1489,6 +2022,84 @@ final class Settings_Manager {
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * Every stored secret this site holds, decrypted, so a reply that is
+	 * about to leave through MCP or the CLI bridge can be scrubbed of them
+	 * whatever printed them: each secret field of every module, a preserved
+	 * key named like a credential, and a password written inside a server
+	 * URL. The output paths mask these already; this is the backstop for
+	 * one that forgets, as the object-cache snippet did. (#1065)
+	 *
+	 * @param int $min Shortest value returned; a shorter one would blank
+	 *                 ordinary words out of a reply.
+	 * @return string[] Longest first.
+	 */
+	public static function stored_secret_values( int $min = 6 ): array {
+		$found = array();
+		foreach ( Module_Registry::all() as $module ) {
+			$schema = $module->settings_schema();
+			if ( empty( $schema ) ) {
+				continue;
+			}
+			$settings = self::get( $module->slug() );
+			foreach ( $schema as $key => $spec ) {
+				$value = $settings[ $key ] ?? null;
+				if ( ! is_scalar( $value ) || '' === (string) $value ) {
+					continue;
+				}
+				if ( self::is_secret_field( (string) $key, (array) $spec ) ) {
+					$found[] = (string) $value;
+				} elseif ( is_string( $value ) ) {
+					$found = array_merge( $found, self::url_passwords( $value ) );
+				}
+			}
+			foreach ( $module->preserved_keys() as $key ) {
+				if ( isset( $settings[ $key ] ) && is_scalar( $settings[ $key ] ) && self::is_secret_key( (string) $key ) ) {
+					$found[] = (string) $settings[ $key ];
+				}
+			}
+		}
+
+		$found = array_values(
+			array_unique(
+				array_filter(
+					array_map( 'trim', $found ),
+					static function ( string $value ) use ( $min ): bool {
+						return strlen( $value ) >= $min && ! self::is_masked_secret( $value );
+					}
+				)
+			)
+		);
+		usort(
+			$found,
+			static function ( string $a, string $b ): int {
+				return strlen( $b ) <=> strlen( $a );
+			}
+		);
+		return $found;
+	}
+
+	/**
+	 * The passwords written inside a URL-shaped value: the userinfo of
+	 * `scheme://user:pass@host` and a `password=` query value. Pure.
+	 *
+	 * @param string $value A setting value, possibly several URLs.
+	 * @return string[]
+	 */
+	public static function url_passwords( string $value ): array {
+		$found = array();
+		if ( false === strpos( $value, '@' ) && false === stripos( $value, 'pass' ) && false === stripos( $value, 'auth=' ) ) {
+			return $found;
+		}
+		if ( preg_match_all( '#(?:^|[\s,;"\'\[]|://)([^\s,;"\'/@:]*):([^\s,;"\'/@]+)@#', $value, $m ) ) {
+			$found = array_merge( $found, $m[2] );
+		}
+		if ( preg_match_all( '/[?&](?:password|pass|auth)=([^&\s,;"\']+)/i', $value, $m ) ) {
+			$found = array_merge( $found, array_map( 'rawurldecode', $m[1] ), $m[1] );
+		}
+		return $found;
 	}
 
 	public static function is_secret_field( string $key, array $spec ): bool {
@@ -1953,6 +2564,15 @@ final class Settings_Manager {
 					}
 					break;
 
+				case 'network':
+					if ( ! self::network_write_allowed( $slug ) ) {
+						return array(
+							'code' => 'network_shared',
+							'data' => array(),
+						);
+					}
+					break;
+
 				case 'consent':
 					$fields = self::consent_grants_in( $slug, $values );
 					if ( ! empty( $fields ) ) {
@@ -2088,19 +2708,25 @@ final class Settings_Manager {
 	}
 
 	/**
-	 * Masked hint for a stored secret: first 4 + bullets + last 4 (mirrors the
-	 * support-snapshot license masking), or all-bullets for a short secret, or
-	 * '' when unset. Enough to confirm "a key is saved, ending 4f2a" without
-	 * disclosing it. Deterministic — unit-tested.
+	 * What a stored secret looks like outside the engine: eight bullets when
+	 * one is set, '' when not. No character of the secret is shown, whatever
+	 * its length. The last 4 still gave away part of a short password, in
+	 * terminal history, CI logs and support pastes. (#937, #1024)
+	 *
+	 * The bullets are also the write-preserve sentinel is_masked_secret()
+	 * recognises, so a panel echoing them back keeps the stored secret.
 	 */
 	public static function mask_secret_value( string $value ): string {
-		if ( '' === $value ) {
-			return '';
-		}
-		if ( strlen( $value ) <= 8 ) {
-			return str_repeat( '•', 8 );
-		}
-		return substr( $value, 0, 4 ) . self::SECRET_MASK_BULLETS . substr( $value, -4 );
+		return '' === $value ? '' : str_repeat( '•', 8 );
+	}
+
+	/**
+	 * A secret's value in words for a terminal: "(set)" or "(not set)".
+	 *
+	 * @param mixed $value The masked value get_public() returned.
+	 */
+	public static function secret_state( $value ): string {
+		return ( is_string( $value ) && '' !== $value ) ? '(set)' : '(not set)';
 	}
 
 	/**
@@ -2130,6 +2756,15 @@ final class Settings_Manager {
 			return $value;
 		}
 		return self::encrypt( $value );
+	}
+
+	/**
+	 * Reverse encrypt_for_storage() for a secret kept outside the settings
+	 * schema (the Hub's grant key). A value without the marker comes back
+	 * unchanged, so a caller that requires encryption compares the two.
+	 */
+	public static function decrypt_from_storage( string $stored ): string {
+		return self::decrypt( $stored );
 	}
 
 	/**
@@ -2207,6 +2842,21 @@ final class Settings_Manager {
 	 * grant. Keeps credential writes off the default MCP surface (#116). Guarded
 	 * by class_exists so Settings_Manager never hard-depends on the MCP module.
 	 */
+	/**
+	 * Whether the call now running may change this module's settings. False
+	 * on multisite for an MCP call, or a signed-in user's own request to
+	 * xSpeed, made for someone who is not a network administrator, on a
+	 * module in network_shared_modules().
+	 *
+	 * @param string $slug Module slug.
+	 */
+	public static function network_write_allowed( string $slug ): bool {
+		if ( ! in_array( $slug, self::network_shared_modules(), true ) || ! class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Principal' ) ) {
+			return true;
+		}
+		return \XSpeed\Modules\Mcp\Mcp_Principal::may_reach_network();
+	}
+
 	private static function mcp_write_blocked(): bool {
 		if ( ! class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Tools' ) ) {
 			return false;
@@ -2267,6 +2917,20 @@ final class Settings_Manager {
 			$stored = array();
 		}
 		$from = isset( $stored['_version'] ) ? (string) $stored['_version'] : '0.0.0';
+
+		// This runs for every module on every request, and almost always
+		// finds nothing to do: only sort and walk the list when a step is
+		// newer than the stored version (#1028).
+		$pending = false;
+		foreach ( $migrations as $target => $unused ) {
+			if ( version_compare( $from, (string) $target, '<' ) ) {
+				$pending = true;
+				break;
+			}
+		}
+		if ( ! $pending ) {
+			return;
+		}
 
 		// Sort migrations by version ascending.
 		uksort(
@@ -2355,8 +3019,43 @@ final class Settings_Manager {
 				return self::decrypt( (string) $value );
 			case 'string':
 			default:
+				// A `raw` string is used as a name, not shown as text: the Redis
+				// key prefix. Escaping it turned a `<` in WP_CACHE_KEY_SALT into
+				// `&lt;`, so PHP read and flushed keys under one prefix while the
+				// drop-in wrote them under another. Writes validate it instead
+				// (raw_text_is_safe()). (#1029)
+				if ( ! empty( $spec['raw'] ) && is_scalar( $value ) ) {
+					return (string) $value;
+				}
 				return sanitize_text_field( (string) $value );
 		}
+	}
+
+	/**
+	 * Whether a `raw` string can be stored and written to wp-config.php as
+	 * typed: valid UTF-8 on one line, with no tab or other control character.
+	 * Everything else, `<`, `&`, quotes and spaces included, is kept as it is.
+	 */
+	public static function raw_text_is_safe( string $value ): bool {
+		return 1 !== preg_match( '/[\x00-\x1F\x7F]/', $value )
+			&& ( '' === $value || 1 === preg_match( '//u', $value ) );
+	}
+
+	/**
+	 * The value update() would store for one field, or null when the schema
+	 * rejects it and update() would keep the value in effect.
+	 *
+	 * For a module that must judge a write before it is made, with the same
+	 * coercion the write applies, such as Object Cache testing a changed
+	 * connection. (#692)
+	 *
+	 * @param mixed $value Submitted value.
+	 * @param array $spec  Field spec from settings_schema().
+	 * @return mixed|null
+	 */
+	public static function validated_value( $value, array $spec ) {
+		[ $coerced, $valid ] = self::validate_field( $value, $spec );
+		return $valid ? $coerced : null;
 	}
 
 	/**
@@ -2456,6 +3155,12 @@ final class Settings_Manager {
 				return array( sanitize_text_field( (string) $value ), true );
 			case 'string':
 			default:
+				if ( ! empty( $spec['raw'] ) ) {
+					if ( ! is_scalar( $value ) || ! self::raw_text_is_safe( (string) $value ) ) {
+						return array( null, false );
+					}
+					return array( (string) $value, true );
+				}
 				return array( sanitize_text_field( (string) $value ), true );
 		}
 	}

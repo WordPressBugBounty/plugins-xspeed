@@ -4,6 +4,7 @@ import { Callout } from '../Callout';
 import { useBranding } from '../../hooks/useBranding';
 import { api } from '../../api/client';
 import type { ModuleDescriptor } from '../../types';
+import { canCopy, copyText } from '../../copyText';
 
 interface SnapshotResp {
   snapshot: Record<string, string | number | boolean | string[]>;
@@ -35,12 +36,11 @@ export function SupportPanel({ module }: { module: ModuleDescriptor }) {
   useEffect(() => { refresh(); }, []);
 
   const handleCopy = async () => {
-    if (!data) return;
-    try {
-      await navigator.clipboard.writeText(data.markdown);
+    if (!data || !canCopy(data.markdown)) return;
+    if (await copyText(data.markdown)) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
-    } catch {
+    } else {
       setError('Clipboard blocked. Select the text below and copy manually.');
     }
   };
@@ -79,7 +79,7 @@ export function SupportPanel({ module }: { module: ModuleDescriptor }) {
           <div>
             <div className="font-medium text-neutral-900 dark:text-neutral-50">System snapshot</div>
             <div className="text-[12px] text-neutral-500 dark:text-neutral-400">
-              Paste this into your support ticket. License key is masked — first 4 + last 4 only.
+              Paste this into your support ticket. It says whether a license key is saved, never the key itself.
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -95,7 +95,7 @@ export function SupportPanel({ module }: { module: ModuleDescriptor }) {
             <button
               type="button"
               onClick={handleCopy}
-              disabled={!data}
+              disabled={!data || !canCopy(data.markdown)}
               className="flex items-center gap-1.5 text-[13px] px-3 py-1.5 rounded border border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors disabled:opacity-50"
             >
               {copied ? <CheckCircle2 size={13} className="text-emerald-500" /> : <Copy size={13} />}

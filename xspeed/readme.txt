@@ -4,7 +4,7 @@ Tags: cache, performance, page speed, optimization, mcp
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.10
+Stable tag: 1.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -251,7 +251,9 @@ Usage analytics starts only after an administrator agrees to it. The setup wizar
 * **When it runs:** Only after an administrator connects the site to xSpeed Hub from xSpeed Cache → AI & agents. A site that was never connected makes no Hub requests.
 * **What is sent:** The site URL and this site's MCP token, which the Hub uses to call the site's own MCP endpoint. The token is sent when the site is connected, when the connection status is checked, when the token changes (Rotate, or Connect after Disconnect), when you disconnect, and with speed-test requests you start.
 * **After an xSpeed Scan:** When a scan you run from the plugin finishes on a connected site, the site sends the Hub that scan's id, so the Hub can compare it with the site's earlier scans. Only the id and the site URL are sent. The Hub reads the report from the scan service itself.
+* **When xSpeed Cache is deactivated:** While the site is connected to xSpeed Hub, deactivating xSpeed Cache sends the Hub the site URL once, so the Hub shows the plugin as inactive instead of the site as down. Nothing else is sent.
 * **When a plugin changes:** While the site is connected to xSpeed Hub, adding, activating, deactivating, updating or deleting a plugin sends the Hub that plugin's slug (its folder name) and the site URL, once per change, with all the changes from one page load in one request. No licence keys or download links are sent.
+* **Plugin management from the Hub:** When the site connects to the Hub, the Hub hands it a key. A site connected before this asks the Hub for one on its own: in the background after an administrator opens the dashboard (at most every 15 minutes) and once a day, it sends the site URL, a public key it made for the request, a random number and an expiry. Nothing appears in the dashboard. A person with plugin access in your Hub workspace approves the request there, and only then does the Hub send the key back, locked so that only this site can open it; the site then sends a short confirmation. It stops asking once it has the key. "Upgrade permission" in the Hub still works too: an administrator's browser passes through this site's admin and back to the Hub. With that key the Hub can install, update, activate, deactivate and remove plugins on this site when a member of your Hub workspace with plugin access asks for it. Each change needs its own one-time approval signed with the key. The site stores the key encrypted and never sends it anywhere. It deletes the key when the site disconnects, when the last connected administrator disconnects, is removed or stops being an administrator, and when the plugin is uninstalled.
 * **Where the request goes:** app.xspeedcache.com, operated by WPDeveloper.
 * **The broker URL:** The AI & agents screen also shows an api.xspeedcache.com address that you can paste into an AI client. The plugin never contacts that address. Only your AI client does, and only if you set it up that way.
 * **Terms and privacy:** [Terms](https://wpdeveloper.com/terms-and-conditions/), [Privacy](https://wpdeveloper.com/privacy-policy/).
@@ -292,6 +294,13 @@ Usage analytics starts only after an administrator agrees to it. The setup wizar
 * **When it runs:** On pages with a YouTube embed, once the option is on. The request comes from your visitors' browsers, not from your server.
 * **What is sent:** The browser requests the video's poster image, so YouTube receives the visitor's IP address, browser details and the video ID. The full YouTube player, which sends more, loads only when the visitor clicks play.
 * **Where the request goes:** i.ytimg.com, operated by Google. [Terms](https://www.youtube.com/t/terms), [Privacy](https://policies.google.com/privacy).
+
+= Setup walkthrough video (www.youtube-nocookie.com) =
+
+* **What it does:** Plays the xSpeed Cache setup walkthrough from the Overview screen in the dashboard.
+* **When it runs:** Only when an administrator presses play or picks a chapter. The poster image ships with the plugin, so opening the dashboard contacts nobody. Closing the player removes it.
+* **What is sent:** The administrator's browser loads the YouTube player for that one video, so YouTube receives the browser's IP address, browser details and the video ID. "Watch on YouTube" opens youtube.com in a new tab.
+* **Where the request goes:** www.youtube-nocookie.com, operated by Google. [Terms](https://www.youtube.com/t/terms), [Privacy](https://policies.google.com/privacy).
 
 = Local Analytics (www.googletagmanager.com) =
 
@@ -345,6 +354,74 @@ Used for admin interface icons.
 
 == Changelog ==
 
+= [1.5.0] – 2026-11-30 =
+
+**Manage plugins and licences on your sites from xSpeed Hub, and a faster, safer object cache with TLS, replicas, Sentinel, Cluster and a one-click switch from Object Cache Pro.**
+
+Object Cache:
+- New: Connects to Redis over TLS, with client certificates when the server asks for them.
+- New: Connects to a primary with replicas, to Sentinel or to Cluster. Reads can go to a replica, and on Cluster all of a site's keys stay on one node.
+- New: Switching from Object Cache Pro on the same Redis server takes one click. It backs up the old drop-in, warms the cache, and offers to clear the old keys afterwards, including under a shared prefix. Restoring is all or nothing.
+- New: Site Health checks, a dashboard widget, a Query Monitor panel and a flush log show what the object cache is doing and who cleared it.
+- New: Add-ons can extend the object cache drop-in, tune replica reads and failover, and add their own card to the Object Cache page.
+- Improved: The Object Cache page has one status card with every action. Connection settings open in a side panel and are saved only after the connection test passes. Rarely needed options are folded under More options.
+- Improved: On a single server without TLS, Test connection uses the Redis client the site chose. A failed connection names the reason, and the server for most failures.
+- Improved: Purge All says whose object cache it left alone.
+- Improved: The plugin remembers who owns object-cache.php, so admin pages no longer read the whole file on every load.
+- Improved: Visitor pages do less work. Settings labels are no longer translated on the front end, migrations and checks run only when something changed, and xSpeed's own options load with WordPress's options, so uncached pages make far fewer database queries and cached pages make none.
+- Fixed: A Redis server that stops answering no longer holds pages up. A page waits at most one read timeout, then pages skip Redis until it answers again.
+- Fixed: Writes that Redis refuses, for example when it is full or read-only, are reported instead of being treated as saved.
+- Fixed: Values written while Redis was not answering are retired once it answers again, and a flush that times out leaves its retry marker in place.
+- Fixed: Values keep their type when read back, `incr` and `decr` follow WordPress core, and the CLI refuses a value it would have to round.
+- Fixed: A value Memcached refuses for its size is kept for the rest of the page.
+- Fixed: On Memcached, a server that stops answering holds a page for at most one read timeout instead of up to a minute or more, a late reply is never read as another key's value, transients that last over 30 days are kept, and long keys or keys with spaces are cached.
+- Fixed: On multisite, a purge clears only that site's object cache.
+- Fixed: xSpeed never flushes another plugin's object cache, and never saves W3 Total Cache's or LiteSpeed's settings during a switch.
+- Fixed: An enable or switch that xSpeed refuses saves nothing, and always names the reason and the plugin that owns the drop-in.
+- Fixed: Disabling the object cache keeps every Redis setting your host put in wp-config.php.
+- Fixed: On hosts with a read-only wp-config.php, the saved settings are used.
+- Fixed: `wp xspeed objcache status` no longer says the cache is storing nothing when it is not connected.
+- Fixed: While the object cache is on, a connection change saved through the REST API, WP-CLI or MCP is tested first and refused with the reason when it fails, instead of saving a server the site cannot reach.
+- Fixed: The settings xSpeed wrote to wp-config.php follow a new save, so Enable no longer connects to the old port.
+- Fixed: Disabling the object cache also removes the salt and other lines xSpeed wrote to wp-config.php.
+- Fixed: The object cache key prefix is used as typed instead of HTML-escaped.
+- Fixed: Saved secrets show only as set or not set, never partly.
+- Fixed: The wp-config.php snippet shows a placeholder instead of the saved Redis password in the dashboard, WP-CLI, the REST API and MCP. Import previews no longer show another plugin's Redis password either.
+- Fixed: Test connection and Save refuse a hidden password when the server changes, so the saved password is never sent to a different server. On multisite only a network admin can change the network's object cache connection.
+
+Caching:
+- Improved: The Cache page orders its cards by family and shows On, Off or Locked on its cards. The "on" count includes add-on cards.
+- Improved: Module settings load in one query, and admin pages load the options they need up front.
+- Fixed: A purge says when it could not remove a page or its files, instead of reporting the cache as cleared, and `wp xspeed cache purge-url` ends with an error when a cached copy was kept.
+- Fixed: A cache folder that cannot be listed is reported as not cleared, not as empty.
+- Fixed: A page built just before a CSS/JS purge is no longer cached with links to files the purge removed.
+- Fixed: CSS and JS files that edge-cached pages still link to are kept until those pages expire, and failed bundle repairs are retried.
+- Fixed: On a subdirectory multisite network, purging the main site no longer touches the subsites' cache.
+
+Images & Resource Hints:
+- New: When an add-on supplies measured image loading, the main image's preload and each image's lazy loading follow the measurement.
+
+AI / MCP:
+- New: `wp xspeed plugins` installs, activates, deactivates, updates and removes plugins, also over MCP. Installs come from wordpress.org, or from the WPDeveloper store with a checksum. A remote install or update needs a one-time approval signed by xSpeed Hub; activate, deactivate and remove need that or the owner's approval in wp-admin. Changes run one at a time, and an activation or update that stops the homepage or REST API from answering is switched off again.
+- New: A site gets the key that checks Hub approvals when it connects. A site connected earlier asks the Hub for plugin management by itself, with nothing added to wp-admin, and the Hub owner approves it there. Upgrade permission in the Hub still works too.
+- New: `wp xspeed licences` lists, activates and deactivates the licences of plugins on the site that use the WPDeveloper licensing library 2.4 or later, and `licences set-key` stores a key the Hub already activated.
+- New: Almost every WP-CLI action now has its own MCP tool, so xSpeed Hub can reach them, including object cache settings, the flush log, cache listings and preloader settings.
+- New: Switching from another object cache plugin, and back, also works over MCP and from xSpeed Hub. On multisite, `flush_object_cache` can flush just the site it was called on.
+- Improved: The Hub gets a short notice when xSpeed Cache is deactivated, so it no longer reports the site as down.
+- Fixed: A site admin no longer sees a network admin's connection token, and Rotate gives them one of their own.
+- Fixed: An altered sign-in or connect link is refused, not cleaned up into a valid one.
+- Fixed: A Hub account email that WordPress changed on an older connect is repaired automatically.
+- Fixed: On multisite, only a network admin can flush every site's object cache, turn the object cache or page cache on or off, or change settings that apply to the whole network, from wp-admin, MCP or xSpeed Hub. A site admin's Flush clears only their own site, and the Object Cache card shows as managed by the network admin.
+- Fixed: On multisite, Optimize database touches only the site's own tables: a subsite no longer reaches other sites' tables whose prefix starts the same way, and a main-site admin no longer optimizes the whole network.
+
+Dashboard & Admin UX:
+- New: The Overview has a setup walkthrough video with chapters, also linked from the footer. YouTube loads only when you press play, and hiding help links in white-label hides it.
+- Fixed: Opening a dialog no longer shifts the dashboard down by the height of the admin bar.
+- Fixed: On narrow screens, a setting's control wraps under its label.
+- Fixed: A setting changed just before leaving the screen is saved, a save the server refuses shows the stored value again with its reason, and a number outside its range says which numbers are allowed.
+- Fixed: On tablets and phones the top bar keeps every button inside it, and the navigation drawer keeps keyboard focus inside while it is open.
+- Fixed: A Copy button with nothing to copy is disabled and no longer says Copied.
+
 = [1.4.10] – 2026-11-22 =
 
 **Header dropdowns work again with Turbo Render, and AI assistants can connect when REST is limited to logged-in users.**
@@ -390,30 +467,3 @@ Dashboard & Admin UX:
 - Improved: Settings saved from the dashboard, the CLI and MCP go through the same checks, and one call can save several modules.
 - Fixed: The setup wizard's summary lists the main-image preload and both font settings it turns on.
 - Fixed: On hosts with `open_basedir` set, admin pages no longer show PHP warnings from server and log detection.
-
-= [1.4.8] – 2026-11-12 =
-
-**Cached pages no longer go out blank, login captchas work with Delay JS, and flushing a Redis object cache takes the same time at any size.**
-
-Caching:
-- Fixed: A page purged at the moment the PHP serve path sends it from cache no longer goes out as a cached hit with an empty body.
-- Fixed: On nginx, requests over HTTP/3, or with an upper-case host or `:443` in the host, now get the cached file instead of going to PHP. Copy the updated nginx snippet to apply it.
-- Fixed: The preloader tries a slow page once more before counting it as failed, and its report counts warmed, failed and not-cached pages separately. The page-warm timeout can be changed with `xspeed_preloader_request_timeout`.
-
-Object Cache:
-- Improved: Flushing a Redis object cache takes the same time at any size: Purge All went from about 340 ms to 25 ms with 155,000 keys. Old values are deleted in the background, and `wp xspeed objcache status` reports how that went.
-- Improved: Multi-key object-cache calls use batched reads and Redis write pipelines.
-- Fixed: Automatic page purges keep the object cache warm. Explicit purges and plugin activation or deactivation still flush it.
-- Fixed: Fetching or refreshing third-party files no longer flushes the object cache.
-- Fixed: A flush that Redis refuses or that fails now shows as an error.
-
-Optimization:
-- Improved: When Load CSS without blocking leaves a page alone, it says why.
-- Fixed: Defer JS and Delay JS leave the login page alone, so login captchas such as Cloudflare Turnstile load and the login goes through. This includes custom login URLs.
-- Fixed: xSpeed no longer optimizes the Bricks builder or its previews, so elements no longer disappear in the editor.
-- Fixed: A long unquoted attribute, such as a base64 image, no longer blanks the page.
-- Fixed: A document-relative image is no longer preloaded from a broken address, and an image the theme already preloads is no longer preloaded twice.
-
-AI / MCP:
-- Improved: An add-on can report when its licence expires, and when and where its licence was last checked.
-- Fixed: An owner's approval for a database clean covers only the categories the owner was shown, and an MCP token cleans only the categories it covers.

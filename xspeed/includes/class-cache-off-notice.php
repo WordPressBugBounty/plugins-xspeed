@@ -171,6 +171,11 @@ final class Cache_Off_Notice {
 			wp_die( esc_html__( 'You are not allowed to do that.', 'xspeed' ), '', array( 'response' => 403 ) );
 		}
 		check_admin_referer( $action );
+		// Turning the page cache on writes files every site of a network
+		// serves, so the network gate must see this user. (#1081)
+		if ( class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Principal' ) ) {
+			\XSpeed\Modules\Mcp\Mcp_Principal::signed_in_begin();
+		}
 	}
 
 	private static function back(): void {

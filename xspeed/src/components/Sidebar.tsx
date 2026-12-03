@@ -146,15 +146,44 @@ export function Sidebar({
   const railForm = railFormFor({ height: railHeight, collapsed, desktop: isDesktop, wide: isWide });
 
   // Escape closes the drawer — the same dismissal contract every other
-  // overlay in the dashboard honours.
+  // overlay in the dashboard honours. While it is open, focus moves into it
+  // and Tab stays inside, and closing it returns focus to the button that
+  // opened it: focus stayed behind the drawer, and Tab reached Purge All on
+  // the covered page, where Enter would press it (N6).
   useEffect(() => {
     if (!mobileOpen || !onCloseMobile) return;
+    const trap = !isDesktop;
+    const opener = trap && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusables = () =>
+      Array.from(
+        asideRef.current?.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])') ?? []
+      ).filter((el) => el.offsetParent !== null);
+    if (trap) focusables()[0]?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onCloseMobile();
+      if (e.key === 'Escape') {
+        onCloseMobile();
+        return;
+      }
+      if (!trap || e.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const inside = asideRef.current?.contains(document.activeElement) ?? false;
+      if (e.shiftKey && (document.activeElement === first || !inside)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+        e.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [mobileOpen, onCloseMobile]);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      opener?.focus();
+    };
+  }, [mobileOpen, onCloseMobile, isDesktop]);
 
   /*
    * Muted "N on" badge per group.
@@ -290,6 +319,7 @@ export function Sidebar({
          * would disable the whole sidebar.
          */
         {...(!isDesktop && !mobileOpen ? { inert: '' } : {})}
+        {...(!isDesktop && mobileOpen ? { role: 'dialog', 'aria-modal': true, 'aria-label': __('Navigation') } : {})}
         ref={asideRef}
         className={`group/rail relative shrink-0 flex flex-col text-rail-text transition-[width] duration-200
           max-md:fixed max-md:top-[var(--wp-admin--admin-bar--height,46px)] max-md:bottom-0 max-md:left-0 max-md:z-50 max-md:w-60 max-md:transition-transform

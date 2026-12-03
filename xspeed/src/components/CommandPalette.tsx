@@ -6,6 +6,7 @@ import { useSettingsSearch, highlight, type SearchResult } from './SettingsSearc
 import { groupById, groupIdForSlug } from './sidebarGroups';
 import { __ } from '../i18n';
 import { useEscapeWpStackingContext } from '../hooks/useEscapeWpStackingContext';
+import { useLayer } from './layers';
 import type { ModuleDescriptor } from '../types';
 
 /** A global action (not a module/setting) offered by the palette. */
@@ -99,12 +100,15 @@ export function CommandPalette({
       ?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
 
+  // ⌘K works with a dialog open; the palette is then the top layer.
+  const isTop = useLayer(open);
+
   // Escape closes — bound at the document level while open so it works no
   // matter where focus is (not only when focus is inside the dialog).
   useEffect(() => {
     if (!open) return;
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && isTop()) {
         e.preventDefault();
         onClose();
       }
@@ -149,9 +153,10 @@ export function CommandPalette({
 
   return (
     <div
-      /* z-[100000] matches Modal: WP's admin menu sits at 9990, so anything
+      /* z-[100002] (LAYER_Z.palette, §24.66): above a dialog ⌘K is pressed over.
+         Was z-[100000], matching Modal: WP's admin menu sits at 9990, so anything
          lower paints under it once #wpbody stops trapping us. (#283) */
-      className="fixed inset-0 z-[100000] flex items-start justify-center px-4 pt-[12vh]"
+      className="fixed inset-0 z-[100002] flex items-start justify-center px-4 pt-[12vh]"
       onMouseDown={(e) => {
         // Close on a mousedown that STARTS outside the panel (backdrop/scrim).
         // Using contains() — not target===currentTarget — so the scrim child

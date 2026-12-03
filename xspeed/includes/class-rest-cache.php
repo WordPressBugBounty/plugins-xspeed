@@ -261,6 +261,12 @@ class Rest_Cache {
 	public static function purge( ?bool &$complete = null ): int {
 		$complete = true;
 		$dir = self::dir();
+		$parent = $dir;
+		while ( true ) {
+			clearstatcache( true, $parent );
+			if ( is_dir( $parent ) && '/' === DIRECTORY_SEPARATOR && ! is_executable( $parent ) ) { $complete = false; return 0; }
+			$next = dirname( $parent ); if ( $next === $parent ) { break; } $parent = $next;
+		}
 		if ( ! is_dir( $dir ) ) {
 			return 0;
 		}
@@ -276,13 +282,14 @@ class Rest_Cache {
 		if ( ! $files ) {
 			return 0;
 		}
+		$removed = 0;
 		foreach ( $files as $f ) {
 			wp_delete_file( $f );
 			clearstatcache( true, $f );
 			if ( file_exists( $f ) ) {
 				$complete = false;
-			}
+			} else { ++$removed; }
 		}
-		return count( $files );
+		return $removed;
 	}
 }

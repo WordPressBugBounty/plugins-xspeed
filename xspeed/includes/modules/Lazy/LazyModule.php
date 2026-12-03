@@ -37,6 +37,16 @@ final class LazyModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'lazy_images'            => true,
+		'lazy_iframes'           => true,
+		'video_facade'           => false,
+		'lazy_videos'            => true,
+		'lazy_background_images' => false,
+		'add_missing_dimensions' => true,
+	);
+
 	public function ui_metadata(): array {
 		return array(
 			'label'        => __( 'Media Optimization', 'xspeed' ),
@@ -174,6 +184,9 @@ final class LazyModule extends Module {
 			return;
 		}
 
+		if ( $this->plain_fields_empty( array_keys( self::PLAIN_FIELDS ) ) ) {
+			return;
+		}
 		$opts = $this->get_settings();
 		$any_enabled = ! empty( $opts['lazy_images'] )
 			|| ! empty( $opts['lazy_iframes'] )

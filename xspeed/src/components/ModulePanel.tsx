@@ -16,6 +16,7 @@ import { LockedPanel } from '../upsell/LockedPanel';
 import { api } from '../api/client';
 import { useVisibleFields } from './fieldVisibility';
 import { reconcileSaved } from './reconcileSaved';
+import { changedFields, seedSettings, trackSave, useInflightAnswers, useSaveOnLeave } from './inflightSaves';
 import { FieldSuggestionStrip, useFieldSuggestion } from './FieldSuggestionStrip';
 import { SecretField } from './SecretField';
 import type { ModuleDescriptor, SchemaField, SettingOrigin } from '../types';
@@ -85,7 +86,7 @@ export function ModulePanel({ module, onSaved, subtab, onSubtabChange, getModule
         <div className="space-y-4">
           <ModuleNotices notices={module.notices} />
           <BlockedPanel module={module}>
-            <Panel module={module} {...shared} />
+            <Panel key={module.slug} module={module} {...shared} />
           </BlockedPanel>
         </div>
       );
@@ -102,7 +103,10 @@ export function ModulePanel({ module, onSaved, subtab, onSubtabChange, getModule
   }
   return (
     <BlockedPanel module={module}>
-      <SchemaModulePanel module={module} onSaved={onSaved} />
+      {/* One screen per module: a slow answer for the module just left landed
+          in the next module's form, and its quick-leave save was handed to
+          the app under the next module's name (R13). */}
+      <SchemaModulePanel key={module.slug} module={module} onSaved={onSaved} />
     </BlockedPanel>
   );
 }
@@ -144,14 +148,20 @@ export function SchemaModulePanel({
   onSaved?: (saved: Record<string, unknown>) => void;
   hoistedNotices?: boolean;
 }) {
-  const [values, setValues] = useState<Record<string, unknown>>(module.settings);
+  const [values, setValues] = useState<Record<string, unknown>>(() => seedSettings(module.slug, module.settings));
   const [state, setState] = useState<SaveState>('idle');
   const [error, setError] = useState<string | null>(null);
 
   const initial = useRef(true);
   const debounceRef = useRef<number | null>(null);
+  const pendingValues = useRef<Record<string, unknown> | null>(null);
+  const onSavedRef = useRef(onSaved);
+  onSavedRef.current = onSaved;
   const savedTimerRef = useRef<number | null>(null);
-  const lastApplied = useRef<string>(JSON.stringify(module.settings));
+  const lastApplied = useRef<string>(JSON.stringify(seedSettings(module.slug, module.settings)));
+  const owner = useRef({}).current;
+  const moduleRef = useRef(module);
+  moduleRef.current = module;
   // Mirror of `state` so the async save callback below can check
   // the current value without closing over a stale one (deps don't
   // include state).
@@ -164,11 +174,13 @@ export function SchemaModulePanel({
   useEffect(() => { valuesRef.current = values; }, [values]);
 
   useResolvedSettings(module, setValues, lastApplied);
+  useInflightAnswers(module.slug, owner, () => moduleRef.current.settings, setValues, lastApplied);
 
   // Reset when navigating between modules.
   useEffect(() => {
-    setValues(module.settings);
-    lastApplied.current = JSON.stringify(module.settings);
+    const seeded = seedSettings(module.slug, module.settings);
+    setValues(seeded);
+    lastApplied.current = JSON.stringify(seeded);
     initial.current = true;
     setState('idle');
     setError(null);
@@ -180,10 +192,27 @@ export function SchemaModulePanel({
       return;
     }
     const serialized = JSON.stringify(values);
+    // Whatever was waiting is replaced by this run: its timer was cleared,
+    // and a cancelled edit (erased draft, value now held) must not be
+    // flushed later on unmount.
+    pendingValues.current = null;
     if (serialized === lastApplied.current) return;
 
+    // A number outside the field's range is refused here, with the range,
+    // instead of a bare "Save failed" from the server (N5).
+    const outOfRange = rangeError(module.schema, values);
+    if (outOfRange) {
+      if (debounceRef.current) window.clearTimeout(debounceRef.current);
+      pendingValues.current = null;
+      setError(outOfRange);
+      setState('failed');
+      return;
+    }
+
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    pendingValues.current = values;
     debounceRef.current = window.setTimeout(async () => {
+      pendingValues.current = null;
       // Skip the spinner flicker when we're still inside the 1.5s
       // 'saved' grace window from a previous save. The new save still
       // runs; it just doesn't visually revert the toast to 'saving'.
@@ -192,8 +221,11 @@ export function SchemaModulePanel({
       }
       setError(null);
       const sent = values;
+      // Only what changed since the last save: the whole row wrote back
+      // values stored meanwhile (R13). Reconciled against the whole row.
+      const patch = changedFields(sent, lastApplied.current);
       try {
-        const saved = await api.updateModuleSettings(module.slug, sent);
+        const saved = await trackSave(module.slug, patch, owner, api.updateModuleSettings(module.slug, patch));
         // Reconcile against the LIVE state, not `sent`: if the user edited a
         // field while this save was in flight, keep their newer value instead
         // of letting the stale server echo reset it. `dirty` means a follow-up
@@ -214,6 +246,15 @@ export function SchemaModulePanel({
         onSaved?.(saved);
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Save failed');
+        // Show what is stored, not the value that was refused: the switch
+        // stayed on after a failed save and read Off after a refresh (N5).
+        if (lastApplied.current) {
+          try {
+            setValues(JSON.parse(lastApplied.current));
+          } catch {
+            // Keep the values; the inline error still says the save failed.
+          }
+        }
         /*
          * 'failed', not 'idle'.
          *
@@ -240,6 +281,21 @@ export function SchemaModulePanel({
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
     };
   }, [values, module.slug]);
+
+  // A save still waiting for its debounce is sent when the panel goes away
+  // or the page is left: leaving within 0.6 s of a change lost it (N5). A
+  // failure is said on the next screen (R13).
+  useSaveOnLeave({
+    slug: module.slug,
+    owner,
+    label: module.label,
+    pending: pendingValues,
+    timer: debounceRef,
+    baseline: lastApplied,
+    onSaved: onSavedRef,
+    send: (slug, patch) =>
+      typeof api.flushModuleSettings === 'function' ? api.flushModuleSettings(slug, patch) : Promise.resolve(undefined),
+  });
 
   // Only render fields whose `dependsOn` condition is satisfied by the
   // CURRENT values (shared gate — see fieldVisibility.ts). A field with no
@@ -443,8 +499,8 @@ function SchemaRow({
       data-field-anchor={anchor}
       className={`xspeed-field px-4 sm:px-5 py-4 ${border}`}
     >
-      <div className="flex items-center justify-between gap-3 sm:gap-4">
-      <div className="min-w-0 max-w-[70%] pr-2">
+      <div className={settingRowClass(spec, 'items-center')}>
+      <div className={settingLabelClass(spec, 'max-w-[70%]')}>
         <div className="font-medium text-ink inline-flex items-center gap-1.5">
           <span>{label}</span>
           {spec.info && <InfoPopover title={spec.info_title} body={spec.info} />}
@@ -466,7 +522,7 @@ function SchemaRow({
         )}
         {heldBy && <HeldBySetting by={heldBy} />}
       </div>
-        <div className="shrink-0">{renderField(spec, value, onChange, label, locked)}</div>
+        <div className={settingControlClass(spec)}>{renderField(spec, value, onChange, label, locked)}</div>
       </div>
       {/* Full row width, beneath the label/control pair — the label column is
           narrow and the card needs room for its copy and two buttons. */}
@@ -649,7 +705,7 @@ export function ListField({
         }
       }}
       onBlur={(e) => commit(e.target.value)}
-      className="w-full rounded-control border border-line bg-paper px-3 py-2 font-mono text-[12px] text-ink focus:outline-none focus:ring-2 focus:ring-primary"
+      className="w-full rounded-control border border-line bg-paper px-3 py-2 font-mono text-[12px] text-ink"
       aria-label={label}
     />
   );
@@ -740,6 +796,29 @@ export function ListField({
 }
 
 /**
+ * Layout of a label/control settings row (DESIGN.md §10). A switch stays on
+ * the right at every width. Any other control sits on the right while the
+ * label keeps at least 15rem beside it, and otherwise drops under the label
+ * at full width, where a pill row wraps. A fixed control column squeezed the
+ * label to a few characters a line and pushed pills past the card at 375 px
+ * (#1007 QA). The test is the row's own width, not the viewport, so a
+ * narrow panel beside the sidebar at 768 px stacks too.
+ */
+export function settingRowClass(spec: SchemaField, align = 'items-start'): string {
+  return spec.type === 'bool'
+    ? `flex ${align} justify-between gap-3 sm:gap-4`
+    : `flex flex-wrap ${align} justify-between gap-x-4 gap-y-2`;
+}
+
+export function settingLabelClass(spec: SchemaField, inlineMax = ''): string {
+  return spec.type === 'bool' ? `min-w-0 ${inlineMax} pr-2`.replace(/\s+/g, ' ') : 'min-w-0 flex-1 basis-60';
+}
+
+export function settingControlClass(spec: SchemaField): string {
+  return spec.type === 'bool' ? 'shrink-0' : 'max-w-full';
+}
+
+/**
  * The shared schema-field control renderer. Exported so custom panels that
  * carry their own type switch (Cloudflare, Object Cache, Database, Preloader)
  * can DELEGATE their `default:` case here instead of returning null — that
@@ -786,7 +865,7 @@ export function renderField(
             max={spec.max}
             onChange={(e) => onChange(Number(e.target.value))}
             disabled={readOnly}
-            className={`w-24 shrink-0 text-right rounded-control border border-line bg-paper px-2.5 py-1.5 text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-primary ${
+            className={`w-24 shrink-0 text-right rounded-control border border-line bg-paper px-2.5 py-1.5 text-[13px] text-ink ${
               readOnly ? 'opacity-60 cursor-not-allowed' : ''
             }`}
             aria-label={label}
@@ -867,7 +946,7 @@ export function renderField(
           value={value === undefined || value === null ? '' : String(value)}
           onChange={(e) => onChange(e.target.value)}
           disabled={readOnly}
-          className={`w-56 rounded-control border border-line bg-paper px-2.5 py-1.5 text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-primary ${
+          className={`w-56 rounded-control border border-line bg-paper px-2.5 py-1.5 text-[13px] text-ink ${
             readOnly ? 'opacity-60 cursor-not-allowed' : ''
           }`}
           aria-label={label}
@@ -909,3 +988,26 @@ function humanize(key: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+/**
+ * The reason a number is outside its field's range, or null. A whole number
+ * is required where the field is an int: 1.5 was saved as 1 with "Settings
+ * saved" (N5).
+ */
+export function rangeError(schema: Record<string, SchemaField>, values: Record<string, unknown>): string | null {
+  for (const [key, spec] of Object.entries(schema)) {
+    if (spec.type !== 'int' || !(key in values)) continue;
+    const raw = values[key];
+    const n = typeof raw === 'number' ? raw : Number(String(raw).trim());
+    const whole = String(raw).trim() !== '' && Number.isInteger(n);
+    const low = spec.min ?? -Infinity;
+    const high = spec.max ?? Infinity;
+    if (!whole || n < low || n > high) {
+      const label = spec.label ?? key.replace(/_/g, ' ');
+      if (spec.min !== undefined && spec.max !== undefined) {
+        return `${label}: enter a whole number from ${spec.min} to ${spec.max}. Nothing was saved.`;
+      }
+      return `${label}: enter a whole number. Nothing was saved.`;
+    }
+  }
+  return null;
+}

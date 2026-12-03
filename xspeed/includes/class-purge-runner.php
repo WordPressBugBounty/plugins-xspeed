@@ -112,6 +112,67 @@ final class Purge_Runner {
 	}
 
 	/**
+	 * Whether any edge cache is set up in front of this site.
+	 *
+	 * Only a configured target counts here. keeps_linked_files() adds the
+	 * edges xSpeed can see but cannot purge.
+	 */
+	public static function edge_in_front(): bool {
+		foreach ( self::targets() as $target ) {
+			if ( 'edge' !== ( $target['group'] ?? 'other' ) ) {
+				continue;
+			}
+			try {
+				if ( true === self::gate_answer( $target ) ) {
+					return true;
+				}
+			} catch ( \Throwable $e ) {
+				// An unavailable gate cannot prove cached pages are gone.
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Whether a purge must leave generated files in place.
+	 *
+	 * True when something may hold cached HTML this site cannot recall: an
+	 * edge target, an edge the detector sees, or a network, whose blogs share
+	 * min/. No purge order is safe there, because the purge can be refused,
+	 * held, or never sent while the HTML goes on linking the files. Cache_GC
+	 * removes them later.
+	 *
+	 * The network check goes first so that Edge_Provider's per-request memo
+	 * cannot answer for another blog after switch_to_blog(). Sends nothing.
+	 */
+	public static function keeps_linked_files(): bool {
+		return is_multisite()
+			|| self::edge_in_front()
+			|| Edge_Provider::NONE !== Edge_Provider::detect( 'store' )['confidence']
+			|| Edge_Provider::NONE !== Edge_Provider::detect( 'request' )['confidence'];
+	}
+
+	/**
+	 * What a target's `enabled` gate says: true, or why not.
+	 *
+	 * `enabled` is optional in the filter contract, so a store with nothing
+	 * to gate on just omits it. Reading the key unconditionally turned that
+	 * into an undefined-index warning AND a permanent skip, so the callback
+	 * never ran and the warning landed on STDOUT, where it corrupts
+	 * `--format=json`.
+	 *
+	 * @param array $target Target definition from targets().
+	 * @return mixed True when enabled.
+	 */
+	private static function gate_answer( array $target ) {
+		$gate = array_key_exists( 'enabled', $target ) ? $target['enabled'] : '__return_true';
+
+		return is_callable( $gate ) ? call_user_func( $gate ) : $gate;
+	}
+
+	/**
 	 * Run one target, turning anything it throws into a `failed` row.
 	 *
 	 * A store that fatals must not take the rest of the purge down with it:
@@ -121,7 +182,7 @@ final class Purge_Runner {
 	 * @param string $slug   Target slug.
 	 * @param array  $target Target definition from targets().
 	 * @param string $cause  Who asked.
-	 * @return array{label:string,group:string,status:string,entries:int|null,bytes:int|null,reason:string}
+	 * @return array{label:string,group:string,status:string,entries:int|null,bytes:int|null,reason:string,notice?:bool}
 	 */
 	private static function run_target( string $slug, array $target, string $cause ): array {
 		$row = array(
@@ -133,13 +194,7 @@ final class Purge_Runner {
 			'reason'  => '',
 		);
 
-		// `enabled` is optional in the filter contract — a store with nothing
-		// to gate on just omits it. Reading the key unconditionally turned
-		// that into an undefined-index warning AND a permanent skip, so the
-		// callback never ran and the warning landed on STDOUT, where it
-		// corrupts `--format=json`.
-		$gate    = array_key_exists( 'enabled', $target ) ? $target['enabled'] : '__return_true';
-		$enabled = is_callable( $gate ) ? call_user_func( $gate ) : $gate;
+		$enabled = self::gate_answer( $target );
 		if ( true !== $enabled ) {
 			$row['reason'] = is_string( $enabled ) && '' !== $enabled
 				? $enabled
@@ -164,6 +219,10 @@ final class Purge_Runner {
 		}
 		if ( ! empty( $result['skipped'] ) ) {
 			$row['reason'] = (string) ( $result['reason'] ?? '' );
+			// Only on the rows that set it, so every other row keeps its shape.
+			if ( ! empty( $result['notice'] ) ) {
+				$row['notice'] = true;
+			}
 			return $row;
 		}
 
@@ -232,7 +291,9 @@ final class Purge_Runner {
 	 * Each entry is `label`, `group` (page|object|edge|cdn|other), `enabled`
 	 * (a callable returning true, or a string saying why not) and `callback`
 	 * (a callable taking the cause and returning
-	 * `{entries?:int, bytes?:int, ok?:bool, skipped?:bool, reason?:string}`).
+	 * `{entries?:int, bytes?:int, ok?:bool, skipped?:bool, notice?:bool, reason?:string}`).
+	 * `notice` on a skip asks the dashboard to show its reason: the store
+	 * was left alone on purpose and the admin needs to act elsewhere.
 	 *
 	 * @return array<string,array{label:string,group:string,enabled:callable,callback:callable}>
 	 */
@@ -321,7 +382,7 @@ final class Purge_Runner {
 	 * them.
 	 *
 	 * @param string $cause Who asked.
-	 * @return array{entries:int,bytes:int,reason:string}
+	 * @return array{entries:int,bytes:int,reason:string}|array{ok:false,reason:string}
 	 */
 	public static function purge_page( string $cause ): array {
 		$removed = Cache::purge_local();
@@ -371,6 +432,15 @@ final class Purge_Runner {
 			Activity_Log::INFO
 		);
 
+		if ( empty( $removed['complete'] ) ) {
+			// Cached pages that survived the sweep can still be served, so
+			// this is not a clear, whatever else was removed.
+			return array(
+				'ok'     => false,
+				'reason' => __( 'some cached pages could not be removed and may still be served', 'xspeed' ),
+			);
+		}
+
 		return array(
 			'entries' => $entries,
 			'bytes'   => (int) $removed['bytes'],
@@ -403,12 +473,24 @@ final class Purge_Runner {
 	}
 
 	/**
-	 * Flush the object cache.
+	 * Flush the object cache, unless it belongs to another plugin.
 	 *
 	 * @param string $cause Who asked.
-	 * @return array{ok:bool,entries:null,reason:string}
+	 * @return array{ok?:bool,entries?:null,skipped?:bool,notice?:bool,reason:string}
 	 */
 	public static function purge_object( string $cause ): array {
+		if ( Cache::object_cache_is_foreign() ) {
+			// Its flush can be FLUSHDB on a database other sites share, so it
+			// is skipped (#994). Here and not in object_enabled(): a gate
+			// skip is silent, and this one is what the admin asked for, so
+			// the report row and the activity log both say why.
+			Cache::note_foreign_flush_skipped();
+			return array(
+				'skipped' => true,
+				'notice'  => true,
+				'reason'  => Cache::foreign_object_cache_reason(),
+			);
+		}
 		$ok = Cache::flush_object_cache();
 		if ( $ok ) {
 			// Entries stay null: neither Redis nor Memcached reports how many
@@ -425,10 +507,11 @@ final class Purge_Runner {
 			);
 		}
 
+		$refusal = $ok ? '' : Cache::object_flush_refusal();
 		return array(
 			'ok'      => $ok,
 			'entries' => null,
-			'reason'  => $ok ? '' : __( 'the backend refused the flush', 'xspeed' ),
+			'reason'  => $ok ? '' : ( '' !== $refusal ? $refusal : __( 'the backend refused the flush', 'xspeed' ) ),
 		);
 	}
 

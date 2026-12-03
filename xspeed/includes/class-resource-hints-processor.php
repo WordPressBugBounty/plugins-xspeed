@@ -34,8 +34,39 @@ defined( 'ABSPATH' ) || exit;
 
 final class Resource_Hints_Processor {
 
+	/**
+	 * Set while this Free understands `require_img_match` on a supplied
+	 * candidate, so an add-on can ask for it only from a Free that checks it.
+	 */
+	public const MATCH_SUPPLIED_IMAGE = true;
+
+	/**
+	 * Set while this Free checks `require_img_match` on each item of a
+	 * supplied list on its own: each marked `img` item preloads only when
+	 * one current <img> still fetches it, and a failed item is dropped
+	 * without taking the others with it.
+	 */
+	public const MATCH_EACH_SUPPLIED_IMAGE = true;
+
 	/** @var array<string,mixed>|null CDN options for this transform, never inferred from a hostname. */
 	private static $cdn_context = null;
+
+	/**
+	 * The Lazy module's image exclusions while it lazy-loads images, else
+	 * null. Only then may this make an <img> lazy again. (#822)
+	 *
+	 * @var string[]|null
+	 */
+	private static $lazy_rules = null;
+
+	/**
+	 * Read and edit tags as the browser parses them: attributes by their
+	 * boundaries, script escapes, and template and noscript bodies. On while
+	 * measured loading is on, so a page without it reads as before. (#822)
+	 *
+	 * @var bool
+	 */
+	private static $bounded = false;
 
 	/** Experimental admission limit; it counts images, not rendered viewport positions. */
 	private const LAZY_RANK_WINDOW = 5;
@@ -49,11 +80,17 @@ final class Resource_Hints_Processor {
 	 */
 	public static function process( string $html, array $opts ): string {
 		$previous = self::$cdn_context;
+		$bounded  = self::$bounded;
+		$lazy     = self::$lazy_rules;
 		self::$cdn_context = isset( $opts['cdn_context'] ) && is_array( $opts['cdn_context'] ) ? $opts['cdn_context'] : null;
+		self::$bounded     = ! empty( $opts['lcp_measured_loading'] );
+		self::$lazy_rules  = empty( $opts['lazy_images'] ) ? null : array_values( array_filter( array_map( 'strval', (array) ( $opts['eager_excluded_images'] ?? array() ) ) ) );
 		try {
 			return self::transform( $html, $opts );
 		} finally {
 			self::$cdn_context = $previous;
+			self::$bounded     = $bounded;
+			self::$lazy_rules  = $lazy;
 		}
 	}
 
@@ -69,7 +106,11 @@ final class Resource_Hints_Processor {
 			return $html;
 		}
 
-		$hints = '';
+		$hints    = '';
+		$measured = ! empty( $opts['lcp_measured_loading'] );
+		$matched  = false;
+		$decided  = false;
+
 		if ( ! empty( $opts['preconnect'] ) || ! empty( $opts['preconnect_hosts'] ) ) {
 			$hints .= self::build_preconnect( $html, (array) ( $opts['preconnect_hosts'] ?? array() ), ! empty( $opts['preconnect'] ) );
 		}
@@ -79,17 +120,25 @@ final class Resource_Hints_Processor {
 		// chosen image is not on the page: the automatic pick then runs as
 		// before. An empty list means "None": no image preload, no `high`.
 		$chosen = ! empty( $opts['lcp_preload'] ) && isset( $opts['lcp_choice'] )
-			? self::chosen_candidates( $html, $opts['lcp_choice'] )
+			? self::chosen_candidates( $html, $opts['lcp_choice'], $measured )
 			: null;
 
 		if ( null !== $chosen ) {
-			[ $html, $preload ] = self::build_chosen_preload( $html, $chosen );
+			[ $html, $preload ] = self::build_chosen_preload( $html, $chosen, $measured );
 			$hints .= $preload;
 		} elseif ( ! empty( $opts['lcp_preload'] ) ) {
 			$count      = max( 0, (int) ( $opts['lcp_image_count'] ?? 1 ) );
 			$exclusions = array_filter( array_map( 'strval', (array) ( $opts['lcp_exclusions'] ?? array() ) ) );
-			[ $html, $preload ] = self::build_lcp_preload( $html, $count, $exclusions, (string) ( $opts['page_url'] ?? '' ), ! empty( $opts['lcp_rank_by_size'] ) );
-			$hints .= $preload;
+			$page_url   = (string) ( $opts['page_url'] ?? '' );
+			// The measured main image is asked for only here: a chosen image,
+			// None, or preloading off each leave the page as it is. (#822)
+			$device       = (string) ( $opts['device'] ?? '' );
+			$measured_url = $measured && $count > 0 ? self::measured_lcp_url( $page_url, $device ) : '';
+			$result       = self::build_lcp_preload( $html, $count, $exclusions, $page_url, ! empty( $opts['lcp_rank_by_size'] ), $measured_url, $device );
+			[ $html, $preload ] = $result;
+			$matched = $result[2] ?? false;
+			$decided = $result[3] ?? false;
+			$hints  .= $preload;
 		}
 
 		// The manual list runs AFTER the automatic pick so it can deduplicate
@@ -112,16 +161,20 @@ final class Resource_Hints_Processor {
 		// those heroes: for any <img> matching an exclusion pattern, strip lazy +
 		// set fetchpriority=high. NOTE: this mutates $html even when no <head>
 		// hints are emitted, so it must apply before the empty-$hints early-out.
+		// After a check against the current <img> (#822), the page's `high`
+		// is already decided: the matched image holds it, or a stale answer
+		// means nothing gets it. With measured loading on, only that one
+		// image may change, so the pass is skipped altogether.
 		$eager = array_filter( array_map( 'strval', (array) ( $opts['eager_excluded_images'] ?? array() ) ) );
-		if ( ! empty( $eager ) ) {
-			$html = self::promote_excluded_images( $html, $eager, null === $chosen );
+		if ( ! empty( $eager ) && ! ( $decided && $measured ) ) {
+			$html = self::promote_excluded_images( $html, $eager, null === $chosen && ! $decided, $measured );
 		}
 
 		if ( '' === $hints ) {
 			return $html;
 		}
 
-		return self::inject_into_head( $html, $hints );
+		return self::inject_into_head( $html, $hints, $matched );
 	}
 
 	/**
@@ -190,32 +243,51 @@ final class Resource_Hints_Processor {
 	 *
 	 * @param string   $html       Full page HTML.
 	 * @param string[] $exclusions Substring patterns identifying above-the-fold heroes.
+	 * @param bool     $real       Count only real tags, as the measured pass does.
 	 */
-	private static function promote_excluded_images( string $html, array $exclusions, bool $grant_high = true ): string {
+	private static function promote_excluded_images( string $html, array $exclusions, bool $grant_high = true, bool $real = false ): string {
 		$img_re  = '#<img\b(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>#i';
+		$high_re = '#<img\b(?:"[^"]*"|\'[^\']*\'|[^>"\'])*?(?<![-\w])fetchpriority\s*=\s*["\']?high\b#i';
 		// A chosen main image (#703) owns the page's `high`, even when it is a
 		// background with no <img> to carry it, and "None" means none at all.
-		$claimed = ! $grant_high || (bool) preg_match( '#<img\b(?:"[^"]*"|\'[^\']*\'|[^>"\'])*?(?<![-\w])fetchpriority\s*=\s*["\']?high\b#i', $html );
+		// With measured loading on, a template's `high` is not the page's: it
+		// kept the real hero from getting one. (#822)
+		$images  = $real ? self::real_tags( $html, array( 'img' ) ) : null;
+		$claimed = ! $grant_high;
+		if ( ! $claimed && null !== $images ) {
+			foreach ( $images as $image ) {
+				$claimed = $claimed || 'high' === strtolower( self::attr( $image[0], 'fetchpriority' ) );
+			}
+		} elseif ( ! $claimed ) {
+			$claimed = (bool) preg_match( $high_re, $html );
+		}
 		$skip    = $claimed ? array() : array_merge( self::chrome_container_ranges( $html ), Lazy_Loader::hidden_ranges( $html ) );
+
+		$promote = static function ( array $m ) use ( $exclusions, &$claimed, $skip ) {
+			[ $tag, $offset ] = $m;
+			foreach ( $exclusions as $needle ) {
+				if ( '' !== $needle && false !== stripos( $tag, $needle ) ) {
+					$tag = self::$bounded ? self::remove_attribute( $tag, 'loading', 'lazy', -1 ) : (string) preg_replace( '#\s*\bloading=(["\'])\s*lazy\s*\1#i', '', $tag );
+					if ( ! $claimed && ! self::offset_in_ranges( (int) $offset, $skip ) && ! self::tag_hidden( $tag, 'img' ) ) {
+						$tag     = self::set_fetchpriority( $tag );
+						$claimed = true;
+					}
+					if ( self::$bounded ? null === self::attribute( $tag, 'decoding' ) : ! preg_match( '#\bdecoding=#i', $tag ) ) {
+						$tag = (string) preg_replace( '#<img\b#i', '<img decoding="async"', $tag, 1 );
+					}
+					return $tag;
+				}
+			}
+			return $tag;
+		};
+		if ( null !== $images ) {
+			return self::rewrite_tags( $html, $images, $promote );
+		}
 
 		$result = preg_replace_callback(
 			$img_re,
-			static function ( array $m ) use ( $exclusions, &$claimed, $skip ) {
-				[ $tag, $offset ] = $m[0];
-				foreach ( $exclusions as $needle ) {
-					if ( '' !== $needle && false !== stripos( $tag, $needle ) ) {
-						$tag = (string) preg_replace( '#\s*\bloading=(["\'])\s*lazy\s*\1#i', '', $tag );
-						if ( ! $claimed && ! self::offset_in_ranges( (int) $offset, $skip ) && ! Lazy_Loader::tag_is_hidden( $tag, 'img' ) ) {
-							$tag     = self::set_fetchpriority( $tag );
-							$claimed = true;
-						}
-						if ( ! preg_match( '#\bdecoding=#i', $tag ) ) {
-							$tag = (string) preg_replace( '#<img\b#i', '<img decoding="async"', $tag, 1 );
-						}
-						return $tag;
-					}
-				}
-				return $tag;
+			static function ( array $m ) use ( $promote ) {
+				return $promote( $m[0] );
 			},
 			$html,
 			-1,
@@ -258,7 +330,9 @@ final class Resource_Hints_Processor {
 		$out = '';
 		foreach ( $hosts as $host => $crossorigin ) {
 			// Idempotency: skip a host already preconnected in the document.
-			if ( preg_match( '#rel=["\']preconnect["\'][^>]*' . preg_quote( $host, '#' ) . '#i', $html )
+			// Both patterns need the word: most pages lack it, and the scans
+			// for it cost more than the rest of this pass. (#1028)
+			if ( false !== stripos( $html, 'preconnect' ) && preg_match( '#rel=["\']preconnect["\'][^>]*' . preg_quote( $host, '#' ) . '#i', $html )
 				|| preg_match( '#' . preg_quote( $host, '#' ) . '[^>]*rel=["\']preconnect["\']#i', $html ) ) {
 				continue;
 			}
@@ -280,10 +354,12 @@ final class Resource_Hints_Processor {
 	 * @param int      $count      How many top images to preload.
 	 * @param string[] $exclusions Substring patterns that exempt an <img>.
 	 * @param string   $page_url   The page being served, for the candidate seam.
-	 * @param bool $by_size Admit early sized lazy images and omit their priority boosts.
-	 * @return array{0:string,1:string} [rewritten html, preload markup]
+	 * @param bool     $by_size    Admit early sized lazy images and omit their priority boosts.
+	 * @param string   $measured_url The measured main image of this page copy, or ''.
+	 * @param string   $device     The cache copy the measurement is for, '' for one copy for every device.
+	 * @return array{0:string,1:string,2?:bool,3?:bool} [rewritten html, preload markup, true when one current <img> was matched, true when a check against the current <img> decided the page]
 	 */
-	private static function build_lcp_preload( string $html, int $count, array $exclusions, string $page_url = '', bool $by_size = false ): array {
+	private static function build_lcp_preload( string $html, int $count, array $exclusions, string $page_url = '', bool $by_size = false, string $measured_url = '', string $device = '' ): array {
 		if ( $count < 1 ) {
 			return array( $html, '' );
 		}
@@ -321,12 +397,105 @@ final class Resource_Hints_Processor {
 		 * `fetchpriority="high"` and loses `loading="lazy"`. The URL filters
 		 * below (`xspeed_lcp_preload_url` and friends) still apply.
 		 *
+		 * A single `img` answer may also set `require_img_match` (bool) when
+		 * Resource_Hints_Processor::MATCH_SUPPLIED_IMAGE is defined. The
+		 * preload is then built from the one current <img> that fetches the
+		 * URL, with that tag's own src, srcset and sizes. With no such <img>,
+		 * or more than one, nothing is preloaded or promoted: the measurement
+		 * is older than the page.
+		 *
+		 * When Resource_Hints_Processor::MATCH_EACH_SUPPLIED_IMAGE is
+		 * defined, each `img` item of a list may set it too. Each marked item
+		 * is checked on its own in the same way and keeps its `media`; one
+		 * that fails is dropped, never preloaded as a background. Items that
+		 * are not marked are dropped too, except backgrounds, which preload
+		 * as before. A marked <img> scoped by `media` gets
+		 * `fetchpriority="high"` and is made lazy where the Lazy module
+		 * allows it, so the device that hides it does not download it.
+		 *
 		 * @param array|null $candidate Null = no opinion.
 		 * @param string     $page_url  The page being served; empty outside a request.
 		 */
 		$supplied = self::supplied_candidates( apply_filters( 'xspeed_lcp_preload_candidate', null, $page_url ) );
+
+		// An answer that asks for a check against the current <img> is
+		// checked as given: each marked item against the current <img>
+		// that fetches its own URL (MATCH_EACH_SUPPLIED_IMAGE). A measurement
+		// that names another size of the same image never stands in for a
+		// stale URL. Backgrounds keep their own path; an <img> item that is
+		// not marked cannot be checked, so it gets nothing.
+		if ( null !== $supplied && in_array( true, array_column( $supplied, 'require_img_match' ), true ) ) {
+			$marked      = array();
+			$backgrounds = array();
+			foreach ( $supplied as $at => $candidate ) {
+				if ( 'background' === $candidate['kind'] ) {
+					$backgrounds[] = $candidate;
+				} elseif ( $candidate['require_img_match'] ) {
+					$marked[ $at ] = $candidate;
+				}
+			}
+			$preload = '';
+			if ( ! empty( $backgrounds ) ) {
+				[ $html, $preload ] = self::build_supplied_preload( $html, $backgrounds, self::$bounded );
+			}
+			// The measurement picks which marked item is this copy's main
+			// image: that item loads straight away, keeping its `media`, and
+			// the other scoped heroes are made lazy again where the Lazy
+			// module allows it. When the picked item fails its own check in
+			// a device copy, the page is left as it is: checking the others
+			// would promote another device's hero and take `high` from this
+			// one's. In a copy every device shares, or with no measurement,
+			// every marked item is checked.
+			$result = array( $html, '' );
+			$agreed = '' !== $measured_url ? self::measured_agreement( $measured_url, $supplied, $device ) : null;
+			if ( null !== $agreed && isset( $marked[ $agreed ] ) ) {
+				$wanted = array( $marked[ $agreed ] + array( 'action' => 'promote' ) );
+				foreach ( $marked as $at => $candidate ) {
+					if ( $at !== $agreed && '' !== $candidate['media'] ) {
+						$wanted[] = $candidate + array( 'action' => 'lazy' );
+					}
+				}
+				$result = self::build_matched_preload( $html, $wanted, $exclusions );
+			}
+			if ( empty( $result[2] ) && ( '' === $device || null === $agreed || ! isset( $marked[ $agreed ] ) ) ) {
+				$result = self::build_matched_preload( $html, array_values( $marked ), $exclusions );
+			}
+			$hints = $preload . ( self::preload_covered( $preload, $result[1] ) ? '' : $result[1] );
+			return array( $result[0], $hints, ! empty( $result[2] ), true );
+		}
+
+		// The measured main image of this page copy wins when it agrees with
+		// the supplied answer and one current <img> still shows it. Otherwise
+		// the page gets what it gets with measured loading off. (#822)
+		//
+		// The preload keeps the `media` of the answer it agrees with: a copy
+		// chosen by user agent can still reach another width. Each other
+		// scoped <img> of that answer, the other device's hero, is made lazy
+		// again where the Lazy module allows it, so this device does not
+		// download it.
+		$agreed = '' !== $measured_url ? self::measured_agreement( $measured_url, $supplied, $device ) : null;
+		if ( null !== $agreed ) {
+			$wanted = array(
+				array(
+					'url'    => $measured_url,
+					'kind'   => 'img',
+					'media'  => $agreed >= 0 ? (string) ( $supplied[ $agreed ]['media'] ?? '' ) : '',
+					'action' => 'promote',
+				),
+			);
+			foreach ( (array) $supplied as $at => $candidate ) {
+				if ( $at !== $agreed && 'img' === $candidate['kind'] && '' !== $candidate['media'] ) {
+					$wanted[] = $candidate + array( 'action' => 'lazy' );
+				}
+			}
+			$result = self::build_matched_preload( $html, $wanted, $exclusions );
+			if ( ! empty( $result[2] ) ) {
+				return array( $result[0], $result[1], true, true );
+			}
+		}
+
 		if ( null !== $supplied ) {
-			return self::build_supplied_preload( $html, $supplied );
+			return self::build_supplied_preload( $html, $supplied, self::$bounded );
 		}
 
 		$preload = '';
@@ -349,16 +518,18 @@ final class Resource_Hints_Processor {
 		// Markup hidden on arrival (a closed <details>, `hidden`, inline
 		// display:none) cannot paint as LCP either. Preloading the hero of a
 		// closed accordion spent the page's one High fetch on it. (#558)
-		$skip_ranges = array_merge( self::chrome_container_ranges( $html ), Lazy_Loader::hidden_ranges( $html ) );
+		// Found on first use: a page whose images and backgrounds never reach
+		// the check (none, or none with a URL) does not pay for the scans.
+		// (#1028)
+		$skip_ranges = null;
 		// <img> indexes that can't be the LCP however they are marked: chrome,
 		// hidden, or a logo/icon. Only these give up a stray `high`. (#558)
 		$ruled_out = array();
-		$images = array();
-		if ( $by_size ) {
-			$images = self::real_tags( $html, array( 'img' ) );
-		} elseif ( preg_match_all( '#<img\b[^>]*>#i', $html, $matches, PREG_OFFSET_CAPTURE ) ) {
-			$images = $matches[0];
-		}
+		// Measured loading indexes real tags, so the pick must count the same
+		// ones: an image template kept as script text took the `high` meant
+		// for the real image with its URL. (#822)
+		$real   = $by_size || self::$bounded;
+		$images = self::image_tags( $html, $real );
 		$visible = 0;
 		$turbo_ranges = $by_size ? self::turbo_ranges( $html ) : array();
 		foreach ( $images as $index => $match ) {
@@ -376,7 +547,8 @@ final class Resource_Hints_Processor {
 			// never be the LCP element, whatever size it declares. On the
 			// FBS-84576 repro these decoys outranked the real hero three
 			// times on one layout.
-			if ( self::offset_in_ranges( $offset, $skip_ranges ) || Lazy_Loader::tag_is_hidden( $tag, 'img' ) ) {
+			$skip_ranges = $skip_ranges ?? self::skip_ranges( $html );
+			if ( self::offset_in_ranges( $offset, $skip_ranges ) || self::tag_hidden( $tag, 'img' ) ) {
 				if ( ! $excluded ) {
 					$ruled_out[ $index ] = true;
 				}
@@ -436,14 +608,18 @@ final class Resource_Hints_Processor {
 		// happened to be there — measured at 0ms against the feature switched
 		// off, while spending a high-priority fetch on the critical path — or,
 		// on a page with no <img> at all, emitted nothing. (#247)
-		foreach ( self::background_candidates( $html, $exclusions, $skip_ranges ) as $bg ) {
+		// Measured loading reads real elements only, so the other kinds of
+		// hero must come from real elements too: a hero template kept as
+		// script text took the preload. (#822)
+		$real_at = self::$bounded ? array_column( self::real_tags( $html, array() ), 0, 1 ) : null;
+		foreach ( self::background_candidates( $html, $exclusions, $skip_ranges, $real_at ) as $bg ) {
 			$candidates[] = $bg;
 		}
 
 		// PASS 1c — <video poster="…">. A full-screen hero video paints its
 		// poster first, and that first frame IS the LCP; measured on a live
 		// page, a preloaded poster cut the LCP load delay from 1.5 s to 21 ms.
-		foreach ( self::video_poster_candidates( $html, $exclusions, $skip_ranges ) as $vp ) {
+		foreach ( self::video_poster_candidates( $html, $exclusions, $skip_ranges, $real_at ) as $vp ) {
 			$candidates[] = $vp;
 		}
 
@@ -454,7 +630,7 @@ final class Resource_Hints_Processor {
 		// actually paints as LCP on five of seven measured sites. External
 		// stylesheets stay out for the same reasons as before (#247): fetching
 		// CSS from an output-buffer pass costs more than the preload saves.
-		foreach ( self::style_block_candidates( $html, $exclusions, $skip_ranges ) as $sb ) {
+		foreach ( self::style_block_candidates( $html, $exclusions, $skip_ranges, $real_at ) as $sb ) {
 			$candidates[] = $sb;
 		}
 
@@ -463,7 +639,7 @@ final class Resource_Hints_Processor {
 		// sits lower on the page. Preloading the first of those spent the one
 		// high-priority fetch on an image below the fold, ahead of the CSS.
 		// Those images also give up a stray `high` from the lazy pass.
-		$video_at = self::background_video_offset( $html, $skip_ranges );
+		$video_at = self::background_video_offset( $html, $skip_ranges, $real_at );
 		if ( null !== $video_at ) {
 			foreach ( $candidates as $i => $c ) {
 				if ( $c['offset'] > $video_at ) {
@@ -477,7 +653,7 @@ final class Resource_Hints_Processor {
 
 		if ( empty( $candidates ) ) {
 			if ( null !== $video_at ) {
-				$html = self::demote_images( $html, $ruled_out, $by_size ? $images : null );
+				$html = self::demote_images( $html, $ruled_out, $real ? $images : null );
 			}
 			return array( $html, '' );
 		}
@@ -562,7 +738,7 @@ final class Resource_Hints_Processor {
 		$rewrite = static function ( array $m ) use ( &$seen, &$kept, $chosen, $demote, $winner, $exclusions, $by_size ) {
 			++$seen;
 			if ( ! isset( $chosen[ $seen ] ) ) {
-				if ( 'high' !== strtolower( self::attr( $m[0], 'fetchpriority' ) ) ) {
+				if ( ! self::holds_high( $m[0] ) ) {
 					return $m[0];
 				}
 				$src  = self::effective_image_src( $m[0] )[0];
@@ -574,7 +750,7 @@ final class Resource_Hints_Processor {
 						|| self::provably_smaller( $m[0], $winner );
 				}
 				if ( $lose ) {
-					return (string) preg_replace( '#\s*(?<![-\w])fetchpriority\s*=\s*(["\']?)high\1#i', '', $m[0], 1 );
+					return self::without_high( $m[0] );
 				}
 				if ( '' !== $src ) {
 					$kept[ $key ] = true;
@@ -588,22 +764,62 @@ final class Resource_Hints_Processor {
 			// nothing. Stripping lazy is what actually lets the preload land.
 			return self::promote_lcp_img( $by_size ? self::quote_image_attributes( $m[0] ) : $m[0] );
 		};
-		if ( $by_size ) {
-			$edits = array();
-			foreach ( $images as $image ) {
-				$tag = $rewrite( array( $image[0] ) );
-				if ( $tag !== $image[0] ) {
-					$edits[] = array( $image[1], strlen( $image[0] ), $tag );
-				}
-			}
-			foreach ( array_reverse( $edits ) as $edit ) {
-				$html = substr_replace( $html, $edit[2], $edit[0], $edit[1] );
-			}
-		} else {
-			$html = preg_replace_callback( '#<img\b[^>]*>#i', $rewrite, $html );
-		}
+		$html = $real ? self::rewrite_tags( $html, $images, $rewrite ) : preg_replace_callback( '#<img\b[^>]*>#i', $rewrite, $html );
 
 		return array( (string) $html, $preload );
+	}
+
+	/**
+	 * Every <img> tag with its byte offset, in document order.
+	 *
+	 * @param bool $real Count only real tags, as real_tags() reads them.
+	 * @return array<int,array{0:string,1:int}>
+	 */
+	private static function image_tags( string $html, bool $real ): array {
+		if ( $real ) {
+			return self::real_tags( $html, array( 'img' ) );
+		}
+		return preg_match_all( '#<img\b[^>]*>#i', $html, $matches, PREG_OFFSET_CAPTURE ) ? $matches[0] : array();
+	}
+
+	/**
+	 * Apply a tag callback to the given tags by offset, so text outside them
+	 * that merely looks like a tag is never edited.
+	 *
+	 * @param array<int,array{0:string,1:int}> $tags     From image_tags().
+	 * @param callable(array):string           $callback Receives array( tag, offset ).
+	 */
+	private static function rewrite_tags( string $html, array $tags, callable $callback ): string {
+		$edits = array();
+		foreach ( $tags as $tag ) {
+			$new = $callback( $tag );
+			if ( $new !== $tag[0] ) {
+				$edits[] = array( $tag[1], strlen( $tag[0] ), $new );
+			}
+		}
+		return self::apply_edits( $html, $edits );
+	}
+
+	/**
+	 * Replace byte ranges in one pass: the unchanged slices and the
+	 * replacements are joined once, so many edits cost one copy instead of
+	 * one copy each.
+	 *
+	 * @param array<int,array{0:int,1:int,2:string}> $edits Offset, length and replacement, in order and not overlapping.
+	 */
+	private static function apply_edits( string $text, array $edits ): string {
+		if ( empty( $edits ) ) {
+			return $text;
+		}
+		$parts = array();
+		$pos   = 0;
+		foreach ( $edits as [ $at, $length, $with ] ) {
+			$parts[] = substr( $text, $pos, $at - $pos );
+			$parts[] = $with;
+			$pos     = $at + $length;
+		}
+		$parts[] = substr( $text, $pos );
+		return implode( '', $parts );
 	}
 
 	/**
@@ -673,6 +889,15 @@ final class Resource_Hints_Processor {
 
 	/** Let the opt-in read unquoted values without changing the default attribute reader. */
 	private static function quote_image_attributes( string $tag ): string {
+		if ( self::$bounded ) {
+			$edits = array();
+			foreach ( self::attribute_spans( $tag ) as [ , $value, , $end, , $raw ] ) {
+				if ( $raw >= 0 && $raw < $end && '"' !== $tag[ $raw ] && "'" !== $tag[ $raw ] ) {
+					$edits[] = array( $raw, $end - $raw, '"' . htmlspecialchars( $value, ENT_QUOTES, 'UTF-8', false ) . '"' );
+				}
+			}
+			return self::apply_edits( $tag, $edits );
+		}
 		return (string) preg_replace_callback(
 			'#\s([^\s=/>"\']+)\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#',
 			static function ( array $attribute ): string {
@@ -691,18 +916,24 @@ final class Resource_Hints_Processor {
 	 * null when the page has none.
 	 *
 	 * @param string                        $html        Full page HTML.
-	 * @param array<int,array{0:int,1:int}> $skip_ranges Chrome and hidden spans.
+	 * @param array<int,array{0:int,1:int}>|null $skip_ranges Chrome and hidden spans; null to find them on first use.
+	 * @param array<int,string>|null        $real_at     Real tags by offset, or null to read every match.
 	 */
-	private static function background_video_offset( string $html, array $skip_ranges ): ?int {
+	private static function background_video_offset( string $html, ?array $skip_ranges, ?array $real_at = null ): ?int {
 		$body = stripos( $html, '<body' );
-		if ( ! preg_match_all( '#<video\b[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, false === $body ? 0 : $body ) ) {
+		$from = false === $body ? 0 : $body;
+		if ( null !== $real_at ) {
+			$videos = array_filter( self::real_elements( $real_at, 'video' ), static fn( array $v ): bool => $v[1] >= $from );
+		} elseif ( preg_match_all( '#<video\b[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $from ) ) {
+			$videos = $m[0];
+		} else {
 			return null;
 		}
-		foreach ( $m[0] as [ $tag, $offset ] ) {
-			if ( self::offset_in_ranges( $offset, $skip_ranges ) || Lazy_Loader::tag_is_hidden( $tag, 'video' ) ) {
+		foreach ( $videos as [ $tag, $offset ] ) {
+			if ( self::offset_in_ranges( $offset, $skip_ranges ?? self::skip_ranges( $html ) ) || self::tag_hidden( $tag, 'video' ) ) {
 				continue;
 			}
-			if ( Lazy_Loader::is_background_video_without_poster( $tag ) ) {
+			if ( self::background_video_without_poster( $tag ) ) {
 				return $offset;
 			}
 		}
@@ -724,12 +955,13 @@ final class Resource_Hints_Processor {
 		if ( null !== $images ) {
 			// Ranking skips comments and other inert markup, so a raw count
 			// here would take `high` from the wrong tag.
-			foreach ( array_reverse( $images, true ) as $index => $image ) {
+			$edits = array();
+			foreach ( $images as $index => $image ) {
 				if ( isset( $indexes[ $index ] ) ) {
-					$html = substr_replace( $html, self::without_high( $image[0] ), $image[1], strlen( $image[0] ) );
+					$edits[] = array( $image[1], strlen( $image[0] ), self::without_high( $image[0] ) );
 				}
 			}
-			return $html;
+			return self::apply_edits( $html, $edits );
 		}
 		$seen = -1;
 		$out  = preg_replace_callback(
@@ -750,10 +982,45 @@ final class Resource_Hints_Processor {
 	 * @return string
 	 */
 	private static function without_high( string $tag ): string {
-		if ( 'high' !== strtolower( self::attr( $tag, 'fetchpriority' ) ) ) {
+		if ( ! self::holds_high( $tag ) ) {
 			return $tag;
 		}
+		if ( self::$bounded ) {
+			// The browser reads the first copy of an attribute, so a second
+			// `fetchpriority="high"` takes over once the first goes. Every
+			// copy goes. (#822)
+			return self::remove_attribute( $tag, 'fetchpriority', '', -1 );
+		}
 		return (string) preg_replace( '#\s*(?<![-\w])fetchpriority\s*=\s*(["\']?)high\1#i', '', $tag, 1 );
+	}
+
+	/**
+	 * Whether an <img> asks for high priority. With measured loading on, the
+	 * value is read as the browser reads it, character references decoded.
+	 *
+	 * @param string $tag The tag.
+	 */
+	private static function holds_high( string $tag ): bool {
+		$value = self::attr( $tag, 'fetchpriority' );
+		return self::$bounded ? self::is_high( $value ) : 'high' === strtolower( $value );
+	}
+
+	/**
+	 * Whether a `fetchpriority` value reads as `high` to the browser. Numeric
+	 * character references count without their `;`, as the HTML tokenizer
+	 * reads them; html_entity_decode() needs it. (#822)
+	 *
+	 * @param string $value The raw attribute value.
+	 */
+	private static function is_high( string $value ): bool {
+		$value = (string) preg_replace_callback(
+			'/&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?/',
+			static function ( array $m ): string {
+				return html_entity_decode( '&#' . ( '' !== $m[1] ? 'x' . $m[1] : $m[2] ) . ';', ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			},
+			$value
+		);
+		return 'high' === strtolower( html_entity_decode( $value, ENT_QUOTES ) );
 	}
 
 	/**
@@ -772,31 +1039,40 @@ final class Resource_Hints_Processor {
 	 *
 	 * @param string                    $html        Full page HTML.
 	 * @param string[]                  $exclusions  Substring patterns the user excluded.
-	 * @param array<int,array{0:int,1:int}> $skip_ranges Byte ranges of chrome containers.
+	 * @param array<int,array{0:int,1:int}>|null $skip_ranges Byte ranges of chrome containers; null to find them on first use.
+	 * @param array<int,string>|null        $real_at     Real tags by offset, or null to read every match.
 	 * @return array<int,array{tag:string,src:string,srcset:string,sizes:string,score:float,order:int,background:bool}>
 	 */
-	private static function background_candidates( string $html, array $exclusions, array $skip_ranges ): array {
-		if ( ! preg_match_all( '#<(?:div|section|header|figure|a|span|li|main|article|aside)\b[^>]*\sstyle\s*=\s*(["\']).*?\1[^>]*>#is', $html, $matches, PREG_OFFSET_CAPTURE ) ) {
+	private static function background_candidates( string $html, array $exclusions, ?array $skip_ranges, ?array $real_at = null ): array {
+		if ( null !== $real_at ) {
+			$tags = self::real_elements( $real_at, 'div|section|header|figure|a|span|li|main|article|aside' );
+		} elseif ( preg_match_all( '#<(?:div|section|header|figure|a|span|li|main|article|aside)\b[^>]*\sstyle\s*=\s*(?:"[^"]*+"|\'[^\']*+\')[^>]*+>#i', $html, $matches, PREG_OFFSET_CAPTURE ) ) {
+			// The value runs to its first closing quote, as `(["\']).*?\1`
+			// read it once a `>` follows, which it must for any match. (#1028)
+			$tags = $matches[0];
+		} else {
 			return array();
 		}
 
 		$found = array();
-		foreach ( $matches[0] as $index => $match ) {
+		foreach ( $tags as $index => $match ) {
 			[ $tag, $offset ] = $match;
 
-			// The same chrome-container gate as <img>: a background painted
-			// inside <footer>/<nav>/<aside> is never the hero. (FBS-84576)
-			if ( self::offset_in_ranges( $offset, $skip_ranges ) ) {
-				continue;
-			}
-
-			$style = self::attr( $tag, 'style' );
+			$style = null !== $real_at ? ( self::tag_attrs( $tag )['style'] ?? '' ) : self::attr( $tag, 'style' );
 			if ( '' === $style || false === stripos( $style, 'background' ) ) {
 				continue;
 			}
 
 			$src = self::background_url( $style );
 			if ( '' === $src ) {
+				continue;
+			}
+
+			// The same chrome-container gate as <img>: a background painted
+			// inside <footer>/<nav>/<aside> is never the hero. (FBS-84576)
+			// Checked after the URL, so the ranges are found only when a
+			// background could be a candidate.
+			if ( self::offset_in_ranges( $offset, $skip_ranges ?? self::skip_ranges( $html ) ) ) {
 				continue;
 			}
 
@@ -849,22 +1125,29 @@ final class Resource_Hints_Processor {
 	 *
 	 * @param string                        $html        Full page HTML.
 	 * @param string[]                      $exclusions  Substring patterns the user excluded.
-	 * @param array<int,array{0:int,1:int}> $skip_ranges Byte ranges of chrome containers.
+	 * @param array<int,array{0:int,1:int}>|null $skip_ranges Byte ranges of chrome containers; null to find them on first use.
+	 * @param array<int,string>|null        $real_at     Real tags by offset, or null to read every match.
 	 * @return array<int,array{tag:string,src:string,srcset:string,sizes:string,score:float,order:int,background:bool}>
 	 */
-	private static function video_poster_candidates( string $html, array $exclusions, array $skip_ranges ): array {
-		if ( ! preg_match_all( '#<video\b[^>]*\bposter\s*=\s*(["\'])(.*?)\1[^>]*>#i', $html, $matches, PREG_OFFSET_CAPTURE ) ) {
-			return array();
+	private static function video_poster_candidates( string $html, array $exclusions, ?array $skip_ranges, ?array $real_at = null ): array {
+		$videos = array();
+		if ( null !== $real_at ) {
+			foreach ( self::real_elements( $real_at, 'video' ) as $video ) {
+				$videos[] = array( $video[0], $video[1], self::tag_attrs( $video[0] )['poster'] ?? '' );
+			}
+		} elseif ( preg_match_all( '#<video\b[^>]*\bposter\s*=\s*(["\'])(.*?)\1[^>]*>#i', $html, $matches, PREG_OFFSET_CAPTURE ) ) {
+			foreach ( $matches[0] as $index => $match ) {
+				$videos[] = array( $match[0], $match[1], $matches[2][ $index ][0] );
+			}
 		}
 
 		$found = array();
-		foreach ( $matches[0] as $index => $match ) {
-			[ $tag, $offset ] = $match;
-			$src              = trim( html_entity_decode( $matches[2][ $index ][0], ENT_QUOTES ) );
+		foreach ( $videos as $index => [ $tag, $offset, $poster ] ) {
+			$src = trim( html_entity_decode( $poster, ENT_QUOTES ) );
 			if ( '' === $src || 0 === stripos( $src, 'data:' ) ) {
 				continue;
 			}
-			if ( self::offset_in_ranges( $offset, $skip_ranges ) ) {
+			if ( self::offset_in_ranges( $offset, $skip_ranges ?? self::skip_ranges( $html ) ) ) {
 				continue;
 			}
 			foreach ( $exclusions as $needle ) {
@@ -917,21 +1200,42 @@ final class Resource_Hints_Processor {
 	 *
 	 * @param string                        $html        Full page HTML.
 	 * @param string[]                      $exclusions  Substring patterns the user excluded.
-	 * @param array<int,array{0:int,1:int}> $skip_ranges Byte ranges of chrome containers.
+	 * @param array<int,array{0:int,1:int}>|null $skip_ranges Byte ranges of chrome containers; null to find them on first use.
+	 * @param array<int,string>|null        $real_at     Real tags by offset, or null to read every match.
 	 * @return array<int,array{tag:string,src:string,srcset:string,sizes:string,score:float,order:int,background:bool}>
 	 */
-	private static function style_block_candidates( string $html, array $exclusions, array $skip_ranges ): array {
-		if ( ! preg_match_all( '#<style\b[^>]*>(.*?)</style\s*>#is', $html, $blocks ) ) {
-			return array();
+	private static function style_block_candidates( string $html, array $exclusions, ?array $skip_ranges, ?array $real_at = null ): array {
+		$bodies = array();
+		if ( null === $real_at ) {
+			// Each body runs to the first closing tag, as `(.*?)` read it,
+			// without stepping through the CSS one byte at a time. (#1028)
+			if ( preg_match_all( '#<style\b[^>]*+>((?:[^<]++|<(?!/style\s*>))*+)</style\s*>#i', $html, $blocks ) ) {
+				$bodies = $blocks[1];
+			}
+		} else {
+			// Each real <style> is read from its own opening tag. A "<style>"
+			// kept as script or comment text has no closing tag of its own, so
+			// a page-wide match would run on to the next real block's end and
+			// hide that block. (#822)
+			foreach ( $real_at as $at => $tag ) {
+				if ( ! preg_match( '#^<style\b#i', $tag ) ) {
+					continue;
+				}
+				$start = $at + strlen( $tag );
+				$end   = self::raw_text_close( $html, $start, 'style' );
+				if ( null !== $end ) {
+					$bodies[] = substr( $html, $start, $end - $start );
+				}
+			}
 		}
 
 		$found  = array();
 		$budget = self::STYLE_RULE_BUDGET;
-		foreach ( $blocks[1] as $css ) {
+		foreach ( $bodies as $block ) {
 			if ( $budget <= 0 ) {
 				break;
 			}
-			$css = self::strip_at_rule_blocks( $css );
+			$css = self::strip_at_rule_blocks( $block );
 			if ( false === stripos( $css, 'url(' ) ) {
 				continue;
 			}
@@ -965,8 +1269,8 @@ final class Resource_Hints_Processor {
 					continue;
 				}
 				$el = '.' === $tok[1]
-					? self::first_element_with_class( $html, $tok[2], $skip_ranges )
-					: self::first_element_with_id( $html, $tok[2], $skip_ranges );
+					? self::first_element_with_class( $html, $tok[2], $skip_ranges, $real_at )
+					: self::first_element_with_id( $html, $tok[2], $skip_ranges, $real_at );
 				if ( null === $el ) {
 					continue;
 				}
@@ -1025,15 +1329,15 @@ final class Resource_Hints_Processor {
 				continue;
 			}
 			// Block at-rule — skip to its matching close brace.
+			// Brace to brace, not byte by byte. (#1028)
 			$depth = 1;
 			$i     = $brace + 1;
 			while ( $i < $len && $depth > 0 ) {
-				$c = $css[ $i ];
-				if ( '{' === $c ) {
-					++$depth;
-				} elseif ( '}' === $c ) {
-					--$depth;
+				$i += strcspn( $css, '{}', $i );
+				if ( $i >= $len ) {
+					break;
 				}
+				$depth += '{' === $css[ $i ] ? 1 : -1;
 				++$i;
 			}
 		}
@@ -1047,14 +1351,28 @@ final class Resource_Hints_Processor {
 	 *
 	 * @return array{0:string,1:int}|null
 	 */
-	private static function first_element_with_class( string $html, string $class, array $skip_ranges ): ?array {
+	private static function first_element_with_class( string $html, string $class, ?array $skip_ranges, ?array $real_at = null ): ?array {
 		$body = stripos( $html, '<body' );
 		$from = false === $body ? 0 : $body;
+		if ( null !== $real_at ) {
+			// Real tags only, with the class read from the class attribute:
+			// it may also sit in another attribute's quoted text, and a quoted
+			// ">" would end a page-wide match early.
+			foreach ( $real_at as $at => $tag ) {
+				if ( $at < $from || false === stripos( $tag, $class ) || self::offset_in_ranges( $at, $skip_ranges ?? self::skip_ranges( $html ) ) ) {
+					continue;
+				}
+				if ( in_array( $class, preg_split( '/\s+/', self::tag_attrs( $tag )['class'] ?? '' ), true ) ) {
+					return array( $tag, $at );
+				}
+			}
+			return null;
+		}
 		if ( ! preg_match_all( '#<[a-z][^>]*\bclass\s*=\s*(["\'])[^"\']*(?<![-\w])' . preg_quote( $class, '#' ) . '(?![-\w])[^"\']*\1[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $from ) ) {
 			return null;
 		}
 		foreach ( $m[0] as $match ) {
-			if ( ! self::offset_in_ranges( $match[1], $skip_ranges ) ) {
+			if ( ! self::offset_in_ranges( $match[1], $skip_ranges ?? self::skip_ranges( $html ) ) ) {
 				return array( $match[0], $match[1] );
 			}
 		}
@@ -1067,13 +1385,21 @@ final class Resource_Hints_Processor {
 	 *
 	 * @return array{0:string,1:int}|null
 	 */
-	private static function first_element_with_id( string $html, string $id, array $skip_ranges ): ?array {
+	private static function first_element_with_id( string $html, string $id, ?array $skip_ranges, ?array $real_at = null ): ?array {
 		$body = stripos( $html, '<body' );
 		$from = false === $body ? 0 : $body;
+		if ( null !== $real_at ) {
+			foreach ( $real_at as $at => $tag ) {
+				if ( $at >= $from && false !== stripos( $tag, $id ) && $id === ( self::tag_attrs( $tag )['id'] ?? null ) ) {
+					return self::offset_in_ranges( $at, $skip_ranges ?? self::skip_ranges( $html ) ) ? null : array( $tag, $at );
+				}
+			}
+			return null;
+		}
 		if ( ! preg_match( '#<[a-z][^>]*\bid\s*=\s*(["\'])' . preg_quote( $id, '#' ) . '\1[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $from ) ) {
 			return null;
 		}
-		if ( self::offset_in_ranges( $m[0][1], $skip_ranges ) ) {
+		if ( self::offset_in_ranges( $m[0][1], $skip_ranges ?? self::skip_ranges( $html ) ) ) {
 			return null;
 		}
 		return array( $m[0][0], $m[0][1] );
@@ -1272,6 +1598,22 @@ final class Resource_Hints_Processor {
 		return $ranges;
 	}
 
+	/** @var array{0:string,1:array<int,array{0:int,1:int}>}|null The last page's skip_ranges(). */
+	private static $skip_memo = null;
+
+	/**
+	 * Chrome containers and markup hidden on arrival: the spans whose
+	 * images and backgrounds never compete for the main image.
+	 *
+	 * @return array<int,array{0:int,1:int}>
+	 */
+	private static function skip_ranges( string $html ): array {
+		if ( null === self::$skip_memo || self::$skip_memo[0] !== $html ) {
+			self::$skip_memo = array( $html, array_merge( self::chrome_container_ranges( $html ), Lazy_Loader::hidden_ranges( $html ) ) );
+		}
+		return self::$skip_memo[1];
+	}
+
 	/**
 	 * Does a tag contain any of the given substring patterns?
 	 *
@@ -1297,6 +1639,23 @@ final class Resource_Hints_Processor {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The real tags with one of the given names, as [tag, offset].
+	 *
+	 * @param array<int,string> $real_at Real tags by offset.
+	 * @param string            $names   Tag names, `|`-separated.
+	 * @return array<int,array{0:string,1:int}>
+	 */
+	private static function real_elements( array $real_at, string $names ): array {
+		$out = array();
+		foreach ( $real_at as $offset => $tag ) {
+			if ( preg_match( '#^<(?:' . $names . ')(?=[\s/>])#i', $tag ) ) {
+				$out[] = array( $tag, $offset );
+			}
+		}
+		return $out;
 	}
 
 	/** @return array<int,array{0:int,1:int}> Bounded deferred sections, using Turbo's parser. */
@@ -1408,8 +1767,12 @@ final class Resource_Hints_Processor {
 			// Preserve the responsive candidate set so the browser preloads
 			// the same file it would have chosen from the <img>.
 			$attrs .= sprintf( ' imagesrcset="%s"', esc_attr( html_entity_decode( $srcset, ENT_QUOTES ) ) );
+			// `sizes="auto"` (WordPress 6.7+) means the layout width, and
+			// only on a lazy <img>; `imagesizes` has no such value. A link
+			// reads the rest of the list, as an <img> that is not lazy does.
+			$sizes = self::without_auto_sizes( html_entity_decode( $sizes, ENT_QUOTES ) );
 			if ( '' !== $sizes ) {
-				$attrs .= sprintf( ' imagesizes="%s"', esc_attr( html_entity_decode( $sizes, ENT_QUOTES ) ) );
+				$attrs .= sprintf( ' imagesizes="%s"', esc_attr( $sizes ) );
 			}
 		}
 
@@ -1437,10 +1800,188 @@ final class Resource_Hints_Processor {
 		// data-src/data-srcset handling exists to support. Requiring
 		// whitespace (or the start of the string) before the name means only
 		// a genuine attribute matches.
+		if ( self::$bounded ) {
+			return trim( (string) self::attribute( $tag, $name ) );
+		}
 		if ( preg_match( '#(?:^|\s)' . preg_quote( $name, '#' ) . '\s*=\s*(["\'])(.*?)\1#is', $tag, $m ) ) {
 			return trim( $m[2] );
 		}
 		return '';
+	}
+
+	/**
+	 * Each attribute of a tag, in order, read as scan_attributes() reads it.
+	 *
+	 * @return array<int,array{0:string,1:string,2:int,3:int,4:int,5:int}>
+	 */
+	private static function attribute_spans( string $tag ): array {
+		$name_end = 1 + strspn( $tag, '/', 1 );
+		$name_end += strcspn( $tag, " \t\n\f\r/>", $name_end );
+		return self::scan_attributes( $tag, $name_end )[0];
+	}
+
+	/**
+	 * Whether the tag's own `src` attribute (the first one, as the browser
+	 * reads it) has a quoted value. Text inside another attribute's value
+	 * does not count.
+	 */
+	private static function src_is_quoted( string $tag ): bool {
+		foreach ( self::attribute_spans( $tag ) as [ $name, , , , , $raw ] ) {
+			if ( 'src' === $name ) {
+				return $raw >= 0 && isset( $tag[ $raw ] ) && ( '"' === $tag[ $raw ] || "'" === $tag[ $raw ] );
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Read a tag's attributes from the end of its name, as the HTML tokenizer
+	 * does. Whitespace and a stray `/` separate attributes, and so does the
+	 * end of a quoted value: in `id="a"data-tpl='<img src="b">'` the second
+	 * attribute is `data-tpl`, and the markup in it is its value. Quoted and
+	 * unquoted values are always consumed whole.
+	 *
+	 * Each attribute is [lowercase name, value without quotes, offset of the
+	 * name, offset past the value, offset past the previous attribute or the
+	 * tag name, offset of the raw value or -1 when there is no `=`].
+	 *
+	 * @return array{0:array<int,array{0:string,1:string,2:int,3:int,4:int,5:int}>,1:int|null} Attributes and the offset of the closing `>`, null when the tag never ends.
+	 */
+	private static function scan_attributes( string $s, int $i ): array {
+		$ws   = " \t\n\f\r";
+		$len  = strlen( $s );
+		$out  = array();
+		$prev = $i;
+		while ( true ) {
+			$i += strspn( $s, $ws . '/', $i );
+			if ( $i >= $len ) {
+				return array( $out, null );
+			}
+			if ( '>' === $s[ $i ] ) {
+				return array( $out, $i );
+			}
+			// A name runs to whitespace, `/`, `>` or `=`; a leading `=` is
+			// part of it.
+			$at    = $i;
+			$i    += 1 + strcspn( $s, $ws . '/>=', $i + 1 );
+			$name  = strtolower( substr( $s, $at, $i - $at ) );
+			$value = '';
+			$raw   = -1;
+			$j     = $i + strspn( $s, $ws, $i );
+			if ( $j < $len && '=' === $s[ $j ] ) {
+				$j  += 1 + strspn( $s, $ws, $j + 1 );
+				$raw = $j;
+				if ( $j < $len && ( '"' === $s[ $j ] || "'" === $s[ $j ] ) ) {
+					$close = strpos( $s, $s[ $j ], $j + 1 );
+					if ( false === $close ) {
+						return array( $out, null );
+					}
+					$value = substr( $s, $j + 1, $close - $j - 1 );
+					$i     = $close + 1;
+				} else {
+					$n     = strcspn( $s, $ws . '>', $j );
+					$value = substr( $s, $j, $n );
+					$i     = $j + $n;
+				}
+			}
+			$out[] = array( $name, $value, $at, $i, $prev, $raw );
+			$prev  = $i;
+		}
+	}
+
+	/** The first value of an attribute, read by boundaries; null when the tag has none. */
+	private static function attribute( string $tag, string $name ): ?string {
+		$name = strtolower( $name );
+		foreach ( self::attribute_spans( $tag ) as [ $key, $value ] ) {
+			if ( $key === $name ) {
+				return $value;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Remove an attribute by its boundaries. With $value, only one holding
+	 * that value (case-insensitive) goes. $limit -1 removes every match.
+	 */
+	private static function remove_attribute( string $tag, string $name, string $value = '', int $limit = 1 ): string {
+		// Each cut runs from the end of the previous attribute, so its
+		// separator goes too. Neighbouring cuts merge into one. $before is
+		// what the cut follows: the tag name or a bare name, an unquoted
+		// value, or a quoted one.
+		$cuts   = array();
+		$found  = 0;
+		$before = 'name';
+		foreach ( self::attribute_spans( $tag ) as [ $key, $held, , $end, $prev, $raw ] ) {
+			$kind = $raw < 0 ? 'name' : ( $raw < $end && ( '"' === $tag[ $raw ] || "'" === $tag[ $raw ] ) ? 'quoted' : 'unquoted' );
+			if ( $found === $limit || $key !== $name || ( '' !== $value && strtolower( trim( $held ) ) !== $value ) ) {
+				$before = $kind;
+				continue;
+			}
+			++$found;
+			$last = count( $cuts ) - 1;
+			if ( $last >= 0 && $cuts[ $last ][1] === $prev ) {
+				$cuts[ $last ][1] = $end;
+			} else {
+				$cuts[] = array( $prev, $end, $before );
+			}
+		}
+		$edits = array();
+		foreach ( $cuts as [ $from, $end, $after ] ) {
+			$edits[] = array( $from, $end - $from, self::separator( $after, $tag, $end ) );
+		}
+		return self::apply_edits( $tag, $edits );
+	}
+
+	/**
+	 * What must stay between two parts of a tag once the attributes between
+	 * them are cut, so the browser reads both parts as it did before.
+	 *
+	 * An unquoted value runs on through `/` and any name (`src=/a.jpg/`), so
+	 * it needs a space before anything but `>`. After a bare name, `=` would
+	 * give that name a value, even with whitespace before it, so a `=` that
+	 * starts the next name gets ` /`. A name joined to what came before gets
+	 * a space.
+	 *
+	 * @param string $after 'name', 'unquoted' or 'quoted': what the cut follows.
+	 * @param string $tag   The whole tag.
+	 * @param int    $at    Where the kept text starts again after the cut.
+	 */
+	private static function separator( string $after, string $tag, int $at ): string {
+		$next = $tag[ $at ] ?? '';
+		if ( 'name' === $after && '' !== $next && false !== strpos( " \t\n\f\r", $next ) ) {
+			$skip = $at + strspn( $tag, " \t\n\f\r", $at );
+			return '=' === ( $tag[ $skip ] ?? '' ) ? ' /' : '';
+		}
+		if ( '' === $next || false !== strpos( " \t\n\f\r>", $next ) ) {
+			return '';
+		}
+		if ( '/' === $next ) {
+			return 'unquoted' === $after ? ' ' : '';
+		}
+		if ( '=' === $next ) {
+			return 'name' === $after ? ' /' : ( 'unquoted' === $after ? ' ' : '' );
+		}
+		return ' ';
+	}
+
+	/** Whether an <img> or <video> tag hides itself, by `hidden` or an inline display:none. */
+	private static function tag_hidden( string $tag, string $name ): bool {
+		if ( ! self::$bounded ) {
+			return Lazy_Loader::tag_is_hidden( $tag, $name );
+		}
+		return null !== self::attribute( $tag, 'hidden' )
+			|| (bool) preg_match( '#(?<![-\w])display\s*:\s*none#i', (string) self::attribute( $tag, 'style' ) );
+	}
+
+	/** Lazy_Loader::is_background_video_without_poster(), reading attributes by boundaries when measured. */
+	private static function background_video_without_poster( string $tag ): bool {
+		if ( ! self::$bounded ) {
+			return Lazy_Loader::is_background_video_without_poster( $tag );
+		}
+		$has = static fn( string $name ): bool => null !== self::attribute( $tag, $name );
+		return ( $has( 'autoplay' ) || $has( 'data-xspeed-autoplay' ) ) && $has( 'muted' ) && $has( 'loop' ) && ! $has( 'controls' )
+			&& '' === trim( (string) self::attribute( $tag, 'poster' ) );
 	}
 
 	/**
@@ -1505,7 +2046,7 @@ final class Resource_Hints_Processor {
 	 * we can't read still competes. (FBS-83553 H1 "logo before hero".)
 	 */
 	private static function looks_too_small( string $tag ): bool {
-		if ( false !== stripos( $tag, 'data-no-lcp' ) ) {
+		if ( self::$bounded ? null !== self::attribute( $tag, 'data-no-lcp' ) : false !== stripos( $tag, 'data-no-lcp' ) ) {
 			return true;
 		}
 		// Marker check against class / id / src (covers "custom-logo", a
@@ -1578,6 +2119,7 @@ final class Resource_Hints_Processor {
 				'sizes'  => $text( $item['sizes'] ?? '', 512 ),
 				'kind'   => 'background' === ( $item['kind'] ?? '' ) ? 'background' : 'img',
 				'media'  => trim( $media ),
+				'require_img_match' => true === ( $item['require_img_match'] ?? false ),
 			);
 		}
 		return $out;
@@ -1592,9 +2134,10 @@ final class Resource_Hints_Processor {
 	 *
 	 * @param string                                                                           $html       Page HTML.
 	 * @param array<int,array{url:string,srcset:string,sizes:string,kind:string,media:string}> $candidates From supplied_candidates().
+	 * @param bool                                                                             $real       Count only real tags, as the measured pass does.
 	 * @return array{0:string,1:string} [rewritten html, preload markup]
 	 */
-	private static function build_supplied_preload( string $html, array $candidates ): array {
+	private static function build_supplied_preload( string $html, array $candidates, bool $real = false ): array {
 		// Scoped when any preload carries a media rule, even a single one:
 		// Pro sends one desktop-only candidate when the phone's LCP is text,
 		// and promoting that <img> made phones download a hero they hide.
@@ -1610,11 +2153,12 @@ final class Resource_Hints_Processor {
 		// background.
 		$promote = array();
 		$matched = array();
-		if ( preg_match_all( '#<img\b[^>]*>#i', $html, $imgs, PREG_OFFSET_CAPTURE ) ) {
+		$images  = self::image_tags( $html, $real );
+		if ( ! empty( $images ) ) {
 			foreach ( $candidates as $c => $candidate ) {
-				foreach ( $imgs[0] as $index => $match ) {
+				foreach ( $images as $index => $match ) {
 					[ $tag, $offset ] = $match;
-					if ( self::offset_in_ranges( $offset, $skip ) || Lazy_Loader::tag_is_hidden( $tag, 'img' ) ) {
+					if ( self::offset_in_ranges( $offset, $skip ) || self::tag_hidden( $tag, 'img' ) ) {
 						continue;
 					}
 					[ $src, $img_srcset, $img_sizes ] = self::effective_image_src( $tag );
@@ -1622,7 +2166,7 @@ final class Resource_Hints_Processor {
 						continue;
 					}
 					$promote[ $index ] = true;
-					$matched[ $c ]     = true;
+					$matched[ $c ]     = $index;
 					// The <img> may already be served as a format sibling the
 					// answer did not name (`hero.png.webp` for `hero.png`: an
 					// image plugin swapped it for this browser). Preload what
@@ -1644,33 +2188,56 @@ final class Resource_Hints_Processor {
 			}
 		}
 
-		$seen = -1;
-		$html = (string) preg_replace_callback(
-			'#<img\b[^>]*>#i',
-			static function ( array $m ) use ( &$seen, $promote, $scoped ) {
-				++$seen;
-				if ( isset( $promote[ $seen ] ) ) {
-					// Scoped to a device: make the <img> lazy, so the device
-					// that hides it never downloads it. Keeping whatever
-					// `loading` it had was not enough: Lazy Load's default
-					// "load the first image straight away" had already made
-					// it eager. The device that shows it gets it from its own
-					// preload, which already fetched it early.
-					return $scoped ? self::force_lazy( self::set_fetchpriority( $m[0] ) ) : self::promote_lcp_img( $m[0] );
+		// A scoped <img> stays lazy, and with `sizes="auto"` alone it picks
+		// its file from its layout width, which no preload knows. Its
+		// candidate is dropped before anything changes: no preload, no
+		// `high`, and with nothing left, no other <img> loses its `high`.
+		$dropped   = array();
+		$untouched = array();
+		if ( $scoped ) {
+			foreach ( $matched as $c => $index ) {
+				if ( self::auto_sizes_unprovable( $candidates[ $c ]['srcset'], $candidates[ $c ]['sizes'] ) ) {
+					$dropped[ $c ] = true;
 				}
-				if ( 'high' === strtolower( self::attr( $m[0], 'fetchpriority' ) ) ) {
-					return (string) preg_replace( '#\s*(?<![-\w])fetchpriority\s*=\s*(["\']?)high\1#i', '', $m[0], 1 );
+			}
+			foreach ( array_keys( $promote ) as $index ) {
+				if ( array() === array_diff( array_keys( $matched, $index, true ), array_keys( $dropped ) ) ) {
+					unset( $promote[ $index ] );
+					$untouched[ $index ] = true;
 				}
+			}
+			if ( count( $dropped ) === count( $candidates ) ) {
+				return array( $html, '' );
+			}
+		}
+
+		$seen    = -1;
+		$rewrite = static function ( array $m ) use ( &$seen, $promote, $scoped, $untouched ) {
+			++$seen;
+			if ( isset( $untouched[ $seen ] ) ) {
 				return $m[0];
-			},
-			$html
-		);
+			}
+			if ( isset( $promote[ $seen ] ) ) {
+				// Scoped to a device: make the <img> lazy, so the device
+				// that hides it never downloads it. Keeping whatever
+				// `loading` it had was not enough: Lazy Load's default
+				// "load the first image straight away" had already made
+				// it eager. The device that shows it gets it from its own
+				// preload, which already fetched it early.
+				return $scoped ? self::without_auto_sizes_attr( self::force_lazy( self::set_fetchpriority( $m[0] ) ) ) : self::promote_lcp_img( $m[0] );
+			}
+			return self::without_high( $m[0] );
+		};
+		$html = $real ? self::rewrite_tags( $html, $images, $rewrite ) : (string) preg_replace_callback( '#<img\b[^>]*>#i', $rewrite, $html );
 
 		$preload = '';
 		foreach ( $candidates as $c => $candidate ) {
 			// An image the page shows through no <img> is a background,
 			// whatever the answer said: nothing here can wrap it in <picture>.
 			$kind     = isset( $matched[ $c ] ) ? $candidate['kind'] : 'background';
+			if ( isset( $dropped[ $c ] ) ) {
+				continue;
+			}
 			$intent = self::preload_link( $candidate['url'], $candidate['srcset'], $candidate['sizes'], $kind, $candidate['media'] );
 			if ( ! self::preload_covered( $html . $preload, $intent ) ) {
 				$preload .= $intent;
@@ -1697,9 +2264,10 @@ final class Resource_Hints_Processor {
 	 * cannot be applied to this page, so the automatic pick runs instead.
 	 *
 	 * @param mixed  $choice What the module resolved.
+	 * @param bool   $real   Count only real tags, as the measured pass does.
 	 * @return array<int,array{url:string,srcset:string,sizes:string,kind:string,media:string}>|null
 	 */
-	private static function chosen_candidates( string $html, $choice ): ?array {
+	private static function chosen_candidates( string $html, $choice, bool $real = false ): ?array {
 		if ( ! is_array( $choice ) ) {
 			return null;
 		}
@@ -1710,10 +2278,12 @@ final class Resource_Hints_Processor {
 		$pattern = trim( (string) ( $choice['pattern'] ?? '' ) );
 		$skip    = array_merge( self::chrome_container_ranges( $html ), Lazy_Loader::hidden_ranges( $html ) );
 
-		if ( ( ! empty( $urls ) || '' !== $pattern ) && preg_match_all( '#<img\b[^>]*>#i', $html, $imgs, PREG_OFFSET_CAPTURE ) ) {
-			foreach ( $imgs[0] as $match ) {
+		if ( ! empty( $urls ) || '' !== $pattern ) {
+			// A rule naming `fold.jpg` matched a script template of that
+			// image first, which then took the eager loading and `high`. (#822)
+			foreach ( self::image_tags( $html, $real ) as $match ) {
 				[ $tag, $offset ] = $match;
-				if ( self::offset_in_ranges( $offset, $skip ) || Lazy_Loader::tag_is_hidden( $tag, 'img' ) ) {
+				if ( self::offset_in_ranges( $offset, $skip ) || self::tag_hidden( $tag, 'img' ) ) {
 					continue;
 				}
 				[ $src, $srcset, $sizes ] = self::effective_image_src( $tag );
@@ -1770,31 +2340,37 @@ final class Resource_Hints_Processor {
 	 * `loading="eager"`, so a lazy loader that runs later leaves it alone.
 	 *
 	 * @param array<int,array{url:string,srcset:string,sizes:string,kind:string,media:string}> $candidates
+	 * @param bool                                                                             $real       Count only real tags, as the measured pass does.
 	 * @return array{0:string,1:string} [rewritten html, preload markup]
 	 */
-	private static function build_chosen_preload( string $html, array $candidates ): array {
-		[ $html, $preload ] = self::build_supplied_preload( $html, $candidates );
+	private static function build_chosen_preload( string $html, array $candidates, bool $real = false ): array {
+		[ $html, $preload ] = self::build_supplied_preload( $html, $candidates, $real );
 		if ( empty( $candidates ) ) {
 			return array( $html, $preload );
 		}
-		$html = (string) preg_replace_callback(
-			'#<img\b[^>]*>#i',
-			static function ( array $m ): string {
-				if ( 'high' !== strtolower( self::attr( $m[0], 'fetchpriority' ) ) ) {
-					return $m[0];
-				}
-				$tag = (string) preg_replace( '#\s*(?<![-\w])loading\s*=\s*(["\']?)[a-z]*\1#i', '', $m[0], 1 );
-				return (string) preg_replace( '#<img\b#i', '<img loading="eager"', $tag, 1 );
-			},
-			$html
-		);
+		$eager = static function ( array $m ): string {
+			if ( 'high' !== strtolower( self::attr( $m[0], 'fetchpriority' ) ) ) {
+				return $m[0];
+			}
+			$tag = self::without_loading( $m[0] );
+			return (string) preg_replace( '#<img\b#i', '<img loading="eager"', $tag, 1 );
+		};
+		$html = $real ? self::rewrite_tags( $html, self::image_tags( $html, true ), $eager ) : (string) preg_replace_callback( '#<img\b[^>]*>#i', $eager, $html );
 		return array( $html, $preload );
 	}
 
 	/** Set `loading="lazy"` on an <img>, replacing any other loading value. */
 	private static function force_lazy( string $tag ): string {
-		$tag = (string) preg_replace( '#\s*(?<![-\w])loading\s*=\s*(["\']?)[a-z]*\1#i', '', $tag, 1 );
+		$tag = self::without_loading( $tag );
 		return (string) preg_replace( '#<img\b#i', '<img loading="lazy"', $tag, 1 );
+	}
+
+	/** An <img> tag without its first `loading` attribute. */
+	private static function without_loading( string $tag ): string {
+		if ( self::$bounded ) {
+			return self::remove_attribute( $tag, 'loading' );
+		}
+		return (string) preg_replace( '#\s*(?<![-\w])loading\s*=\s*(["\']?)[a-z]*\1#i', '', $tag, 1 );
 	}
 
 	/** Match image identity through the active CDN mapping and format siblings. */
@@ -1802,9 +2378,350 @@ final class Resource_Hints_Processor {
 		return Cdn_Rewriter::same_asset( $a, $b, self::$cdn_context );
 	}
 
+	/**
+	 * The measured main image of the page copy being built, or '' when there
+	 * is none or the answer is not understood.
+	 *
+	 * @param string $page_url The page being served.
+	 * @param string $device   The cache copy: 'mobile', 'tablet' or 'desktop' while the page cache keeps one per device, else ''.
+	 */
+	private static function measured_lcp_url( string $page_url, string $device ): string {
+		/**
+		 * The image a browser measured as the main (LCP) image of this page.
+		 *
+		 * `$device` names the cache copy being built while the page cache
+		 * keeps a copy per device. It is '' while one copy serves every
+		 * device: answer then only when every device measured the same
+		 * image, because phones and desktops get this one page.
+		 *
+		 * @param array{lcp:string}|null $hints    Null leaves the page alone.
+		 * @param string                 $page_url The page being served.
+		 * @param string                 $device   'mobile', 'tablet', 'desktop' or ''.
+		 */
+		$answer = apply_filters( 'xspeed_measured_image_hints', null, $page_url, $device );
+		$url    = is_array( $answer ) ? ( $answer['lcp'] ?? null ) : null;
+		if ( ! is_string( $url ) || strlen( $url ) > 2048 || preg_match( '/[\s<>"\']/', $url )
+			|| ! preg_match( '#^https?://#i', $url ) || ! is_array( $parts = wp_parse_url( $url ) ) || empty( $parts['host'] )
+			|| isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
+			return '';
+		}
+		return $url;
+	}
 
+	/**
+	 * Which supplied candidate the measured main image agrees with: -1 for
+	 * no supplied answer, the index of an <img> candidate that names the
+	 * same image, or null when they disagree. An answer of "no main image",
+	 * or one naming another image, disagrees.
+	 *
+	 * A media-scoped answer on a page that one copy serves to every device
+	 * disagrees too. The measured image would load straight away on every
+	 * device, while the answer keeps it to one.
+	 *
+	 * @param array<int,array<string,mixed>>|null $supplied From supplied_candidates().
+	 * @param string                              $device   The cache copy, '' for one copy for every device.
+	 */
+	private static function measured_agreement( string $url, ?array $supplied, string $device ): ?int {
+		if ( null === $supplied ) {
+			return -1;
+		}
+		if ( '' === $device && '' !== implode( '', array_column( $supplied, 'media' ) ) ) {
+			return null;
+		}
+		foreach ( $supplied as $at => $candidate ) {
+			if ( 'img' === $candidate['kind'] && ( self::same_url( $candidate['url'], $url ) || self::srcset_has( $candidate['srcset'], $url ) ) ) {
+				return $at;
+			}
+		}
+		return null;
+	}
 
+	/**
+	 * Preload each candidate's current <img> after checking that it fetches
+	 * the candidate's URL.
+	 *
+	 * Each candidate is checked on its own. It needs exactly one visible
+	 * <img>, outside site chrome, <picture> and deferred sections, whose
+	 * src or srcset fetches the URL (through the CDN mapping, or as its
+	 * `.webp`/`.avif` sibling). The preload carries that tag's own src,
+	 * srcset and sizes and the candidate's `media`, so a page changed since
+	 * it was measured never gets a hint for a file it no longer shows. A
+	 * candidate with no match, a second match, or a format filter that
+	 * changes the request in a way hint_fetches() cannot prove is dropped;
+	 * the others still apply. So is a scoped one that stays lazy with
+	 * `sizes="auto"` alone, before it changes anything.
+	 *
+	 * What each matched <img> gets depends on the candidate's `action`:
+	 *  - `promote` (the default without `media`): loses `loading="lazy"`
+	 *    and gets `fetchpriority="high"`;
+	 *  - `scoped` (the default with `media`): gets `fetchpriority="high"`
+	 *    and is made lazy where the Lazy module allows it, so the device
+	 *    that hides it does not download it;
+	 *  - `lazy`: no preload; made lazy where the Lazy module allows it.
+	 * Every other <img> keeps its `loading` and gives up only a competing
+	 * `fetchpriority="high"`. With no preload left, the page is returned
+	 * unchanged.
+	 *
+	 * @param array<int,array{url:string,kind:string,media:string,action?:string}> $candidates The images to find.
+	 * @param string[]                                                              $exclusions Image preload exclusions.
+	 * @return array{0:string,1:string,2?:bool} [html, preload markup, true when matched]
+	 */
+	private static function build_matched_preload( string $html, array $candidates, array $exclusions ): array {
+		// Read and edit as the browser parses, whatever the setting.
+		$bounded       = self::$bounded;
+		self::$bounded = true;
+		try {
+			$skip   = array_merge( self::chrome_container_ranges( $html ), Lazy_Loader::hidden_ranges( $html ), self::turbo_ranges( $html ) );
+			$masked = Html_Spans::mask( $html );
+			foreach ( self::real_tags( $html, array( 'picture' ) ) as [ , $offset ] ) {
+				$skip[] = array( $offset, Html_Spans::element_end( $masked, $offset ) ?? strlen( $html ) );
+			}
+			$images = self::real_tags( $html, array( 'img' ) );
 
+			$rank    = array( 'lazy' => 1, 'scoped' => 2, 'promote' => 3 );
+			$actions = array();
+			$skipped = array();
+			$preload = '';
+			foreach ( $candidates as $candidate ) {
+				$action = $candidate['action'] ?? ( '' === $candidate['media'] ? 'promote' : 'scoped' );
+				$match  = 'img' === $candidate['kind'] && isset( $rank[ $action ] ) ? self::live_image( $images, $candidate['url'], $skip, $exclusions ) : null;
+				if ( null === $match ) {
+					continue;
+				}
+				[ $index, $src, $srcset, $sizes, $src_key, $set ] = $match;
+				if ( 'lazy' !== $action ) {
+					// A lazy <img> sized by `sizes="auto"` alone picks its file
+					// from its layout width, which a preload cannot know. It
+					// is left as it is, with no preload and no `high`.
+					$lazy = 'scoped' === $action && 'lazy' === strtolower( self::attr( self::lazy_if_allowed( $images[ $index ][0] ), 'loading' ) );
+					if ( $lazy && self::auto_sizes_unprovable( $srcset, $sizes ) ) {
+						$skipped[ $index ] = true;
+						continue;
+					}
+					$intent = self::preload_link( $src, $srcset, $sizes, 'img', $candidate['media'] );
+					if ( ! self::hint_fetches( self::tag_attrs( $intent ), $src_key, $set, self::src_is_quoted( $images[ $index ][0] ) ) ) {
+						continue;
+					}
+					if ( ! self::preload_covered( $html . $preload, $intent ) ) {
+						$preload .= $intent;
+					}
+				}
+				if ( $rank[ $action ] > ( isset( $actions[ $index ] ) ? $rank[ $actions[ $index ] ] : 0 ) ) {
+					$actions[ $index ] = $action;
+				}
+			}
+			if ( ! in_array( 'promote', $actions, true ) && ! in_array( 'scoped', $actions, true ) ) {
+				return array( $html, '' );
+			}
+
+			$edits = array();
+			foreach ( $images as $index => [ $tag, $offset ] ) {
+				switch ( $actions[ $index ] ?? '' ) {
+					case 'promote':
+						$new = self::promote_lcp_img( $tag );
+						break;
+					case 'scoped':
+						$new = self::without_auto_sizes_attr( self::set_fetchpriority( self::lazy_if_allowed( $tag ) ) );
+						break;
+					case 'lazy':
+						$new = self::lazy_if_allowed( self::without_high( $tag ) );
+						break;
+					default:
+						// A skipped scoped image keeps every attribute.
+						$new = isset( $skipped[ $index ] ) ? $tag : self::without_high( $tag );
+				}
+				if ( $new !== $tag ) {
+					$edits[] = array( $offset, strlen( $tag ), $new );
+				}
+			}
+			return array( self::apply_edits( $html, $edits ), $preload, true );
+		} finally {
+			self::$bounded = $bounded;
+		}
+	}
+
+	/**
+	 * The one visible <img> that fetches $url, or null when none or more
+	 * than one does, or when it cannot be preloaded as it is: inside skipped
+	 * markup, excluded from preloading, or carrying a lazy loader's
+	 * placeholder or a request attribute the preload cannot copy.
+	 *
+	 * The <img> fetches $url when its src or a srcset URL is $url after the
+	 * CDN mapping, or is its `.webp`/`.avif` sibling (`hero.jpg.webp` for
+	 * `hero.jpg`), the one format mapping this can prove.
+	 *
+	 * @param array<int,array{0:string,1:int}> $images     From real_tags().
+	 * @param array<int,array{0:int,1:int}>    $skip       Ranges no main image can sit in.
+	 * @param string[]                         $exclusions Image preload exclusions.
+	 * @return array{0:int,1:string,2:string,3:string,4:string,5:string[]}|null [index, src, srcset, sizes, src key, fetch set]
+	 */
+	private static function live_image( array $images, string $url, array $skip, array $exclusions ): ?array {
+		$key = Cdn_Rewriter::asset_key( $url, self::$cdn_context );
+		if ( null === $key ) {
+			return null;
+		}
+		$key   = self::format_original( $key );
+		$match = null;
+		foreach ( $images as $index => [ $tag, $offset ] ) {
+			if ( self::offset_in_ranges( $offset, $skip ) || self::tag_hidden( $tag, 'img' ) ) {
+				continue;
+			}
+			$attrs   = self::tag_attrs( $tag );
+			$src     = html_entity_decode( $attrs['src'] ?? '', ENT_QUOTES );
+			$src_key = Cdn_Rewriter::asset_key( $src, self::$cdn_context );
+			$set     = self::fetch_set( $attrs['srcset'] ?? '' );
+			$urls    = array_map( static fn ( string $entry ): string => self::format_original( explode( "\n", $entry, 2 )[0] ), $set ?? array() );
+			if ( $key !== self::format_original( (string) $src_key ) && ! in_array( $key, $urls, true ) ) {
+				continue;
+			}
+			// A lazy loader's placeholder, or a request attribute the
+			// preload cannot copy, means the <img> fetches something
+			// else, or fetches it a second time.
+			$unsupported = array( 'crossorigin', 'referrerpolicy', 'data-src', 'data-srcset', 'data-lazy-src', 'data-lazy-srcset', 'data-no-optimize' );
+			if ( null !== $match || null === $src_key || null === $set || self::matches_any( $tag, $exclusions )
+				|| array_intersect_key( $attrs, array_flip( $unsupported ) ) ) {
+				return null;
+			}
+			$match = array( $index, $src, $attrs['srcset'] ?? '', $attrs['sizes'] ?? '', $src_key, $set );
+		}
+		return $match;
+	}
+
+	/**
+	 * Whether a preload, after the `xspeed_lcp_preload_*` filters, fetches
+	 * what the matched <img> will fetch.
+	 *
+	 * Unfiltered, it must name the <img>'s own src and srcset. A filter may
+	 * point it at the `.webp` or `.avif` sibling with the matching `type`
+	 * (`hero.jpg` to `hero.jpg.webp`, `image/webp`): an image layer that
+	 * does this later wraps the <img> in <picture> with a <source> of that
+	 * type built the same way, and only a browser that takes that <source>
+	 * fetches a typed preload. Every href and srcset URL must then be the
+	 * original or its sibling in that one format, with the same
+	 * descriptors. Only the file name in the URL's path may change; the
+	 * query and fragment stay as they are. The <img> must quote its `src`,
+	 * as the image layer only wraps such a tag. Anything else would fetch
+	 * a file the page does not.
+	 *
+	 * @param array<string,string> $hint       The preload's attributes.
+	 * @param string               $src_key    The <img> src's asset key.
+	 * @param string[]             $set        The <img> srcset's fetch set.
+	 * @param bool                 $quoted_src Whether the <img> quotes its src.
+	 */
+	private static function hint_fetches( array $hint, string $src_key, array $set, bool $quoted_src = true ): bool {
+		$href = Cdn_Rewriter::asset_key( html_entity_decode( $hint['href'] ?? '', ENT_QUOTES ), self::$cdn_context );
+		$hint_set = self::fetch_set( $hint['imagesrcset'] ?? '' );
+		if ( null === $href || null === $hint_set || count( $hint_set ) !== count( $set ) ) {
+			return false;
+		}
+		if ( ! isset( $hint['type'] ) ) {
+			return $href === $src_key && $hint_set === $set;
+		}
+		if ( ! $quoted_src || ! preg_match( '#^image/(webp|avif)$#D', strtolower( trim( html_entity_decode( $hint['type'], ENT_QUOTES ) ) ), $format ) ) {
+			return false;
+		}
+		// The original of a URL whose path is its sibling in this format,
+		// or the URL itself. The query and fragment are kept as they are.
+		$original = static function ( string $url ) use ( $format ): string {
+			$cut  = strcspn( $url, '?#' );
+			$path = (string) preg_replace( '#(\.(?:jpe?g|png))\.' . $format[1] . '$#iD', '$1', substr( $url, 0, $cut ) );
+			return $path . substr( $url, $cut );
+		};
+		if ( $original( $href ) !== $src_key || $href === $src_key ) {
+			return false;
+		}
+		$back = array_map(
+			static function ( string $entry ) use ( $original ): string {
+				[ $url, $descriptor ] = explode( "\n", $entry, 2 );
+				return $original( $url ) . "\n" . $descriptor;
+			},
+			$hint_set
+		);
+		sort( $back, SORT_STRING );
+		return $back === $set;
+	}
+
+	/**
+	 * An <img> made lazy, where the Lazy module would make it lazy: while it
+	 * lazy-loads images, the tag carries no `data-skip-lazy` or
+	 * `data-no-lazy`, and matches none of its exclusions. An `eager` stays
+	 * unless the Lazy module wrote it in this request only because the
+	 * image was one of the first (Lazy_Loader::budget_eager_images()), for a
+	 * tag with this src and srcset: that budget assumed one hero for every
+	 * device. An author's `eager` stays.
+	 */
+	private static function lazy_if_allowed( string $tag ): string {
+		if ( null === self::$lazy_rules || false !== stripos( $tag, 'data-skip-lazy' ) || false !== stripos( $tag, 'data-no-lazy' )
+			|| self::matches_any( $tag, self::$lazy_rules ) ) {
+			return $tag;
+		}
+		$loading = strtolower( trim( html_entity_decode( (string) self::attribute( $tag, 'loading' ), ENT_QUOTES ) ) );
+		if ( 'lazy' === $loading ) {
+			return $tag;
+		}
+		if ( 'eager' === $loading ) {
+			$src       = html_entity_decode( (string) self::attribute( $tag, 'src' ), ENT_QUOTES );
+			$srcset    = html_entity_decode( (string) self::attribute( $tag, 'srcset' ), ENT_QUOTES );
+			$by_budget = false;
+			foreach ( Lazy_Loader::budget_eager_images() as $written ) {
+				$by_budget = $by_budget || ( self::same_url( $written['src'], $src ) && self::same_srcset( $written['srcset'], $srcset ) );
+			}
+			if ( ! $by_budget ) {
+				return $tag;
+			}
+		}
+		return self::force_lazy( $tag );
+	}
+
+	/** Whether two srcsets offer the same files with the same descriptors. */
+	private static function same_srcset( string $a, string $b ): bool {
+		$set_a = self::fetch_set( $a );
+		return null !== $set_a ? $set_a === self::fetch_set( $b ) : self::normalized_space( $a ) === self::normalized_space( $b );
+	}
+
+	/**
+	 * Whether a lazy <img> with this srcset and sizes fetches a file no
+	 * preload can name: width descriptors with `sizes="auto"` and nothing
+	 * after it. The browser then picks by the image's layout width.
+	 */
+	private static function auto_sizes_unprovable( string $srcset, string $sizes ): bool {
+		$set = self::fetch_set( $srcset );
+		if ( null === $set || count( $set ) < 2 || ! preg_match( '/\n[0-9]+w$/D', $set[0] ) ) {
+			return false;
+		}
+		$sizes = html_entity_decode( $sizes, ENT_QUOTES );
+		return (bool) preg_match( '/^\s*auto\s*(?:,|$)/i', $sizes ) && '' === self::without_auto_sizes( $sizes );
+	}
+
+	/**
+	 * A preloaded <img> without a leading `auto` in its `sizes`. A scoped
+	 * one stays lazy, and a lazy <img> reads `auto` as its layout width,
+	 * while its preload read the rest of the list: the browser fetched both
+	 * files. The <img> keeps the rest, the value `imagesizes` has, or loses
+	 * `sizes` when nothing is left.
+	 */
+	private static function without_auto_sizes_attr( string $tag ): string {
+		foreach ( self::attribute_spans( $tag ) as [ $key, $held, $at, $end ] ) {
+			if ( 'sizes' !== $key ) {
+				continue;
+			}
+			$sizes = html_entity_decode( $held, ENT_QUOTES );
+			if ( ! preg_match( '/^\s*auto\s*(?:,|$)/i', $sizes ) ) {
+				return $tag;
+			}
+			$rest = self::without_auto_sizes( $sizes );
+			if ( '' === $rest ) {
+				return self::remove_attribute( $tag, 'sizes', '', -1 );
+			}
+			return substr_replace( $tag, 'sizes="' . esc_attr( $rest ) . '"', $at, $end - $at );
+		}
+		return $tag;
+	}
+
+	/** A decoded `sizes` value without a leading `auto` entry. */
+	private static function without_auto_sizes( string $sizes ): string {
+		return trim( (string) preg_replace( '/^\s*auto\s*(?:,|$)/i', '', $sizes ) );
+	}
 
 	/** Compare final fetches rather than format-sibling image identity. */
 	private static function preload_covered( string $html, string $intent ): bool {
@@ -1824,12 +2741,33 @@ final class Resource_Hints_Processor {
 			}
 			$set = self::fetch_set( $attrs['imagesrcset'] ?? '' );
 			$wanted_set = self::fetch_set( $wanted['imagesrcset'] ?? '' );
+			// A CORS or referrer-policy preload is a different request from
+			// a plain <img>, so it covers nothing the <img> fetches.
+			if ( self::request_mode( $attrs ) !== self::request_mode( $wanted ) ) {
+				continue;
+			}
 			if ( null !== $set && null !== $wanted_set && $set === $wanted_set
 				&& ( empty( $set ) || self::normalized_space( $attrs['imagesizes'] ?? '' ) === self::normalized_space( $wanted['imagesizes'] ?? '' ) ) ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The request settings a preload must share with the image it covers:
+	 * the CORS mode (a bare or unknown `crossorigin` is `anonymous`) and the
+	 * referrer policy.
+	 *
+	 * @param array<string,string> $attrs From tag_attrs().
+	 * @return array{0:string,1:string}
+	 */
+	private static function request_mode( array $attrs ): array {
+		$cors = '';
+		if ( isset( $attrs['crossorigin'] ) ) {
+			$cors = 'use-credentials' === strtolower( html_entity_decode( $attrs['crossorigin'], ENT_QUOTES ) ) ? 'use-credentials' : 'anonymous';
+		}
+		return array( $cors, strtolower( self::normalized_space( $attrs['referrerpolicy'] ?? '' ) ) );
 	}
 
 	private static function normalized_space( string $value ): string {
@@ -1902,25 +2840,81 @@ final class Resource_Hints_Processor {
 			}
 			$i = $gt + 1;
 			$name = strtolower( $token[2] );
-			if ( in_array( $name, array( 'template', 'noscript' ), true ) ) {
+			// Measured: <template> nests on its own count, and a browser with
+			// scripting on reads <noscript> as raw text to its own end tag. A
+			// shared count let a stray </noscript> inside a template expose
+			// its images, and a <template> inside noscript hide the rest of
+			// the page. (#822)
+			$opaque = self::$bounded ? array( 'template' ) : array( 'template', 'noscript' );
+			if ( in_array( $name, $opaque, true ) ) {
 				$inert = '/' === $token[1] ? max( 0, $inert - 1 ) : $inert + 1;
 				continue;
 			}
 			if ( '/' === $token[1] ) {
 				continue;
 			}
-			if ( in_array( $name, array( 'script', 'style', 'textarea', 'title' ), true ) ) {
+			if ( 0 === $inert && 'noscript' !== $name && ( empty( $names ) || in_array( $name, $names, true ) ) ) {
+				$out[] = array( substr( $html, $lt, $gt + 1 - $lt ), $lt );
+			}
+			if ( self::$bounded && in_array( $name, array( 'script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'noembed', 'noframes', 'xmp' ), true ) ) {
+				$close = self::raw_text_close( $html, $i, $name );
+				$gt    = null === $close ? null : self::tag_end( $html, $close + 2 + strlen( $name ) );
+				if ( null === $gt ) {
+					break;
+				}
+				$i = $gt + 1;
+			} elseif ( in_array( $name, array( 'script', 'style', 'textarea', 'title' ), true ) ) {
 				if ( ! preg_match( '#</' . $name . '\s*>#i', $html, $close, PREG_OFFSET_CAPTURE, $i ) ) {
 					break;
 				}
 				$i = $close[0][1] + strlen( $close[0][0] );
-				continue;
-			}
-			if ( 0 === $inert && ( empty( $names ) || in_array( $name, $names, true ) ) ) {
-				$out[] = array( substr( $html, $lt, $gt + 1 - $lt ), $lt );
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * Offset of the end tag that closes a raw-text element whose body starts
+	 * at $from, or null when it never closes. An end tag counts only when the
+	 * name is followed by whitespace, `/` or `>`, as in the HTML tokenizer.
+	 */
+	private static function raw_text_close( string $html, int $from, string $name ): ?int {
+		if ( 'script' === $name ) {
+			return self::script_close( $html, $from );
+		}
+		return preg_match( '#</' . $name . '(?=[\t\n\f\r />])#i', $html, $m, PREG_OFFSET_CAPTURE, $from ) ? $m[0][1] : null;
+	}
+
+	/**
+	 * Offset of the `</script` that ends a script body, following the HTML
+	 * tokenizer's escaped and double-escaped states. Inside `<!--`, a
+	 * `<script>` opens a double-escaped run in which `</script>` does not end
+	 * the script; `-->` leaves both states. Each search starts past the last
+	 * token, so the scan stays linear.
+	 */
+	private static function script_close( string $html, int $at ): ?int {
+		$state = 0; // 0 script data, 1 escaped, 2 double-escaped.
+		while ( preg_match( '#<!--|-->|<(/?)script(?=[\t\n\f\r />])#i', $html, $m, PREG_OFFSET_CAPTURE, $at ) ) {
+			[ $token, $pos ] = $m[0];
+			if ( '<!--' === $token ) {
+				$state = 0 === $state ? 1 : $state;
+				// Its dashes can also close it, as in `<!-->`.
+				$at = $pos + 2;
+				continue;
+			}
+			$at = $pos + strlen( $token );
+			if ( '-->' === $token ) {
+				$state = 0;
+			} elseif ( '/' === $m[1][0] ) {
+				if ( 2 !== $state ) {
+					return $pos;
+				}
+				$state = 1;
+			} elseif ( 1 === $state ) {
+				$state = 2;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -1954,6 +2948,9 @@ final class Resource_Hints_Processor {
 		$tag = self::set_fetchpriority( $tag );
 		// Drop loading="lazy" (WP core adds it by default). Leave other
 		// loading values (e.g. an explicit eager) intact — only lazy hurts.
+		if ( self::$bounded ) {
+			return self::remove_attribute( $tag, 'loading', 'lazy', -1 );
+		}
 		$tag = preg_replace( '#\s*\bloading=(["\'])\s*lazy\s*\1#i', '', $tag );
 		return (string) $tag;
 	}
@@ -1963,7 +2960,13 @@ final class Resource_Hints_Processor {
 	 * fetchpriority value is normalised to high rather than duplicated.
 	 */
 	private static function set_fetchpriority( string $tag ): string {
-		if ( preg_match( '#\bfetchpriority=(["\']).*?\1#i', $tag ) ) {
+		if ( self::$bounded ) {
+			foreach ( self::attribute_spans( $tag ) as [ $name, , $at, $end ] ) {
+				if ( 'fetchpriority' === $name ) {
+					return substr_replace( $tag, 'fetchpriority="high"', $at, $end - $at );
+				}
+			}
+		} elseif ( preg_match( '#\bfetchpriority=(["\']).*?\1#i', $tag ) ) {
 			return (string) preg_replace( '#\bfetchpriority=(["\']).*?\1#i', 'fetchpriority="high"', $tag, 1 );
 		}
 		// Insert right after "<img".
@@ -1979,10 +2982,11 @@ final class Resource_Hints_Processor {
 	 * hero image only started after the head's blocking scripts, which
 	 * doubled mobile LCP. Falls back to after <head>, then prepend.
 	 */
-	private static function inject_into_head( string $html, string $hints ): string {
-		// Only a supplied candidate's preload carries `media`, and that one
-		// must also wait for <meta name="viewport">.
-		$media = false !== strpos( $hints, ' media="' );
+	private static function inject_into_head( string $html, string $hints, bool $matched = false ): string {
+		// A preload with `media` must wait for <meta name="viewport">, and so
+		// must a matched preload with a responsive set: its `imagesizes` is
+		// read at the viewport width.
+		$media = false !== strpos( $hints, ' media="' ) || ( $matched && false !== strpos( $hints, ' imagesrcset="' ) );
 		$pos   = self::head_insert_offset( $html, $media );
 		if ( null !== $pos ) {
 			// Byte-for-byte what earlier versions wrote: no newline ahead of
@@ -2119,6 +3123,14 @@ final class Resource_Hints_Processor {
 	 */
 	private static function tag_attrs( string $tag ): array {
 		$out = array();
+		if ( self::$bounded ) {
+			foreach ( self::attribute_spans( $tag ) as [ $key, $value ] ) {
+				if ( ! isset( $out[ $key ] ) ) {
+					$out[ $key ] = trim( $value );
+				}
+			}
+			return $out;
+		}
 		preg_match_all( '#\s([^\s=/>"\']+)(?:\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+))?#', $tag, $m, PREG_SET_ORDER );
 		foreach ( $m as $a ) {
 			$key = strtolower( $a[1] );
@@ -2136,19 +3148,27 @@ final class Resource_Hints_Processor {
 	 * @return int|null
 	 */
 	private static function tag_end( string $html, int $from ) {
-		$len   = strlen( $html );
-		$quote = '';
-		for ( $j = $from; $j < $len; $j++ ) {
-			$c = $html[ $j ];
-			if ( '' !== $quote ) {
-				if ( $c === $quote ) {
-					$quote = '';
-				}
-			} elseif ( '"' === $c || "'" === $c ) {
-				$quote = $c;
-			} elseif ( '>' === $c ) {
+		if ( self::$bounded ) {
+			return self::scan_attributes( $html, $from )[1];
+		}
+		// Jump to the next quote or `>`, then over the whole quoted value: the
+		// same answer as reading one byte at a time, which cost milliseconds
+		// over the hundreds of tags a page holds. (#1028)
+		$len = strlen( $html );
+		$j   = $from;
+		while ( $j < $len ) {
+			$j += strcspn( $html, '"\'>', $j );
+			if ( $j >= $len ) {
+				return null;
+			}
+			if ( '>' === $html[ $j ] ) {
 				return $j;
 			}
+			$close = strpos( $html, $html[ $j ], $j + 1 );
+			if ( false === $close ) {
+				return null;
+			}
+			$j = $close + 1;
 		}
 		return null;
 	}

@@ -2,7 +2,7 @@
 /**
  * Managed_Edge_Purge — hand xSpeed's purges to the purge plugin xCloud
  * installs on sites whose Cloudflare Enterprise it provides (the "xCloud
- * purge plugin" in CONTEXT.md). Named for the role, an edge someone else
+ * purge plugin" in the glossary). Named for the role, an edge someone else
  * manages, so Pro can ask it without naming the service.
  *
  * @package XSpeed

@@ -41,6 +41,11 @@ final class LocalAnalyticsModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'enabled' => false,
+	);
+
 	/** After the other Pro rewrites; it touches only gtag script tags. */
 	public const FINAL_HTML_PRIORITY = 24;
 
@@ -150,7 +155,7 @@ final class LocalAnalyticsModule extends Module {
 		) {
 			return;
 		}
-		if ( empty( $this->get_setting( 'enabled', false ) ) ) {
+		if ( $this->plain_fields_empty( array( 'enabled' ) ) || empty( $this->get_setting( 'enabled', false ) ) ) {
 			return;
 		}
 

@@ -59,6 +59,7 @@ final class Mcp_Auth {
 			);
 		}
 
+		Mcp_Principal::begin( 0 );
 		$presented = self::extract_token( $request );
 
 		if ( '' === $presented ) {
@@ -79,6 +80,9 @@ final class Mcp_Auth {
 		}
 
 		Mcp_Rate_Limiter::clear();
+		// The broker route carries the pairing token, so it acts for the
+		// admin who minted it (Mcp_Principal).
+		Mcp_Principal::begin( Mcp_Pairing::owner_id() );
 		return true;
 	}
 

@@ -84,9 +84,9 @@ export function TopBar({
   onToggleTheme: () => void;
 }) {
   return (
-    <header className="sticky top-0 z-30 h-14 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 border-b border-line bg-paper">
+    <header className="xspeed-topbar sticky top-0 z-30 h-14 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 border-b border-line bg-paper">
       {/* Breadcrumb */}
-      <nav aria-label={__('Breadcrumb')} className="flex items-center gap-2 min-w-0">
+      <nav aria-label={__('Breadcrumb')} className="flex flex-1 items-center gap-2 min-w-0">
         {/* Drawer trigger — the only way to reach navigation below `md`,
             where the rail is off-canvas. */}
         {onOpenNav && (
@@ -103,10 +103,10 @@ export function TopBar({
           <button
             type="button"
             onClick={crumb.onBack}
-            className="inline-flex items-center gap-1 shrink-0 rounded-control px-2 py-1 text-[13px] text-ink-soft hover:text-ink hover:bg-panel transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="inline-flex items-center gap-1 min-w-0 rounded-control px-2 py-1 text-[13px] text-ink-soft hover:text-ink hover:bg-panel transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            <ChevronLeft size={15} aria-hidden="true" />
-            {crumb.backLabel}
+            <ChevronLeft size={15} className="shrink-0" aria-hidden="true" />
+            <span className="truncate">{crumb.backLabel}</span>
           </button>
         )}
         {crumb.backLabel && <span className="text-faint shrink-0" aria-hidden="true">/</span>}
@@ -124,8 +124,8 @@ export function TopBar({
           className="inline-flex items-center gap-2 rounded-control border border-line px-2.5 py-1.5 text-[12.5px] text-muted hover:text-ink hover:bg-panel transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <Search size={14} aria-hidden="true" />
-          <span className="hidden md:inline">{__('Search')}</span>
-          <kbd className="hidden md:inline-flex items-center h-[18px] px-1 rounded text-[10px] font-medium bg-panel text-muted">
+          <span className="xspeed-topbar-label hidden md:inline">{__('Search')}</span>
+          <kbd className="xspeed-topbar-label hidden md:inline-flex items-center h-[18px] px-1 rounded text-[10px] font-medium bg-panel text-muted">
             {SEARCH_SHORTCUT}
           </kbd>
         </button>
@@ -140,7 +140,7 @@ export function TopBar({
         {/* The status chips, hidden below `sm` as one group. `contents` keeps
             the wrapper out of the flex row, so each chip is spaced by the
             bar's own gap and an item that renders nothing leaves no gap. */}
-        <div className="hidden sm:contents">
+        <div className="xspeed-topbar-chips hidden sm:contents">
           <StatusItems />
           <StatusChip
             tone={hubConnected ? 'ok' : 'neutral'}

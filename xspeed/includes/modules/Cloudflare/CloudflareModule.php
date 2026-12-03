@@ -27,6 +27,11 @@ final class CloudflareModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.1.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'enabled' => false,
+	);
+
 	/**
 	 * Where the last connection-health result is cached: the outcome of the
 	 * most recent verify (token + zone reachable) or purge (Cache-Purge
@@ -247,6 +252,9 @@ final class CloudflareModule extends Module {
 	 * The real boot body — see boot() for why it runs on `init`.
 	 */
 	public function boot_on_init(): void {
+		if ( $this->plain_fields_empty( array( 'enabled' ) ) ) {
+			return;
+		}
 		$opts = $this->get_settings();
 		if ( empty( $opts['enabled'] ) ) {
 			return;

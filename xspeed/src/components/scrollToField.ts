@@ -49,12 +49,41 @@ function attempt(anchor: string, tries: number): void {
  * Request a scroll+blink to `<moduleSlug>:<fieldKey>`. Safe to call
  * before the panel has rendered — it retries until the anchor mounts.
  */
-export function requestFieldScroll(moduleSlug: string, fieldKey: string): void {
+export function requestFieldScroll(moduleSlug: string, fieldKey: string, announce = true): void {
   if (typeof window === 'undefined') return;
   const anchor = `${moduleSlug}:${fieldKey}`;
   pending = anchor;
   window.cancelAnimationFrame(rafId);
   rafId = window.requestAnimationFrame(() => attempt(anchor, 0));
+  if (!announce) return;
+  lastRequest = { anchor, at: Date.now() };
+  window.dispatchEvent(new CustomEvent(FIELD_SCROLL_EVENT, { detail: { anchor } }));
+}
+
+let lastRequest: { anchor: string; at: number } | null = null;
+
+/**
+ * The last announced target under `prefix`, if it is recent, handed out once.
+ * A panel that loads its state over the network mounts after the retry
+ * budget above has run out, so it asks for the request itself.
+ */
+export function takeFieldRequest(prefix: string, maxAgeMs = 15000): string | null {
+  if (!lastRequest || !lastRequest.anchor.startsWith(prefix) || Date.now() - lastRequest.at > maxAgeMs) return null;
+  const { anchor } = lastRequest;
+  lastRequest = null;
+  return anchor;
+}
+
+/**
+ * A panel that keeps fields in a collapsed section listens for this, so it
+ * can open the section before the retry budget runs out: a hidden field has
+ * no offsetParent and is never scrolled to.
+ */
+export const FIELD_SCROLL_EVENT = 'xspeed:field-scroll-request';
+
+/** The anchor still waiting to be scrolled to, for a panel that mounts after the request. */
+export function pendingFieldAnchor(): string | null {
+  return pending;
 }
 
 // CSS.escape isn't universal in every embedded webview; fall back to a

@@ -82,7 +82,9 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
     label: __('Cache'),
     icon: 'Zap',
     description: __('Page, object and browser caching, plus preload.'),
-    slugs: ['cache', 'preloader', 'browser-cache', 'object-cache', 'cache-coverage', 'adaptive-cache'],
+    // By family: the page cache and what feeds it, then the browser, then the
+    // object cache, which add-on object cache cards join (`group_after`).
+    slugs: ['cache', 'preloader', 'cache-coverage', 'adaptive-cache', 'browser-cache', 'object-cache'],
   },
   {
     id: 'performance',
@@ -153,6 +155,39 @@ export function groupById(id: string): SidebarGroup | undefined {
  */
 export function groupIdForSlug(slug: string): string | undefined {
   return SIDEBAR_GROUPS.find((g) => g.slugs.includes(slug))?.id;
+}
+
+/**
+ * An add-on module whose descriptor names a group here (`group` from its
+ * `ui_metadata()`) joins that group, after the curated slugs, instead of
+ * falling into "Other". Curated slugs and embedded modules keep their place.
+ * Called with each modules payload, before anything reads the groups.
+ */
+const adopted = new Set<string>();
+
+export function adoptModuleGroups(modules: ModuleDescriptor[]): void {
+  for (const m of modules) {
+    if (m.group && !EMBEDDED_SLUGS.has(m.slug) && !groupIdForSlug(m.slug)) {
+      const group = groupById(m.group);
+      if (group) {
+        group.slugs.push(m.slug);
+        adopted.add(m.slug);
+      }
+    }
+  }
+  // Then each card that asked to follow another (`group_after`) moves behind
+  // it, so an add-on card sits with the feature it extends rather than at the
+  // end of the group. Only adopted slugs move; curated order stays as it is.
+  // Applied in payload order, so B after A after X reads X, A, B.
+  for (const m of modules) {
+    const after = m.group_after;
+    if (!after || after === m.slug) continue;
+    const group = groupById(groupIdForSlug(m.slug) ?? '');
+    if (!group || !group.slugs.includes(after) || !adopted.has(m.slug)) continue;
+    const list = group.slugs.filter((s) => s !== m.slug);
+    list.splice(list.indexOf(after) + 1, 0, m.slug);
+    group.slugs.splice(0, group.slugs.length, ...list);
+  }
 }
 
 /**

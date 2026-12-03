@@ -31,6 +31,9 @@
   --on-primary: #FFFFFF;
   /* Text/heading colour for content sitting ON a primary/info tint. */
   --on-tint: #1A7770; /* 4.79:1 on --primary-tint, 5.37:1 on --paper — small Pro badge text sits on the tint */
+  /* A focused field's border and 1px ring. --primary is 2.95:1 on --paper,
+     under the 3:1 a focus indicator needs (WCAG 2.4.11); this is 5.37:1. */
+  --focus-ring: #1A7770;
   --primary-glow: 0 2px 12px rgba(42, 167, 160, .30);
 
   /* Surfaces */
@@ -129,6 +132,8 @@
   --primary-hover: #2AA7A0;
   --primary-tint: #0E2622;
   --on-tint: #7FD8CF;
+  /* 9.0:1 on the dark input ground (#18181b). */
+  --focus-ring: #34C0B7;
   --info: #34C0B7;
   --info-tint: #0E2622;
   --success-tint: #12251F;

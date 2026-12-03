@@ -38,6 +38,15 @@ class Memcached_Client {
 	/** @var float */
 	private $timeout;
 
+	/**
+	 * The server's reply to the last add(): NOT_STORED when the key exists,
+	 * SERVER_ERROR when the value was refused, such as one over the item size
+	 * limit. Empty when the command could not be sent.
+	 *
+	 * @var string
+	 */
+	public $last_reply = '';
+
 	public function __construct( string $host = '127.0.0.1', int $port = 11211, float $timeout = 1.0 ) {
 		$this->host    = $host;
 		$this->port    = $port;
@@ -88,9 +97,9 @@ class Memcached_Client {
 	}
 
 	/**
-	 * Store a value. $exptime is seconds (0 = never expire). Memcached caps the
-	 * relative form at 30 days; beyond that it's treated as a unix timestamp —
-	 * the object cache passes small TTLs so this is fine.
+	 * Store a value. $exptime is seconds (0 = never expire). Memcached reads
+	 * a number over 30 days as a unix timestamp, so the object cache turns a
+	 * longer lifetime into one before it gets here.
 	 */
 	public function set( string $key, string $value, int $exptime = 0 ): bool {
 		$key   = $this->sanitize_key( $key );
@@ -113,10 +122,44 @@ class Memcached_Client {
 		$key   = $this->sanitize_key( $key );
 		$bytes = strlen( $value );
 		$cmd   = "add {$key} 0 {$exptime} {$bytes}\r\n{$value}\r\n";
+		$this->last_reply = '';
 		if ( ! $this->write( $cmd ) ) {
 			return false;
 		}
-		return 'STORED' === $this->read_line();
+		$this->last_reply = (string) $this->read_line();
+		return 'STORED' === $this->last_reply;
+	}
+
+	/**
+	 * Whether a VALUE line's flags say the bytes are text this client can
+	 * hand back. This client writes flags 0. The PHP memcached extension
+	 * marks a value it compressed (16 and up) or serialized in its own
+	 * format (types 4 and up); those bytes mean nothing here. After a site
+	 * moved to a PHP without the extension, a compressed alloptions came
+	 * back as a string and every request died. Its string, number and
+	 * boolean types (0 to 3) are plain text and stay readable.
+	 *
+	 * @param string[] $parts The VALUE line split on spaces.
+	 */
+	private static function readable( array $parts ): bool {
+		$flags = isset( $parts[2] ) ? (int) $parts[2] : 0;
+		return $flags >= 0 && $flags <= 3;
+	}
+
+	/**
+	 * Delete keys holding values this client cannot read. Each read of one
+	 * is a miss, and WordPress stores its rebuilt value with add(), which
+	 * the old value would refuse for as long as it lives: alloptions, which
+	 * never expires, would be read from the database on every request.
+	 *
+	 * @param string[] $keys Sanitized keys.
+	 */
+	private function drop_unreadable( array $keys ): void {
+		foreach ( $keys as $key ) {
+			if ( $this->write( "delete {$key}\r\n" ) ) {
+				$this->read_line();
+			}
+		}
 	}
 
 	/** @return string|false The value, or false when the key is missing. */
@@ -127,14 +170,31 @@ class Memcached_Client {
 		}
 		$line = $this->read_line();
 		if ( ! is_string( $line ) || 0 !== strpos( $line, 'VALUE' ) ) {
+			if ( is_string( $line ) && 'END' !== $line && ! preg_match( '/^(?:CLIENT_|SERVER_)?ERROR/', $line ) ) {
+				// A reply to some earlier command: out of step. An error
+				// reply is this command's own answer.
+				$this->drop();
+			}
 			return false; // END = miss.
 		}
 		// "VALUE <key> <flags> <bytes>".
 		$parts = explode( ' ', $line );
+		if ( ( $parts[1] ?? '' ) !== $key ) {
+			// Another command's late reply: the socket is out of step.
+			$this->drop();
+			return false;
+		}
 		$bytes = isset( $parts[3] ) ? (int) $parts[3] : 0;
 		$data  = $this->read_bytes( $bytes + 2 ); // +2 for trailing CRLF.
 		// Consume the trailing "END".
-		$this->read_line();
+		if ( false !== $data && 'END' !== $this->read_line() ) {
+			$this->drop();
+			return false;
+		}
+		if ( false !== $data && ! self::readable( $parts ) ) {
+			$this->drop_unreadable( array( $key ) );
+			return false;
+		}
 		return false === $data ? false : substr( $data, 0, $bytes );
 	}
 
@@ -147,7 +207,8 @@ class Memcached_Client {
 	 *                                    False on a socket error.
 	 */
 	public function get_multi( array $keys ) {
-		$out = array();
+		$out     = array();
+		$foreign = array();
 		foreach ( array_chunk( array_values( $keys ), 100 ) as $chunk ) {
 			$map = array();
 			foreach ( $chunk as $key ) {
@@ -171,11 +232,22 @@ class Memcached_Client {
 				if ( false === $data ) {
 					return false;
 				}
+				if ( ! isset( $parts[1], $map[ $parts[1] ] ) ) {
+					// Not a key this command asked for: a late reply.
+					$this->drop();
+					return false;
+				}
+				if ( ! self::readable( $parts ) ) {
+					$foreign[] = (string) ( $parts[1] ?? '' );
+					continue;
+				}
 				if ( isset( $parts[1], $map[ $parts[1] ] ) ) {
 					$out[ $map[ $parts[1] ] ] = substr( $data, 0, $bytes );
 				}
 			}
 		}
+		// After the replies, so the deletes do not interleave with them.
+		$this->drop_unreadable( array_filter( $foreign ) );
 		return $out;
 	}
 
@@ -257,6 +329,7 @@ class Memcached_Client {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fgets, WordPress.PHP.NoSilencedErrors.Discouraged -- Reading a line from the Memcached TCP socket.
 		$line = @fgets( $this->sock );
 		if ( false === $line ) {
+			$this->drop();
 			return false;
 		}
 		return rtrim( $line, "\r\n" );
@@ -271,14 +344,35 @@ class Memcached_Client {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread, WordPress.PHP.NoSilencedErrors.Discouraged -- Reading the value body from the Memcached TCP socket.
 			$chunk = @fread( $this->sock, $n - strlen( $buf ) );
 			if ( false === $chunk || '' === $chunk ) {
-				$meta = stream_get_meta_data( $this->sock );
-				if ( ! empty( $meta['timed_out'] ) ) {
-					return false;
-				}
 				break;
 			}
 			$buf .= $chunk;
 		}
+		if ( strlen( $buf ) < $n ) {
+			// A timeout or a closed connection mid-value. Whatever the server
+			// still sends belongs to this command, so the next one on this
+			// socket would read it as its own reply: the next key got this
+			// key's value.
+			$this->drop();
+			return false;
+		}
 		return $buf;
+	}
+
+	/**
+	 * Whether the socket is open. False after a timeout or a short read,
+	 * which closed it: the caller stops using this server for the request.
+	 */
+	public function connected(): bool {
+		return is_resource( $this->sock );
+	}
+
+	/** Close the socket; every later command fails at once instead of waiting. */
+	private function drop(): void {
+		if ( is_resource( $this->sock ) ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closing the Memcached TCP socket.
+			fclose( $this->sock );
+		}
+		$this->sock = null;
 	}
 }

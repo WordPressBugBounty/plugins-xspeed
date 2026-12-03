@@ -295,11 +295,21 @@ final class Css_Combine_Buffer {
 		$file = $dir . '/combined-' . $key . '.css';
 		$url  = Asset_Combiner::cache_url() . '/combined-' . $key . '.css';
 
-		if ( ! file_exists( $file ) ) {
-			$css = '';
+		$generation = Minifier::purge_stamp();
+		$replacing = file_exists( $file );
+		$written   = false;
+		if ( ! $replacing || Minifier::predates_purge( $file, $generation ) ) {
+			$css      = '';
+			$complete = true;
 			foreach ( $run['urls'] as $path ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reading a local stylesheet during page render; WP_Filesystem needs admin context.
-				$body = (string) @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- unreadable sheet is skipped, not fatal.
+				$body = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- unreadable sheet is skipped, not fatal.
+				if ( false === $body ) {
+					// Never publish a bundle missing one of its source sheets.
+					$complete = false;
+					break;
+				}
+				$body = (string) $body;
 				if ( '' === $body ) {
 					continue;
 				}
@@ -321,28 +331,37 @@ final class Css_Combine_Buffer {
 				// artifact, so it costs nothing in the shipped bytes.
 				$css  .= "/* xspeed */\n" . $body . "\n";
 			}
-			if ( '' === trim( $css ) ) {
-				return null;
-			}
-			$css = self::hoist_imports( $css );
+			if ( $complete ) {
+				if ( '' === trim( $css ) ) {
+					return null;
+				}
+				$css = self::hoist_imports( $css );
 
-			// Minify AFTER hoisting: @import rules are only legal at the top
-			// of a stylesheet, so hoist_imports() has to see the un-minified
-			// text first. Minifying the join is what issue #331 was about —
-			// the inputs arrive minified but the concatenation did not, and
-			// Minifier::rewrite_style() deliberately skips anything under
-			// /cache/xspeed/, so this file was the end of the line. One
-			// failing file drops Lighthouse's near-binary `unminified-css`
-			// audit to 0.5, and the only offender on the page was ours.
-			$css = Asset_Combiner::minify_css_body( $css );
-			if ( ! is_dir( $dir ) ) {
-				wp_mkdir_p( $dir );
+				// Minify AFTER hoisting: @import rules are only legal at the top
+				// of a stylesheet, so hoist_imports() has to see the un-minified
+				// text first. Minifying the join is what issue #331 was about.
+				// The inputs arrive minified but the concatenation did not, and
+				// Minifier::rewrite_style() deliberately skips anything under
+				// /cache/xspeed/, so this file was the end of the line. One
+				// failing file drops Lighthouse's near-binary `unminified-css`
+				// audit to 0.5, and the only offender on the page was ours.
+				$css = Asset_Combiner::minify_css_body( $css );
+				if ( ! is_dir( $dir ) ) {
+					wp_mkdir_p( $dir );
+				}
+				// Atomic: a concurrent render sees the whole file or none of it.
+				// A failed write links nothing rather than a file that is not there.
+				$written = Asset_Combiner::publish_asset( $file, $css, $generation );
+				if ( ! $written ) {
+					return null;
+				}
 			}
-			// Atomic: a concurrent render sees the whole file or none of it.
-			// A failed write links nothing rather than a file that is not there.
-			if ( ! Asset_Manifest::write_atomic( $file, $css ) && ! file_exists( $file ) ) {
-				return null;
-			}
+		}
+
+		// Anything linked here but not written here needs its mtime refreshed,
+		// or Cache_GC reads a file the page still uses as abandoned.
+		if ( ! $written && ! Asset_Combiner::mark_in_use( $file ) ) {
+			return null;
 		}
 
 		// Carry Async CSS across the merge (issue #330). Every sheet in the

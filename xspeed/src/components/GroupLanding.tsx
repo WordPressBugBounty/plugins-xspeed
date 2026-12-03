@@ -41,7 +41,7 @@ function StatePill({ state }: { state: CardState }) {
   if (state === 'locked')
     return (
       <span className="inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[11px] font-medium bg-primary-tint text-primary">
-        <Lock size={11} aria-hidden="true" /> {__('Pro')}
+        <Lock size={11} aria-hidden="true" /> {__('Locked')}
       </span>
     );
   if (state === 'on')
@@ -120,7 +120,9 @@ export function GroupLanding({
         )}
       </div>
 
-      <div className="mt-5 grid gap-4 grid-cols-[repeat(auto-fill,minmax(260px,1fr))]">
+      {/* `min(260px,100%)`: a 260px floor wider than the column would push
+          the last card past the edge. min-w-0 on each card for the same reason. */}
+      <div className="mt-5 grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(260px,100%),1fr))]">
         {cards.map((c) => {
           const glow = isHighlightedAddon(c.slug, c.state);
           return (
@@ -129,7 +131,7 @@ export function GroupLanding({
               type="button"
               onClick={() => onOpen(c.slug)}
               title={c.blockedBy ?? undefined}
-              className={`flex flex-col items-stretch justify-start text-left rounded-card border border-line bg-paper p-4 transition-all hover:border-line-strong hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary${
+              className={`min-w-0 flex flex-col items-stretch justify-start text-left rounded-card border border-line bg-paper p-4 transition-all hover:border-line-strong hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary${
                 c.state === 'blocked' ? ' opacity-60' : ''
               }${glow ? ' xs-addon-glow' : ''}`}
             >

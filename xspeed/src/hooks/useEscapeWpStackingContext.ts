@@ -56,15 +56,25 @@ export function useEscapeWpStackingContext(open: boolean): void {
       // Where sticky is holding it right now.
       const stuckTop = wpbody.getBoundingClientRect().top;
 
-      // Where it lands once the stacking context is gone.
+      // Where it lands once the stacking context is gone. `top` is pinned to
+      // 0 for the measurement: static ignores it, but relative does not.
       wpbody.style.position = 'static';
       const flowTop = wpbody.getBoundingClientRect().top;
 
       // Put it back where it looked, without re-forming a stacking context:
       // `relative` with no z-index does not create one.
+      //
+      // The offset is ALWAYS written, 0px included. Leaving it empty when the
+      // page was not scrolled let the stylesheet's own `top` for #wpbody
+      // (the admin-bar height its sticky rule uses) apply to `relative`, and
+      // the whole dashboard dropped by that much behind an open drawer.
       const delta = stuckTop - flowTop;
       wpbody.style.position = 'relative';
-      wpbody.style.top = delta ? `${delta}px` : '';
+      wpbody.style.top = `${delta}px`;
+      // Belt and braces: whatever the stylesheet says, the box must end up
+      // exactly where sticky had it.
+      const drift = wpbody.getBoundingClientRect().top - stuckTop;
+      if (Math.abs(drift) > 0.5) wpbody.style.top = `${delta - drift}px`;
     }
     depth += 1;
 

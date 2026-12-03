@@ -46,10 +46,12 @@ export function LogsView() {
         ) : (
           <ul className="divide-y divide-line">
             {entries.map((e, i) => (
-              <li key={`${e.ts}-${i}`} className="flex items-center gap-3 px-4 py-2.5">
-                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass(e.severity)}`} aria-hidden="true" />
-                <span className="flex-1 min-w-0 truncate text-[13.5px] text-ink">{e.message}</span>
-                <span className="shrink-0 text-[11px] text-muted tabular-nums font-mono">{relativeTime(e.ts)}</span>
+              // Wrapped, not truncated: some entries end with what to do,
+              // such as where to flush an object cache another plugin owns.
+              <li key={`${e.ts}-${i}`} className="flex items-start gap-3 px-4 py-2.5">
+                <span className={`mt-[7px] w-1.5 h-1.5 rounded-full shrink-0 ${dotClass(e.severity)}`} aria-hidden="true" />
+                <span className="flex-1 min-w-0 break-words text-[13.5px] text-ink">{e.message}</span>
+                <span className="shrink-0 pt-0.5 text-[11px] text-muted tabular-nums font-mono">{relativeTime(e.ts)}</span>
               </li>
             ))}
           </ul>

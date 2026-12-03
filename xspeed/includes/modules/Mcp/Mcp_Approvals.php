@@ -17,6 +17,8 @@ namespace XSpeed\Modules\Mcp;
 
 defined( 'ABSPATH' ) || exit;
 
+use XSpeed\Request_Token;
+
 /**
  * One option row per request (autoload off), plus a small autoloaded index
  * of open ids so the notice costs no query when nothing is waiting.
@@ -119,15 +121,6 @@ final class Mcp_Approvals {
 	 * @param string $canonical Classified action.
 	 */
 	private static function display_args( array $args, string $tool, string $canonical ): string {
-		$redact = static function ( $value ) use ( &$redact ) {
-			if ( ! is_array( $value ) ) {
-				return $value;
-			}
-			foreach ( $value as $key => $item ) {
-				$value[ $key ] = is_string( $key ) && Mcp_Activity_Log::is_secret_key( $key ) ? '[redacted]' : $redact( $item );
-			}
-			return $value;
-		};
 		$scope = '';
 		if ( 'xspeed db clean' === $canonical ) {
 			$types = 'run_command' === $tool ? ( $args['options']['types'] ?? null ) : ( $args['types'] ?? null );
@@ -141,7 +134,9 @@ final class Mcp_Approvals {
 				}
 			}
 		}
-		$args = $redact( self::canonical_args( $args ) );
+		// Redacts flags inside a run_command string as well as named
+		// options, so `--grant=` typed into the command line is hidden too.
+		$args = Mcp_Activity_Log::redact( self::canonical_args( $args ) );
 		if ( empty( $args ) ) {
 			return $scope;
 		}
@@ -157,10 +152,12 @@ final class Mcp_Approvals {
 	 * @param string $tool      Tool name the call arrived on.
 	 * @param string $canonical "<command> <action>" being asked for.
 	 * @param array  $args      Decoded arguments.
-	 * @param string $channel   mcp or broker.
+	 * @param string   $channel   mcp or broker.
+	 * @param string[] $caps      Capabilities whoever approves must hold on
+	 *                            multisite (the command's `capabilities`).
 	 * @return array{id:string,expires:int}|\WP_Error
 	 */
-	public static function request( string $tool, string $canonical, array $args, string $channel ) {
+	public static function request( string $tool, string $canonical, array $args, string $channel, array $caps = array() ) {
 		$fingerprint = self::fingerprint( $tool, $args );
 		$open        = self::open();
 
@@ -199,7 +196,8 @@ final class Mcp_Approvals {
 		$row = array(
 			'id'          => $id,
 			'tool'        => $tool,
-			'action'      => $canonical,
+			// Stored and shown as the notice heading, so never with a secret in it (#975).
+			'action'      => Mcp_Activity_Log::redact_text( $canonical ),
 			'args'        => self::display_args( $args, $tool, $canonical ),
 			'fingerprint' => $fingerprint,
 			'channel'     => sanitize_key( $channel ),
@@ -207,6 +205,7 @@ final class Mcp_Approvals {
 			'created'     => time(),
 			'expires'     => time() + self::PENDING_TTL,
 			'decided_by'  => 0,
+			'caps'        => array_values( array_map( 'strval', $caps ) ),
 		);
 		add_option( self::ROW_PREFIX . $id, wp_json_encode( $row ), '', 'no' );
 		self::index_add( $id );
@@ -274,6 +273,11 @@ final class Mcp_Approvals {
 				array( 'status' => 400 )
 			);
 		}
+		if ( $consume ) {
+			// The approver's authority is what lets this call run, so the
+			// capability checks after this point ask about them.
+			Mcp_Principal::approved_by( (int) ( $row['decided_by'] ?? 0 ) );
+		}
 
 		return true;
 	}
@@ -291,11 +295,16 @@ final class Mcp_Approvals {
 		if ( null === $row || 'pending' !== $row['status'] || (int) $row['expires'] < time() ) {
 			return null;
 		}
+		$raw = (string) ( $row['_raw'] ?? '' );
 		unset( $row['_raw'] );
 		$row['status']     = $approve ? 'approved' : 'denied';
 		$row['decided_by'] = $user_id;
 		$row['expires']    = time() + self::APPROVED_TTL;
-		update_option( self::ROW_PREFIX . $id, wp_json_encode( $row ), false );
+		if ( ! self::swap( $id, $raw, (string) wp_json_encode( $row ) ) ) {
+			// Another decision landed between the read and this write: the
+			// first one stands, so two admins cannot both decide one request.
+			return null;
+		}
 
 		// The owner's decision belongs in the same trail as the call it
 		// answers.
@@ -349,6 +358,16 @@ final class Mcp_Approvals {
 		return $open;
 	}
 
+	/**
+	 * The request id the Approve / Deny form posted, exactly as sent; ''
+	 * when it is not an id. Not sanitize_key()'d first, which lower-cased an
+	 * altered id into a real one (#958 QA round 6).
+	 */
+	public static function posted_id(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- needed to name the nonce action checked next.
+		return Request_Token::field( $_POST, 'id', '/\A[a-z0-9]{16}\z/' );
+	}
+
 	/** Approve / Deny from the notice. */
 	public static function handle_decision(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
@@ -356,9 +375,13 @@ final class Mcp_Approvals {
 		}
 
 		// The nonce is bound to the request id, so the id is read first.
-		$id = isset( $_POST['id'] ) ? sanitize_key( wp_unslash( $_POST['id'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- needed to name the nonce action checked on the next line.
+		$id = self::posted_id();
 		check_admin_referer( self::ACTION . '_' . $id );
 		$decision = isset( $_POST['decision'] ) ? sanitize_key( wp_unslash( $_POST['decision'] ) ) : '';
+
+		if ( 'approve' === $decision && ! self::may_approve( $id ) ) {
+			wp_die( esc_html__( 'Only a network administrator can approve this request.', 'xspeed' ), '', array( 'response' => 403 ) );
+		}
 
 		$row = in_array( $decision, array( 'approve', 'deny' ), true )
 			? self::decide( $id, 'approve' === $decision, get_current_user_id() )
@@ -405,11 +428,62 @@ final class Mcp_Approvals {
 		}
 
 		foreach ( self::open() as $row ) {
-			if ( 'pending' !== $row['status'] ) {
+			if ( 'pending' !== $row['status'] || ! self::user_may_approve( $row ) ) {
 				continue;
 			}
 			self::render_request( $row );
 		}
+	}
+
+	/**
+	 * Capabilities whoever approves a request must hold on multisite.
+	 *
+	 * Rows filed before they recorded this, for a plugin or licence command,
+	 * need a network administrator: those commands reach every site.
+	 *
+	 * @param array<string,mixed> $row Request row.
+	 * @return string[]
+	 */
+	public static function approver_caps( array $row ): array {
+		if ( isset( $row['caps'] ) && is_array( $row['caps'] ) ) {
+			return array_values( array_map( 'strval', $row['caps'] ) );
+		}
+		$action = (string) ( $row['action'] ?? '' );
+		foreach ( array( 'xspeed plugins', 'xspeed licences' ) as $command ) {
+			if ( 0 === strpos( $action, $command ) ) {
+				return array( 'manage_network_plugins' );
+			}
+		}
+		return array();
+	}
+
+	/**
+	 * Whether the current user may approve this row. Always true on a single
+	 * site, where any administrator could before.
+	 *
+	 * @param array<string,mixed> $row Request row.
+	 */
+	private static function user_may_approve( array $row ): bool {
+		if ( ! is_multisite() ) {
+			return true;
+		}
+		foreach ( self::approver_caps( $row ) as $cap ) {
+			if ( ! current_user_can( $cap ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Whether the current user may approve the request with this id. An id
+	 * that no longer reads is left to decide(), which reports it as expired.
+	 *
+	 * @param string $id Request id.
+	 */
+	public static function may_approve( string $id ): bool {
+		$row = self::valid_id( $id ) ? self::read( $id ) : null;
+		return null === $row || self::user_may_approve( $row );
 	}
 
 	/**
@@ -495,7 +569,7 @@ final class Mcp_Approvals {
 
 	/** Request ids are 16 lower-case alphanumerics. */
 	private static function valid_id( string $id ): bool {
-		return 1 === preg_match( '/^[a-z0-9]{16}$/', $id );
+		return 1 === preg_match( '/\A[a-z0-9]{16}\z/', $id );
 	}
 
 	/**
@@ -522,6 +596,33 @@ final class Mcp_Approvals {
 		// The stored text, so claim() can match the row exactly as read.
 		$row['_raw'] = $raw;
 		return $row;
+	}
+
+	/**
+	 * Replace a row only if it still holds what was read, so one of two
+	 * concurrent writers wins and the other learns it lost.
+	 *
+	 * @param string $id  Request id.
+	 * @param string $raw The stored text as read().
+	 * @param string $new The replacement.
+	 */
+	private static function swap( string $id, string $raw, string $new ): bool {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || '' === $raw ) {
+			return false;
+		}
+		$key = self::ROW_PREFIX . $id;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- compare-and-swap needs rows_affected from the server.
+		$changed = $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+				$new,
+				$key,
+				$raw
+			)
+		);
+		wp_cache_delete( $key, 'options' );
+		return 1 === (int) $changed;
 	}
 
 	/**

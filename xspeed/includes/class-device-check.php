@@ -231,8 +231,10 @@ final class Device_Check {
 	 * write anything.
 	 */
 	private static function probe_token(): string {
+		// Exactly as sent: sanitize_key() lower-cased an altered token into
+		// the real one (#958 QA round 6).
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only match against a token this plugin issued.
-		$token = isset( $_GET[ self::PARAM ] ) ? sanitize_key( wp_unslash( (string) $_GET[ self::PARAM ] ) ) : '';
+		$token = Request_Token::field( $_GET, self::PARAM, '/\A[a-z0-9]{1,64}\z/' );
 		if ( '' === $token || ! function_exists( 'get_transient' ) ) {
 			return '';
 		}

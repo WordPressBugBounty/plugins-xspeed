@@ -33,6 +33,23 @@ final class BloatModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'disable_emojis'             => false,
+		'disable_dashicons_frontend' => false,
+		'disable_oembed'             => false,
+		'disable_rss_feeds'          => false,
+		'disable_xmlrpc'             => false,
+		'strip_jquery_migrate'       => false,
+		'strip_editor_styles'        => false,
+		'remove_rsd_link'            => false,
+		'remove_shortlink'           => false,
+		'remove_rest_api_links'      => false,
+		'hide_wp_version'            => false,
+		'disable_self_pingbacks'     => false,
+		'restrict_rest_to_authed'    => false,
+	);
+
 	public function ui_metadata(): array {
 		return array(
 			'label'       => __( 'Bloat Control', 'xspeed' ),
@@ -146,6 +163,9 @@ final class BloatModule extends Module {
 	 * The real boot body — see boot() for why it runs on `init`.
 	 */
 	public function boot_on_init(): void {
+		if ( $this->plain_fields_empty( array_keys( self::PLAIN_FIELDS ) ) ) {
+			return;
+		}
 		$opts = Settings_Manager::get( self::SLUG );
 
 		if ( ! empty( $opts['disable_emojis'] ) ) {

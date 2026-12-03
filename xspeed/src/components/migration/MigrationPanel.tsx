@@ -762,8 +762,10 @@ export function MigrationPanel(_: { module: ModuleDescriptor }) {
                   {/* #1: label/desc and the action buttons are a stable two-column
                       row — no flex-wrap, so the buttons stay pinned top-right and
                       never drop below the description. */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+                  {/* Wraps the buttons under the text on a phone, where the
+                      text column was 76 px wide, one word a line (N6). */}
+                  <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+                    <div className="min-w-0 flex-1 basis-48">
                       <div className="font-medium text-ink">{p.label}</div>
                       <div className="text-[12px] text-muted mt-0.5">{p.description}</div>
                     </div>

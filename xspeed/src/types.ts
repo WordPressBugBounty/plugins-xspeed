@@ -242,6 +242,11 @@ export interface PurgeStoreResult {
   entries: number | null;
   bytes: number | null;
   reason: string;
+  /**
+   * Set on a skip the admin has to hear about: the store was left alone on
+   * purpose (another plugin's object cache) and `reason` says where to act.
+   */
+  notice?: boolean;
 }
 
 /** One entry in the purge menu (GET /cache/purge-types). */
@@ -590,6 +595,13 @@ export interface ModuleDescriptor {
    */
   group?: string | null;
   /**
+   * Place this module's card and sidebar row right after the module with
+   * this slug, in the same group. From `ui_metadata()`; for add-on modules
+   * that extend another module, so they sit beside it. Ignored for the
+   * curated slugs in sidebarGroups.ts and when the slug is not in the group.
+   */
+  group_after?: string | null;
+  /**
    * Short label for this module's OWN tab when it hosts a tabbed page
    * (FBS-83633). The page title is `label` (e.g. "Compression"); the
    * base module's tab uses this shorter name (e.g. "GZIP"). Optional —
@@ -695,6 +707,8 @@ declare global {
       version: string;
       dashboardUrl?: string;
       wizardUrl?: string;
+      /** URL of the plugin's assets/ folder, with a trailing slash. */
+      assetsUrl?: string;
       branding?: Branding;
       tier?: 'free' | 'pro' | 'trial';
       bootstrap?: {

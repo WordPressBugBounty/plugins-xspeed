@@ -20,15 +20,37 @@ defined( 'ABSPATH' ) || exit;
 
 use XSpeed\Module;
 use XSpeed\Object_Cache;
+use XSpeed\Object_Cache_Probe;
+use XSpeed\Object_Cache_Extensions;
 use XSpeed\Object_Cache_Takeover;
+use XSpeed\Redis_Config_Import;
 use XSpeed\Settings_Manager;
 
 final class ObjectCacheModule extends Module {
 
 	public const SLUG    = 'object-cache';
 	public const TIER    = self::TIER_FREE;
-	public const VERSION = '1.1.0';
+	public const VERSION = '1.2.0';
 	public const MANAGED_SETTINGS = false;
+
+	/**
+	 * Enable and switch results that changed nothing, as REST error code and
+	 * status. A permission refusal is a 403; every other one is a conflict
+	 * with the setup that only the admin (or host) can resolve.
+	 *
+	 * @var array<string,array{0:string,1:int}>
+	 */
+	private const ENABLE_REFUSALS = array(
+		'unsupported_config' => array( 'xspeed_object_cache_config_unsupported', 409 ),
+		'must_use'           => array( 'xspeed_object_cache_must_use', 409 ),
+		'feature_on'         => array( 'xspeed_object_cache_feature_on', 409 ),
+		'platform'           => array( 'xspeed_object_cache_platform', 409 ),
+		'owner_active'       => array( 'xspeed_object_cache_owner_active', 409 ),
+		'mu_plugin'          => array( 'xspeed_object_cache_mu_plugin', 409 ),
+		'needs_takeover'     => array( 'xspeed_object_cache_needs_takeover', 409 ),
+		'nothing_to_switch'  => array( 'xspeed_object_cache_nothing_to_switch', 409 ),
+		'not_allowed'        => array( 'xspeed_object_cache_not_allowed', 403 ),
+	);
 
 	public function ui_metadata(): array {
 		return array(
@@ -144,6 +166,162 @@ final class ObjectCacheModule extends Module {
 				'advanced'    => true,
 				'dependsOn'   => array( 'field' => 'backend', 'value' => 'redis' ),
 			),
+			// TLS (#685). WP_REDIS_SCHEME and WP_REDIS_SSL_CONTEXT are Redis
+			// Object Cache's names; each `constant_reader` turns the define
+			// into this field's value, and the drop-in calls the same reader.
+			'redis_scheme' => array(
+				'type'            => 'enum',
+				'configure'       => true, // Decides whether the password crosses the network in the clear. (#920)
+				'default'         => 'tcp',
+				'options'         => array( 'tcp', 'tls' ),
+				'option_labels'   => array(
+					'tcp' => 'No encryption',
+					'tls' => 'TLS',
+				),
+				'constants'       => array( 'XSPEED_OC_SCHEME', 'WP_REDIS_SCHEME' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_scheme' ),
+				'label'           => __( 'Encryption', 'xspeed' ),
+				'description'     => __( 'Choose TLS when your Redis provider requires encrypted connections (most managed Redis services do, often on a port other than 6379). A host written as tls://… or rediss://… also turns TLS on.', 'xspeed' ),
+				'dependsOn'       => array( 'field' => 'backend', 'value' => 'redis' ),
+			),
+			'redis_tls_verify' => array(
+				'type'            => 'bool',
+				'configure'       => true, // Turning it off accepts any server that answers. (#920)
+				'default'         => true,
+				'constants'       => array( 'XSPEED_OC_TLS_VERIFY', 'WP_REDIS_SSL_CONTEXT' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_tls_verify' ),
+				'label'           => __( 'Verify the server certificate', 'xspeed' ),
+				'description'     => __( 'Check that the certificate is valid and names the Redis host. Turn off only for a server with a self-signed certificate on a network you trust.', 'xspeed' ),
+				'advanced'        => true,
+				'dependsOn'       => array(
+					'all' => array(
+						array( 'field' => 'backend', 'value' => 'redis' ),
+						array( 'field' => 'redis_scheme', 'value' => 'tls' ),
+					),
+				),
+			),
+			'redis_tls_ca' => array(
+				'type'            => 'string',
+				'configure'       => true,
+				'default'         => '',
+				'constants'       => array( 'XSPEED_OC_TLS_CA', 'WP_REDIS_SSL_CONTEXT' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_tls_ca' ),
+				'label'           => __( 'CA certificate file', 'xspeed' ),
+				'description'     => __( 'Path on this server to the CA certificate your Redis provider gave you. Leave blank to use the server\'s own list of trusted authorities.', 'xspeed' ),
+				'advanced'        => true,
+				'dependsOn'       => array(
+					'all' => array(
+						array( 'field' => 'backend', 'value' => 'redis' ),
+						array( 'field' => 'redis_scheme', 'value' => 'tls' ),
+					),
+				),
+			),
+			'redis_tls_cert' => array(
+				'type'            => 'string',
+				'configure'       => true,
+				'default'         => '',
+				'constants'       => array( 'XSPEED_OC_TLS_CERT', 'WP_REDIS_SSL_CONTEXT' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_tls_cert' ),
+				'label'           => __( 'Client certificate file', 'xspeed' ),
+				'description'     => __( 'Only when your Redis server asks clients for a certificate: the path to this site\'s certificate (PEM).', 'xspeed' ),
+				'advanced'        => true,
+				'dependsOn'       => array(
+					'all' => array(
+						array( 'field' => 'backend', 'value' => 'redis' ),
+						array( 'field' => 'redis_scheme', 'value' => 'tls' ),
+					),
+				),
+			),
+			'redis_tls_key' => array(
+				'type'            => 'string',
+				'configure'       => true,
+				'default'         => '',
+				'constants'       => array( 'XSPEED_OC_TLS_KEY', 'WP_REDIS_SSL_CONTEXT' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_tls_key' ),
+				'label'           => __( 'Client key file', 'xspeed' ),
+				'description'     => __( 'Path to the private key for the client certificate. Leave blank when the certificate file holds the key.', 'xspeed' ),
+				'advanced'        => true,
+				'dependsOn'       => array(
+					'all' => array(
+						array( 'field' => 'backend', 'value' => 'redis' ),
+						array( 'field' => 'redis_scheme', 'value' => 'tls' ),
+					),
+				),
+			),
+			// Replication, Sentinel and Cluster (#938). Defining
+			// WP_REDIS_CLUSTER, WP_REDIS_SENTINEL or WP_REDIS_SERVERS is how a
+			// Redis Object Cache site names its setup.
+			'redis_topology' => array(
+				'type'            => 'enum',
+				'configure'       => true, // Repoints the backend. (#920)
+				'default'         => 'standalone',
+				'options'         => array( 'standalone', 'replication', 'sentinel', 'cluster' ),
+				'option_labels'   => array(
+					'standalone'  => 'One server',
+					'replication' => 'Primary with replicas',
+					'sentinel'    => 'Sentinel',
+					'cluster'     => 'Cluster',
+				),
+				'constants'       => array( 'XSPEED_OC_TOPOLOGY', 'WP_REDIS_CLUSTER', 'WP_REDIS_SENTINEL', 'WP_REDIS_SERVERS' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_topology' ),
+				'label'           => __( 'Redis setup', 'xspeed' ),
+				'description'     => __( 'One server for most sites. Primary with replicas reads from a replica and writes to the primary. Sentinel asks the sentinels which server is the primary. Cluster keeps all of this site\'s keys on one cluster node.', 'xspeed' ),
+				'advanced'        => true,
+				'dependsOn'       => array( 'field' => 'backend', 'value' => 'redis' ),
+			),
+			'redis_servers' => array(
+				'type'            => 'string',
+				'configure'       => true, // Repoints the backend. (#920)
+				'default'         => '',
+				'constants'       => array( 'XSPEED_OC_SERVERS', 'WP_REDIS_CLUSTER', 'WP_REDIS_SERVERS' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_servers' ),
+				'label'           => __( 'Servers', 'xspeed' ),
+				'description'     => __( 'host:port, separated by commas. Primary with replicas: the replicas (the Redis host above is the primary). Sentinel: the sentinels (port 26379 when none is given). Cluster: two or three cluster nodes to ask.', 'xspeed' ),
+				'dependsOn'       => array(
+					'all' => array(
+						array( 'field' => 'backend', 'value' => 'redis' ),
+						array(
+							'any' => array(
+								array( 'field' => 'redis_topology', 'value' => 'replication' ),
+								array( 'field' => 'redis_topology', 'value' => 'sentinel' ),
+								array( 'field' => 'redis_topology', 'value' => 'cluster' ),
+							),
+						),
+					),
+				),
+			),
+			'redis_sentinel_service' => array(
+				'type'            => 'string',
+				'configure'       => true, // Repoints the backend. (#920)
+				'default'         => 'mymaster',
+				'constants'       => array( 'XSPEED_OC_SENTINEL', 'WP_REDIS_SENTINEL' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_service' ),
+				'label'           => __( 'Sentinel service name', 'xspeed' ),
+				'description'     => __( 'The name the sentinels monitor the primary under. mymaster unless your host named it.', 'xspeed' ),
+				'dependsOn'       => array(
+					'all' => array(
+						array( 'field' => 'backend', 'value' => 'redis' ),
+						array( 'field' => 'redis_topology', 'value' => 'sentinel' ),
+					),
+				),
+			),
+			'redis_client' => array(
+				'type'            => 'enum',
+				'default'         => 'auto',
+				'options'         => array( 'auto', 'phpredis', 'relay', 'builtin' ),
+				'option_labels'   => array(
+					'auto'     => 'Automatic',
+					'phpredis' => 'phpredis extension',
+					'relay'    => 'Relay extension',
+					'builtin'  => 'xSpeed built-in client',
+				),
+				'constants'       => array( 'XSPEED_OC_CLIENT', 'WP_REDIS_CLIENT' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_client' ),
+				'label'           => __( 'Redis client', 'xspeed' ),
+				'description'     => __( 'Automatic uses the phpredis extension when PHP has it and xSpeed\'s built-in client otherwise. Relay is used only when chosen here and its extension is loaded.', 'xspeed' ),
+				'advanced'        => true,
+				'dependsOn'       => array( 'field' => 'backend', 'value' => 'redis' ),
+			),
 			'memcached_host' => array(
 				'type'        => 'string',
 				'configure'   => true, // Repoints the backend. (#920)
@@ -201,6 +379,9 @@ final class ObjectCacheModule extends Module {
 			),
 			'key_prefix' => array(
 				'type'        => 'string',
+				// Kept exactly as typed or defined: every read, write and flush
+				// must build keys from the same bytes the drop-in uses. (#1029)
+				'raw'         => true,
 				// The namespace/salt; on a shared server, changing it alone can
 				// read or collide with another site's keys. (#920)
 				'configure'   => true,
@@ -242,6 +423,18 @@ final class ObjectCacheModule extends Module {
 				'description' => __( 'How long to wait for the cache server. Keep it at 1 or 2 seconds so a broken cache server never holds up a page.', 'xspeed' ),
 				'advanced'    => true,
 			),
+			'read_timeout' => array(
+				'type'        => 'int',
+				'default'     => 1,
+				'min'         => 1,
+				'max'         => 60,
+				'constants'   => array( 'XSPEED_OC_READ_TIMEOUT', 'WP_REDIS_READ_TIMEOUT' ),
+				'label'       => __( 'Read timeout (seconds)', 'xspeed' ),
+				'unit'        => 'seconds',
+				'description' => __( 'How long to wait for Redis to answer a command once connected. A Redis server that accepts connections but has stopped answering holds each page up for this long, once; later pages skip it until it answers again.', 'xspeed' ),
+				'advanced'    => true,
+				'dependsOn'   => array( 'field' => 'backend', 'value' => 'redis' ),
+			),
 			'persistent' => array(
 				'type'        => 'bool',
 				'default'     => true,
@@ -254,8 +447,17 @@ final class ObjectCacheModule extends Module {
 	}
 
 	/**
-	 * Encrypt the pre-1.1.0 plaintext redis_password on upgrade — it became a
+	 * 1.1.0: encrypt the plaintext redis_password on upgrade. It became a
 	 * `secret`-typed field (encrypted at rest). Idempotent. (#115)
+	 *
+	 * 1.2.0: add read_timeout to a row saved before the field existed. The
+	 * row gets 1 second, the value the drop-in already uses on such a site:
+	 * its wp-config block has no XSPEED_OC_READ_TIMEOUT until the next save
+	 * or enable writes one, so any other number here would show a setting
+	 * that is not the one in effect. A value already in the row is kept.
+	 * (#934)
+	 *
+	 * 1.3.0: add the TLS and topology fields at their defaults. (#938)
 	 */
 	public function migrations(): array {
 		return array(
@@ -264,6 +466,24 @@ final class ObjectCacheModule extends Module {
 					$opts['redis_password'] = \XSpeed\Settings_Manager::encrypt_for_storage( $opts['redis_password'] );
 				}
 				return $opts;
+			},
+			'1.2.0' => static function ( array $opts ): array {
+				return $opts + array( 'read_timeout' => 1 );
+			},
+			// TLS and topology fields (#685, #938) at the values the drop-in
+			// already runs with on such a row: one server, no TLS.
+			'1.3.0' => static function ( array $opts ): array {
+				return $opts + array(
+					'redis_scheme'           => 'tcp',
+					'redis_tls_verify'       => true,
+					'redis_tls_ca'           => '',
+					'redis_tls_cert'         => '',
+					'redis_tls_key'          => '',
+					'redis_topology'         => 'standalone',
+					'redis_servers'          => '',
+					'redis_sentinel_service' => 'mymaster',
+					'redis_client'           => 'auto',
+				);
 			},
 		);
 	}
@@ -384,8 +604,28 @@ final class ObjectCacheModule extends Module {
 		 * ran on the sidecar's -- the panel/runtime split this change exists to
 		 * close. Constants still win; this sits between them and the row. (#398)
 		 */
-		add_filter(
-			'xspeed_setting_external_source',
+		/*
+		 * After a save rewrote our block in this request, answer with what the
+		 * block now holds. The constants PHP loaded still carry the values
+		 * from before the write, so the save answered with the old port and
+		 * an Enable in the same request connected to it. (#1027) Ahead of the
+		 * sidecar: when the block was written, the sidecar was removed or
+		 * given the same values.
+		 */
+		Settings_Manager::add_external_source(
+			self::SLUG,
+			static function ( $value, string $slug, string $key ) {
+				if ( null !== $value || self::SLUG !== $slug ) {
+					return $value;
+				}
+				$written = Object_Cache::written_settings();
+				return array_key_exists( $key, $written ) ? $written[ $key ] : null;
+			},
+			5
+		);
+
+		Settings_Manager::add_external_source(
+			self::SLUG,
 			static function ( $value, string $slug, string $key ) {
 				if ( null !== $value || self::SLUG !== $slug ) {
 					return $value;
@@ -393,8 +633,28 @@ final class ObjectCacheModule extends Module {
 				$sidecar = Object_Cache::read_sidecar();
 				return array_key_exists( $key, $sidecar ) ? $sidecar[ $key ] : null;
 			},
-			10,
-			3
+			10
+		);
+
+		/*
+		 * Seed the Redis fields from WP_REDIS_CONFIG, below every constant and
+		 * the sidecar, and only for a field the site has never saved. A site
+		 * moving from a plugin that keeps its connection in that array sees
+		 * the real server, user, password and database here instead of
+		 * 127.0.0.1:6379, and Test connection and Enable use them. The first
+		 * save writes them into the row, after which the row is the source.
+		 * A config xSpeed cannot run (Cluster, Sentinel, TLS) seeds nothing;
+		 * Object_Cache::config_refusal() explains why instead. (#936)
+		 */
+		Settings_Manager::add_external_source(
+			self::SLUG,
+			static function ( $value, string $slug, string $key ) {
+				if ( null !== $value || self::SLUG !== $slug ) {
+					return $value;
+				}
+				return self::imported_value( $key );
+			},
+			20
 		);
 
 		add_filter(
@@ -427,8 +687,31 @@ final class ObjectCacheModule extends Module {
 				 * with no block and no sidecar the guard would return early
 				 * forever and saves would stop being mirrored. (#398)
 				 */
-				if ( ! Object_Cache::is_our_dropin_present() ) {
+				/*
+				 * Also whenever our own block is there with the cache off.
+				 * Its defines outrank the option row, so a block an older
+				 * version left behind pinned the old port: the save answered
+				 * with it, and Enable connected to it although Test connection
+				 * had passed on the new one. Only our block is rewritten (or,
+				 * when wp-config.php is read-only, the sidecar that outranks
+				 * it), so nothing new appears in wp-config.php. (#1027)
+				 */
+				if ( ! Object_Cache::is_our_dropin_present() && ! Object_Cache::wp_config_has_our_block() ) {
 					return;
+				}
+				/*
+				 * Moving a live cache to another server or database: this
+				 * site's keys there are from an earlier session (moving back
+				 * to a server used before is enough), and keys have no TTL,
+				 * so the next request would read old options as current.
+				 * Enable clears them for the same reason. Before the block is
+				 * rewritten, so no request reads them first. (#692)
+				 */
+				if ( self::$moving_server ) {
+					self::$moving_server = false;
+					if ( Object_Cache::is_our_dropin_present() ) {
+						Object_Cache::purge_namespace( $clean );
+					}
 				}
 				Object_Cache::write_wp_config( $clean );
 
@@ -534,26 +817,147 @@ final class ObjectCacheModule extends Module {
 		);
 
 
+		add_action( 'admin_notices', array( __CLASS__, 'replaced_dropin_notice' ) );
+		add_action( 'network_admin_notices', array( __CLASS__, 'replaced_dropin_notice' ) );
+
 		add_action( 'admin_init', array( __CLASS__, 'sync_dropin' ) );
 		add_action( 'wp_loaded', static function (): void {
 			if ( wp_doing_cron() ) {
 				self::sync_dropin();
+				Object_Cache_Extensions::sync();
 			}
 		} );
+
+		// The drop-in's extension list (#980). Written whenever plugins change,
+		// so a deactivated add-on's file stops loading on the next request.
+		add_action( 'admin_init', static function (): void {
+			Object_Cache_Extensions::sync();
+		} );
+		add_action( 'activated_plugin', static function (): void {
+			Object_Cache_Extensions::sync();
+		} );
+		add_action( 'deactivated_plugin', static function ( $plugin ): void {
+			// The plugin's filter still runs in this request, so leave its files out by name.
+			Object_Cache_Extensions::sync( is_string( $plugin ) ? $plugin : '' );
+		} );
+		add_action( 'upgrader_process_complete', static function (): void {
+			// When the upgrader replaced xSpeed or an add-on, the list the
+			// copy in memory would write names the files of the version that
+			// just left. The next request's admin_init (or cron's wp_loaded)
+			// writes it from the version now on disk. (#1082)
+			if ( \XSpeed\Upgrade_Guard::replacing_own_code() ) {
+				return;
+			}
+			Object_Cache_Extensions::sync();
+		} );
+		// An entry's end time passed. The drop-in already skips it; this
+		// takes it off the list, which moves the generation.
+		add_action( Object_Cache_Extensions::EXPIRY_HOOK, static function (): void {
+			Object_Cache_Extensions::sync();
+		} );
 		add_action( 'admin_init', array( __CLASS__, 'cleanup_namespace' ), 20 );
+		add_action( 'admin_init', array( __CLASS__, 'complete_sidecar' ), 20 );
 
 		// A Redis flush only moves the generation counter; these delete the
 		// values it retired, and repeat the bump after a drop-in upgrade
 		// once requests still running the old file have finished. (#801)
+		// After a switch: the background warm-up, and the loopback request
+		// that counts one page's Redis commands for the summary. (#936)
+		add_action( Object_Cache_Takeover::WARM_HOOK, array( Object_Cache_Takeover::class, 'run_warmup' ) );
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- presence check only; listen() verifies the signed token.
+		if ( isset( $_GET[ Object_Cache_Probe::QUERY ] ) ) {
+			add_action( 'init', array( Object_Cache_Probe::class, 'listen' ), 0 );
+		}
 		add_action( Object_Cache::RECLAIM_HOOK, array( Object_Cache::class, 'run_reclaim_event' ) );
 		add_action( Object_Cache::DRAIN_HOOK, array( Object_Cache::class, 'run_generation_drain' ) );
 		add_action( 'admin_init', array( Object_Cache::class, 'run_generation_drain' ), 20 );
+
+		// What the cache is doing: sampled counters, flush log, Site
+		// Health, dashboard widget and Query Monitor panel. (#937, #981)
+		Insights::boot();
+		Site_Health::boot();
+		Dashboard_Widget::boot();
+		Query_Monitor::boot();
+	}
+
+	/**
+	 * Rewrite a sidecar that lacks a field it should carry.
+	 *
+	 * A sidecar written before the read timeout was stored in it leaves the
+	 * drop-in on its default while the panel shows the saved value. Settings
+	 * resolve the fields the sidecar has from the sidecar and the rest from
+	 * the option row, so writing them back changes only the missing fields.
+	 */
+	public static function complete_sidecar(): void {
+		if ( ! Object_Cache::sidecar_missing_fields() ) {
+			return;
+		}
+		Object_Cache::write_sidecar( \XSpeed\Settings_Manager::get( self::SLUG ) );
+	}
+
+	/** @var array<string,mixed>|null Per-request memo of the seed values. */
+	private static ?array $imported = null;
+
+	/**
+	 * A WP_REDIS_CONFIG value for a field the site has not saved, or null.
+	 *
+	 * @param string $key Schema field.
+	 * @return mixed
+	 */
+	private static function imported_value( string $key ) {
+		if ( null === self::$imported ) {
+			self::$imported = array();
+			$import         = Redis_Config_Import::current();
+			if ( null !== $import && array() === $import['blockers'] ) {
+				self::$imported = $import['settings'];
+			}
+		}
+		if ( ! array_key_exists( $key, self::$imported ) ) {
+			return null;
+		}
+		$stored = get_option( Settings_Manager::OPTION_PREFIX . self::SLUG, array() );
+		return is_array( $stored ) && array_key_exists( $key, $stored ) ? null : self::$imported[ $key ];
+	}
+
+	/** Forget the seed memo (tests). */
+	public static function reset_imported(): void {
+		self::$imported = null;
+	}
+
+	/**
+	 * Another plugin wrote its object-cache.php over ours while our settings
+	 * are still in place, which some do without a word when they are turned
+	 * on again. Say so on every admin screen; xSpeed's own screens show it in
+	 * the Object Cache panel. (#936)
+	 */
+	public static function replaced_dropin_notice(): void {
+		if ( ! current_user_can( 'manage_options' ) || ! Object_Cache::dropin_replaced() ) {
+			return;
+		}
+		$label = (string) ( Object_Cache_Takeover::owner()['label'] ?? '' );
+		printf(
+			'<div class="notice notice-warning"><p>%s <a href="%s">%s</a></p></div>',
+			esc_html(
+				sprintf(
+					/* translators: %s: plugin name or file name. */
+					__( 'xSpeed\'s object-cache.php was replaced by %s, so xSpeed is no longer the object cache on this site.', 'xspeed' ),
+					'' !== $label ? $label : 'object-cache.php'
+				)
+			),
+			esc_url( admin_url( 'admin.php?page=xspeed#/cache/object-cache' ) ),
+			esc_html__( 'Review the object cache', 'xspeed' )
+		);
 	}
 
 	/** Refresh our installed copy even when the plugin version stays the same. */
 	public static function sync_dropin(): void {
 		if ( ! Object_Cache::is_our_dropin_present() ) {
 			return;
+		}
+		// Installs from before the record existed, so a later replacement
+		// is noticed there too.
+		if ( ! get_option( Object_Cache::INSTALLED_OPTION ) ) {
+			update_option( Object_Cache::INSTALLED_OPTION, time(), false );
 		}
 		$hash = Object_Cache::dropin_hash();
 		if ( '' === $hash ) {
@@ -797,19 +1201,73 @@ final class ObjectCacheModule extends Module {
 					'methods'  => 'POST',
 					'callback' => array( $this, 'rest_disable' ),
 				),
+				array(
+					'path'     => '/cleanup-previous',
+					'methods'  => 'POST',
+					'callback' => array( $this, 'rest_cleanup_previous' ),
+				),
 			)
 		);
 	}
 
 	/**
-	 * Refuse a Redis username or password the server does not accept.
+	 * The fields that decide which server the cache talks to and how, per
+	 * backend. A change to one of these while the cache is on is tested before
+	 * it is stored. Timeouts, persistence and the key prefix are left out: they
+	 * cannot point the site at a server that is not there.
+	 */
+	private const CONNECTION_FIELDS = array(
+		'redis'     => array( 'backend', 'redis_host', 'redis_port', 'redis_user', 'redis_password', 'redis_database', 'redis_scheme', 'redis_tls_verify', 'redis_tls_ca', 'redis_tls_cert', 'redis_tls_key', 'redis_topology', 'redis_servers', 'redis_sentinel_service', 'redis_client' ),
+		'memcached' => array( 'backend', 'memcached_host', 'memcached_port' ),
+	);
+
+	/**
+	 * The connection fields that pick a different server or database, so
+	 * this site's keys there may be left from an earlier session.
+	 */
+	private const SERVER_FIELDS = array( 'backend', 'redis_host', 'redis_port', 'redis_database', 'redis_scheme', 'redis_topology', 'redis_servers', 'redis_sentinel_service' );
+
+	/**
+	 * The fields that decide where a stored password is sent and whether it
+	 * crosses the network protected: the server, its socket, database,
+	 * scheme, TLS checks and the Cluster or Sentinel nodes. When one of them
+	 * changes, the stored password is not carried over to the new values.
+	 * `backend` is left out: switching it alone sends the Redis login
+	 * nowhere new. (#1065)
+	 */
+	// Memcached never receives the Redis password, so a Memcached address
+	// is not a new destination for it (#1076).
+	private const DESTINATION_FIELDS = array( 'redis_host', 'redis_port', 'redis_database', 'redis_scheme', 'redis_tls_verify', 'redis_tls_ca', 'redis_tls_cert', 'redis_tls_key', 'redis_topology', 'redis_servers', 'redis_sentinel_service' );
+
+	/**
+	 * Set when a save that passed the connection test moves the live cache
+	 * to another server or database; the save listener then clears this
+	 * site's keys there before the drop-in starts reading them.
 	 *
-	 * A browser password manager filled the site's WordPress login into these
-	 * two fields, the panel saved them, and xSpeed wrote them into
-	 * wp-config.php. Redis refused the login and the object cache stopped
-	 * storing anything, with the admin's password left in plain text. Testing
-	 * the new pair first keeps the working connection and constants in place
-	 * whatever sent the change. (#700)
+	 * @var bool
+	 */
+	private static bool $moving_server = false;
+
+	/**
+	 * Refuse connection settings the server does not accept.
+	 *
+	 * Every writer reaches this before anything is stored: the panel and the
+	 * REST routes through Module::rest_update_settings() and the settings
+	 * batch, `wp xspeed objcache set`, `wp xspeed settings update` and MCP
+	 * through Settings_Manager::save()'s `module` check. So the rule holds
+	 * whatever sent the change.
+	 *
+	 * - A changed Redis username or password is always tested. A browser
+	 *   password manager filled the site's WordPress login into these two
+	 *   fields, xSpeed wrote them into wp-config.php, and Redis refused the
+	 *   login with the admin's password left in plain text. (#700)
+	 * - While the object cache is on, a change to any connection field is
+	 *   tested too. A save writes the block in wp-config.php at once, so an
+	 *   unreachable port quietly left the next request with no persistent
+	 *   cache while the save answered 200 with the old port. (#692)
+	 *
+	 * With the cache off a save is not tested: nothing runs on the values yet,
+	 * and Enable tests them before it writes anything.
 	 *
 	 * @param array<string,mixed> $params The request's settings.
 	 */
@@ -819,32 +1277,50 @@ final class ObjectCacheModule extends Module {
 			return $refusal;
 		}
 
-		$current = Settings_Manager::get( self::SLUG );
-		$next    = $current;
-		$changed = false;
-		foreach ( array( 'redis_user', 'redis_password' ) as $key ) {
-			if ( ! array_key_exists( $key, $params ) || ! is_string( $params[ $key ] ) ) {
-				continue;
-			}
-			// The panel echoes the masked password back on every save.
-			if ( 'redis_password' === $key && Settings_Manager::is_masked_secret( $params[ $key ] ) ) {
-				continue;
-			}
-			if ( (string) ( $current[ $key ] ?? '' ) !== $params[ $key ] ) {
-				$next[ $key ] = $params[ $key ];
-				$changed      = true;
+		// The connection lands in wp-config.php, which every site of a
+		// network reads, so a sub-site admin may not change it. (#1065)
+		if ( array() !== $params && ! self::may_change_network_settings() ) {
+			return self::network_settings_refusal();
+		}
+
+		$schema = $this->settings_schema();
+		// update() drops these for an MCP call without `configure`; drop
+		// them here too, or the connection test below runs on a host the
+		// save will refuse to store. (#920, #1065)
+		if ( class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Tools' ) && \XSpeed\Modules\Mcp\Mcp_Tools::in_dispatch() && ! \XSpeed\Modules\Mcp\Mcp_Tools::can_configure() ) {
+			foreach ( $schema as $key => $spec ) {
+				if ( Settings_Manager::is_configure_field( $key, $spec ) ) {
+					unset( $params[ $key ] );
+				}
 			}
 		}
-		if ( ! $changed ) {
+
+		$current = Settings_Manager::get( self::SLUG );
+		// The values a save would store. merge_overrides() already leaves out
+		// the masked password the panel echoes and any field a host's define
+		// pins, which the save does not write either.
+		$next = self::merge_overrides( $current, $params, $schema );
+		foreach ( $next as $key => $value ) {
+			if ( isset( $schema[ $key ] ) && array_key_exists( $key, $params ) ) {
+				$valid        = Settings_Manager::validated_value( $value, $schema[ $key ] );
+				$next[ $key ] = null === $valid ? ( $current[ $key ] ?? null ) : $valid;
+			}
+		}
+
+		// Before the connection test: the test would log in to the new
+		// server with the stored password. (#1065)
+		$carried = self::carried_secret_refusal( $current, $next, $params, $schema );
+		if ( null !== $carried ) {
+			return $carried;
+		}
+		$backend = 'memcached' === (string) ( $next['backend'] ?? 'redis' ) ? 'memcached' : 'redis';
+		$changed = self::changed_connection_fields( $current, $next, $backend );
+		if ( empty( $changed ) ) {
 			return null;
 		}
 
-		foreach ( array( 'backend', 'redis_host', 'redis_port', 'redis_database' ) as $key ) {
-			if ( array_key_exists( $key, $params ) ) {
-				$next[ $key ] = $params[ $key ];
-			}
-		}
-		if ( 'redis' !== (string) ( $next['backend'] ?? 'redis' ) ) {
+		$credentials = 'redis' === $backend ? array_values( array_intersect( $changed, array( 'redis_user', 'redis_password' ) ) ) : array();
+		if ( empty( $credentials ) && ! Object_Cache::is_our_dropin_present() ) {
 			return null;
 		}
 
@@ -853,21 +1329,69 @@ final class ObjectCacheModule extends Module {
 		$next['connection_timeout'] = min( 2, max( 1, (int) ( $next['connection_timeout'] ?? 1 ) ) );
 		$test                       = Object_Cache::test_connection( $next );
 		if ( ! empty( $test['ok'] ) ) {
+			if ( Object_Cache::is_our_dropin_present() && array() !== array_intersect( $changed, self::SERVER_FIELDS ) ) {
+				self::$moving_server = true;
+			}
 			return null;
 		}
 
+		// Only the login changed: keep the code and words clients of #700
+		// already read.
+		if ( count( $credentials ) === count( $changed ) ) {
+			return new \WP_Error(
+				'xspeed_object_cache_credentials_rejected',
+				sprintf(
+					/* translators: %s: the connection test's message. */
+					__( 'The Redis username or password was not saved, because the connection test with them failed: %s Your other settings are unchanged.', 'xspeed' ),
+					(string) ( $test['message'] ?? '' )
+				),
+				array(
+					'status' => 422,
+					'fields' => $credentials,
+				)
+			);
+		}
+
 		return new \WP_Error(
-			'xspeed_object_cache_credentials_rejected',
+			'xspeed_object_cache_connection_refused',
 			sprintf(
-				/* translators: %s: the connection test's message. */
-				__( 'The Redis username or password was not saved, because the connection test with them failed: %s Your other settings are unchanged.', 'xspeed' ),
-				(string) ( $test['message'] ?? '' )
+				/* translators: 1: comma-separated setting keys, 2: the connection test's message. */
+				__( 'Nothing was saved. The object cache is on, and the connection test with the new values (%1$s) failed: %2$s The cache keeps running on its current settings. Fix the values, or turn the object cache off first to save values that cannot be reached yet.', 'xspeed' ),
+				implode( ', ', $changed ),
+				rtrim( (string) ( $test['message'] ?? '' ), '. ' ) . '.'
 			),
 			array(
 				'status' => 422,
-				'fields' => array( 'redis_user', 'redis_password' ),
+				'fields' => $changed,
+				'test'   => array(
+					'ok'      => false,
+					'backend' => (string) ( $test['backend'] ?? $backend ),
+					'message' => (string) ( $test['message'] ?? '' ),
+				),
 			)
 		);
+	}
+
+	/**
+	 * The connection fields of one backend whose value a save would change.
+	 *
+	 * Compared after the same coercion a save applies, so "6379" from a CLI
+	 * argument and 6379 from a JSON body both echo a stored 6379, and the
+	 * panel posting every field back is not a change.
+	 *
+	 * @param array<string,mixed> $current What is in effect now.
+	 * @param array<string,mixed> $next    What a save would store, coerced.
+	 * @param string              $backend 'redis' or 'memcached'.
+	 * @return string[]
+	 */
+	private static function changed_connection_fields( array $current, array $next, string $backend ): array {
+		$changed = array();
+		foreach ( self::CONNECTION_FIELDS[ $backend ] as $key ) {
+			if ( array_key_exists( $key, $next ) && $next[ $key ] !== ( $current[ $key ] ?? null ) ) {
+				$changed[] = $key;
+			}
+		}
+		return $changed;
 	}
 
 	public function rest_detect( \WP_REST_Request $request ) {
@@ -880,23 +1404,77 @@ final class ObjectCacheModule extends Module {
 		 * WP-CLI, so the panel kept saying "Redis ready" over a cache that
 		 * stored nothing. (#398)
 		 */
-		$detect                = Object_Cache::detect( true );
-		$detect['dropin_sync'] = self::dropin_sync_status();
+		$detect                   = Object_Cache::detect( true );
+		$detect['dropin_sync']    = self::dropin_sync_status();
+		$detect['switch_summary'] = Object_Cache_Takeover::switch_summary();
 		$failure               = self::live_write_failure();
 		if ( null !== $failure ) {
 			$detect['write_probe'] = $failure;
 		}
+		$detect['insights'] = self::panel_insights();
+		// The panel shows the shared connection read-only to a site
+		// administrator of a network, and says Flush clears their site. (#1081)
+		$detect['network_locked'] = ! self::may_change_network_settings();
 		return rest_ensure_response( $detect );
 	}
 
+	/**
+	 * The panel's activity card: sampled hit ratio and the flush log. The
+	 * trace stays in the CLI and Query Monitor; the panel shows who and when.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public static function panel_insights(): array {
+		$snap    = Insights::snapshot( 6 );
+		$flushes = array();
+		foreach ( $snap['flushes'] as $f ) {
+			$flushes[] = array(
+				't'      => (int) $f['t'],
+				'scope'  => (string) $f['scope'],
+				'group'  => (string) $f['group'],
+				'ok'     => (bool) $f['ok'],
+				'vetoed' => (bool) $f['vetoed'],
+				'cause'  => (string) $f['cause'],
+				'caller' => (string) $f['caller'],
+			);
+		}
+		return array(
+			'ratio'                => $snap['summary']['ratio'],
+			'samples'              => $snap['summary']['samples'],
+			'ms_per_request'       => $snap['summary']['ms_per_request'],
+			'calls_per_request'    => $snap['summary']['calls_per_request'],
+			'commands_per_request' => $snap['summary']['commands_per_request'],
+			'evicted_per_hour'     => $snap['evictions']['per_hour'],
+			'flushes'              => $flushes,
+		);
+	}
+
 	public function rest_retry_sync( \WP_REST_Request $request ) {
+		// It rewrites object-cache.php, which every site of a network loads. (#1081)
+		if ( ! self::may_change_network_settings() ) {
+			return self::network_settings_refusal();
+		}
 		$result = self::retry_dropin();
 		$result['dropin_sync'] = self::dropin_sync_status();
 		return rest_ensure_response( $result );
 	}
 
 	public function rest_flush( \WP_REST_Request $request ) {
-		$ok = Object_Cache::flush();
+		// A network administrator's Flush empties every site, as before. A
+		// site administrator's clears their own site, or is refused when the
+		// backend can only flush the whole network. (#1061)
+		$network = self::may_change_network_settings();
+		$ok      = $network ? Object_Cache::flush() : \XSpeed\Cache::flush_object_cache( false );
+		if ( ! $ok && '' !== \XSpeed\Cache::object_flush_refusal() ) {
+			return new \WP_Error(
+				'xspeed_object_cache_network_admin_required',
+				\XSpeed\Cache::object_flush_refusal(),
+				array(
+					'status'       => 403,
+					'capabilities' => array( 'manage_network_options' ),
+				)
+			);
+		}
 		if ( $ok && class_exists( '\\XSpeed\\Activity_Log' ) ) {
 			\XSpeed\Activity_Log::record(
 				'object_cache_flushed',
@@ -907,8 +1485,14 @@ final class ObjectCacheModule extends Module {
 		$cache  = $GLOBALS['wp_object_cache'] ?? null;
 		$reason = ! $ok && $cache instanceof \XSpeed_Object_Cache && method_exists( $cache, 'flush_failure_reason' )
 			? $cache->flush_failure_reason()
-			: 'failed';
-		return rest_ensure_response( $ok ? array( 'ok' => true ) : array( 'ok' => false, 'reason' => $reason ) );
+			: ( \XSpeed\Cache::object_cache_is_foreign() ? 'foreign_dropin' : 'failed' );
+		// The activity card redraws from this, so the flush just made (or
+		// vetoed) shows without a reload.
+		$reply = $ok ? array( 'ok' => true, 'scope' => is_multisite() && ! $network ? 'site' : 'network' ) : array( 'ok' => false, 'reason' => $reason );
+		if ( Object_Cache::is_our_dropin_present() ) {
+			$reply['insights'] = self::panel_insights();
+		}
+		return rest_ensure_response( $reply );
 	}
 
 	public function rest_snippet( \WP_REST_Request $request ) {
@@ -921,19 +1505,138 @@ final class ObjectCacheModule extends Module {
 	 * Merge any settings sent in the request body over the saved settings, so
 	 * the UI can "Test connection" with unsaved values. Only known keys pass.
 	 */
-	private function settings_with_overrides( \WP_REST_Request $request ): array {
+	private function settings_with_overrides( \WP_REST_Request $request ) {
 		$body = $request->get_json_params();
-		return self::merge_overrides(
-			$this->get_settings(),
-			is_array( $body ) ? $body : array(),
-			$this->settings_schema()
+		$body = is_array( $body ) ? $body : array();
+		// The connection a switch would use, then the fields typed but not
+		// saved yet. (#936) A value WP_REDIS_CONFIG supplies is the host's,
+		// like a define: the request cannot point it elsewhere. (#1065)
+		$connection = Object_Cache_Takeover::connection( $this->get_settings() );
+		$schema     = $this->settings_schema();
+		$next       = self::merge_overrides( $connection['settings'], $body, $schema, array_keys( (array) $connection['imported'] ) );
+		$refusal    = self::carried_secret_refusal( $connection['settings'], $next, $body, $schema );
+		return null === $refusal ? $next : $refusal;
+	}
+
+	/**
+	 * The refusal for values that would send a stored password to a
+	 * different server, or null.
+	 *
+	 * A masked or missing password means "keep the one you have". That is
+	 * safe only while the password goes where it went before: with a new
+	 * host, port, socket, database, scheme, TLS setting or node list it
+	 * went to a server the request picked, so Test connection and a save
+	 * both handed the password to whoever listened there. The admin types
+	 * it again instead, or sends an empty one to connect without it. A
+	 * password a host's define or WP_REDIS_CONFIG holds cannot be typed
+	 * over, so its server cannot be changed from here. (#1065)
+	 *
+	 * @param array<string,mixed> $baseline The connection in effect now.
+	 * @param array<string,mixed> $next     What the request would use.
+	 * @param array<string,mixed> $body     What the request sent.
+	 * @param array<string,array> $schema   The module schema.
+	 */
+	public static function carried_secret_refusal( array $baseline, array $next, array $body, array $schema ): ?\WP_Error {
+		// Memcached addresses are not in DESTINATION_FIELDS, so a switch to
+		// Memcached alone passes (#1076). A Redis address changed in the same
+		// save is still a new destination for the password: the early return
+		// for Memcached let it through (R12).
+		$moved = array();
+		foreach ( self::DESTINATION_FIELDS as $key ) {
+			if ( ! isset( $schema[ $key ] ) || ! array_key_exists( $key, $next ) ) {
+				continue;
+			}
+			if ( self::comparable( $next[ $key ], $schema[ $key ] ) !== self::comparable( $baseline[ $key ] ?? ( $schema[ $key ]['default'] ?? null ), $schema[ $key ] ) ) {
+				$moved[] = $key;
+			}
+		}
+		if ( array() === $moved ) {
+			return null;
+		}
+
+		$carried = array();
+		foreach ( $schema as $key => $spec ) {
+			if ( ! Settings_Manager::is_secret_field( $key, $spec ) || '' === (string) ( $next[ $key ] ?? '' ) ) {
+				continue;
+			}
+			$typed = array_key_exists( $key, $body )
+				&& ! Settings_Manager::is_masked_secret( (string) $body[ $key ] )
+				&& null === Settings_Manager::write_blocking_constant( self::SLUG, $key, $spec );
+			if ( ! $typed ) {
+				$carried[] = (string) $key;
+			}
+		}
+		if ( array() === $carried ) {
+			return null;
+		}
+
+		return new \WP_Error(
+			'xspeed_object_cache_password_required',
+			sprintf(
+				/* translators: %s: comma-separated setting keys. */
+				__( 'Type the Redis password again. These values point the connection somewhere new (%s), and xSpeed does not send the saved password to a different server. Nothing was tested or saved. On the command line, add --redis_password=<password> to the same set command. If wp-config.php sets the password, change the server there too.', 'xspeed' ),
+				implode( ', ', $moved )
+			),
+			array(
+				'status'  => 422,
+				'fields'  => $carried,
+				'changed' => $moved,
+			)
+		);
+	}
+
+	/**
+	 * A value in the form a save would store it, for comparing.
+	 *
+	 * @param mixed $value Raw or stored value.
+	 * @param array $spec  Field spec.
+	 */
+	private static function comparable( $value, array $spec ): string {
+		$valid = Settings_Manager::validated_value( $value, $spec );
+		$value = null === $valid ? $value : $valid;
+		if ( is_bool( $value ) ) {
+			return $value ? '1' : '0';
+		}
+		return is_scalar( $value ) ? trim( (string) $value ) : (string) wp_json_encode( $value );
+	}
+
+	/**
+	 * Whether this request may change the object-cache connection.
+	 *
+	 * The connection lives in wp-config.php and the drop-in, which every site
+	 * of a network shares, so on multisite it needs a network administrator:
+	 * the rule MCP follows since #1059, here for the dashboard and REST too.
+	 * WP-CLI run on the server is the server owner's own hand.
+	 */
+	public static function may_change_network_settings(): bool {
+		if ( ! is_multisite() ) {
+			return true;
+		}
+		if ( class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Tools' ) && \XSpeed\Modules\Mcp\Mcp_Tools::in_dispatch() ) {
+			return \XSpeed\Modules\Mcp\Mcp_Principal::may_reach_network();
+		}
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return true;
+		}
+		return current_user_can( 'manage_network_options' );
+	}
+
+	/** The refusal may_change_network_settings() answers with. */
+	public static function network_settings_refusal(): \WP_Error {
+		return new \WP_Error(
+			'xspeed_object_cache_network_admin_required',
+			__( 'On a multisite network the object cache connection is shared by every site, so only a network administrator can change or test it. Nothing was changed.', 'xspeed' ),
+			array(
+				'status'       => 403,
+				'capabilities' => array( 'manage_network_options' ),
+			)
 		);
 	}
 
 	/**
 	 * Overlay request-body values onto the stored settings for a one-off "Test
 	 * connection" — but NEVER let a masked secret echoed from the panel overwrite
-	 * the real stored value. The panel holds `Redi••••CRET`; without this guard,
+	 * the real stored value. The panel holds `••••CRET`; without this guard,
 	 * clicking Test connection authenticates Redis with the mask and a correct
 	 * password reports as wrong. A genuinely new (typed) password still applies,
 	 * and an explicit empty value still tests the no-auth case. Static + pure so
@@ -942,11 +1645,12 @@ final class ObjectCacheModule extends Module {
 	 * @param array<string,mixed> $settings Stored, decrypted settings.
 	 * @param array<string,mixed> $body     Request overrides.
 	 * @param array<string,array> $schema   The module schema (for secret detection).
+	 * @param string[]            $pinned   Fields the request may not override.
 	 * @return array<string,mixed>
 	 */
-	public static function merge_overrides( array $settings, array $body, array $schema ): array {
+	public static function merge_overrides( array $settings, array $body, array $schema, array $pinned = array() ): array {
 		foreach ( $settings as $key => $value ) {
-			if ( ! array_key_exists( $key, $body ) ) {
+			if ( ! array_key_exists( $key, $body ) || in_array( $key, $pinned, true ) ) {
 				continue;
 			}
 			if ( isset( $schema[ $key ] )
@@ -974,10 +1678,22 @@ final class ObjectCacheModule extends Module {
 	}
 
 	public function rest_test_connection( \WP_REST_Request $request ) {
-		return rest_ensure_response( Object_Cache::test_connection( $this->settings_with_overrides( $request ) ) );
+		if ( ! self::may_change_network_settings() ) {
+			return self::network_settings_refusal();
+		}
+		$settings = $this->settings_with_overrides( $request );
+		if ( is_wp_error( $settings ) ) {
+			return $settings;
+		}
+		return rest_ensure_response( Object_Cache::test_connection( $settings ) );
 	}
 
 	public function rest_enable( \WP_REST_Request $request ) {
+		// The drop-in and its connection serve every site of a network, with
+		// or without a body. (#1081)
+		if ( ! self::may_change_network_settings() ) {
+			return self::network_settings_refusal();
+		}
 		// Persist any settings sent with the enable call first, then act on them.
 		$body = $request->get_json_params();
 		// `takeover` is an action, not a setting: take it out before the body
@@ -990,6 +1706,25 @@ final class ObjectCacheModule extends Module {
 		if ( is_array( $body ) ) {
 			unset( $body['takeover'] );
 		}
+		// Before the body is saved: saving stores the default host, which
+		// would read as "the site picked its own server". (#936)
+		$detect  = Object_Cache::detect();
+		$refusal = $detect['drop_in_installed'] ? '' : Object_Cache::config_refusal();
+		if ( '' !== $refusal ) {
+			return self::refusal_error( 'unsupported_config', $refusal, '' );
+		}
+		// Every refusal is decided before the posted panel is saved: the
+		// refusal says nothing changed. A 403 for a user who may not turn the
+		// other plugin off used to come after the save, so the posted client
+		// and timeouts were stored. (QA round 6 on #995)
+		if ( $detect['drop_in_installed'] && empty( $detect['drop_in_is_ours'] ) ) {
+			$before = Object_Cache_Takeover::switch_refusal( (bool) $takeover );
+			if ( null !== $before ) {
+				return self::refusal_error( $before['code'], $before['message'], (string) ( $before['owner']['label'] ?? '' ) );
+			}
+		}
+		$option = \XSpeed\Settings_Manager::OPTION_PREFIX . self::SLUG;
+		$stored = get_option( $option, null );
 		if ( is_array( $body ) && ! empty( $body ) ) {
 			// Enable and "Switch to xSpeed" post the whole panel, so a pair a
 			// password manager filled in arrives here too. Same test as a
@@ -1000,7 +1735,56 @@ final class ObjectCacheModule extends Module {
 			}
 			\XSpeed\Settings_Manager::update( self::SLUG, $body );
 		}
-		$result = Object_Cache::enable( $this->get_settings(), array( 'takeover' => $takeover ) );
+		$response = $this->enable_response( Object_Cache::enable( $this->get_settings(), array( 'takeover' => $takeover ) ) );
+		// A refusal that could only be found during the run (the file went
+		// away, a race on the owner) still leaves the row as it was.
+		if ( is_wp_error( $response ) ) {
+			if ( null === $stored ) {
+				delete_option( $option );
+			} else {
+				update_option( $option, $stored );
+			}
+		}
+		return $response;
+	}
+
+	/**
+	 * The REST error for a refused enable or switch: the same shape for
+	 * every refusal, so a client can rely on `data.reason` and `data.owner`.
+	 *
+	 * @param string $code    Refusal code, a key of ENABLE_REFUSALS.
+	 * @param string $message Why, and what to do.
+	 * @param string $owner   The plugin that owns object-cache.php, '' for none.
+	 */
+	private static function refusal_error( string $code, string $message, string $owner ): \WP_Error {
+		$map = self::ENABLE_REFUSALS[ $code ] ?? array( 'xspeed_object_cache_' . $code, 409 );
+		return new \WP_Error(
+			$map[0],
+			$message,
+			array(
+				'status' => $map[1],
+				'reason' => $code,
+				'owner'  => '' !== $owner ? $owner : null,
+			)
+		);
+	}
+
+	/**
+	 * The REST answer for an enable() result.
+	 *
+	 * @param array $result Object_Cache::enable() result.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	private function enable_response( array $result ) {
+		// A refused switch is a conflict, not a failed attempt: nothing was
+		// changed, and a client reading only the status took a 200 for
+		// success. Failed attempts (no connection, a rollback) stay 200 with
+		// ok false, since they did run. AGENTS.md: refuse means REST 409.
+		$code = (string) ( $result['code'] ?? '' );
+		if ( empty( $result['ok'] ) && isset( self::ENABLE_REFUSALS[ $code ] ) ) {
+			$owner = is_array( $result['owner'] ?? null ) ? $result['owner'] : array();
+			return self::refusal_error( $code, (string) $result['message'], (string) ( $owner['label'] ?? '' ) );
+		}
 
 		if ( $result['ok'] && class_exists( '\\XSpeed\\Activity_Log' ) ) {
 			\XSpeed\Activity_Log::record(
@@ -1013,6 +1797,9 @@ final class ObjectCacheModule extends Module {
 	}
 
 	public function rest_disable( \WP_REST_Request $request ) {
+		if ( ! self::may_change_network_settings() ) {
+			return self::network_settings_refusal();
+		}
 		$result = Object_Cache::disable(
 			array( 'restore' => rest_sanitize_boolean( $request->get_param( 'restore' ) ) )
 		);
@@ -1026,19 +1813,51 @@ final class ObjectCacheModule extends Module {
 		return rest_ensure_response( $result );
 	}
 
+	public function rest_cleanup_previous( \WP_REST_Request $request ) {
+		// It deletes keys in the Redis database every site uses. (#1081)
+		if ( ! self::may_change_network_settings() ) {
+			return self::network_settings_refusal();
+		}
+		$result = Object_Cache_Takeover::cleanup_previous(
+			array( 'confirm_unshared' => rest_sanitize_boolean( $request->get_param( 'confirm_unshared' ) ) )
+		);
+		if ( ! empty( $result['ok'] ) && class_exists( '\\XSpeed\\Activity_Log' ) ) {
+			\XSpeed\Activity_Log::record( 'object_cache_cleanup', $result['message'], \XSpeed\Activity_Log::INFO );
+		}
+		$result['switch_summary'] = Object_Cache_Takeover::switch_summary();
+		return rest_ensure_response( $result );
+	}
+
+	/**
+	 * Taking a pinned connection field back, or handing it to wp-config.php
+	 * again, changes the connection every site of a network uses. (#1081)
+	 */
+	public function rest_set_override( \WP_REST_Request $request ) {
+		if ( ! self::may_change_network_settings() ) {
+			return self::network_settings_refusal();
+		}
+		return parent::rest_set_override( $request );
+	}
+
 	public function cli_commands(): array {
 		return array(
 			array(
 				'name'      => 'xspeed objcache',
-				'risk'      => array( '' => 'read', 'status' => 'read', 'flush' => 'write', 'retry-sync' => 'write', 'snippet' => 'read', 'enable' => 'write', 'disable' => 'write', 'test' => 'read', 'get' => 'read', 'set' => 'write', 'override' => 'write', 'revert' => 'write' ),
+				'risk'      => array( '' => 'read', 'status' => 'read', 'flush-log' => 'read', 'flush' => 'write', 'retry-sync' => 'write', 'snippet' => 'read', 'enable' => 'write', 'disable' => 'write', 'cleanup-previous' => 'destructive', 'test' => 'read', 'get' => 'read', 'set' => 'write', 'override' => 'write', 'revert' => 'write' ),
+				// On multisite an MCP call acts for someone allowed to
+				// (Mcp_Principal): `enable --takeover` can switch the other
+				// object cache plugin off and `disable --restore` back on, and
+				// a flush without --site, the drop-in and the connection
+				// settings reach every site of the network (#1057).
+				'capabilities' => array( self::class, 'cli_capabilities' ),
 				'callback'  => array( $this, 'cli_handler' ),
 				'shortdesc' => 'Show object cache status, read or write a setting, flush, or print the wp-config snippet.',
-				'ai_hint'   => 'Is a persistent object cache (Redis/Memcached) connected and working? Use for slow admin pages, high database load, or "should I add Redis" questions — it reports the backend, connection health and hit rate. `get`/`set <key> [value]` read and write individual settings; `status` also reports whether each value comes from wp-config.php or the database.',
+				'ai_hint'   => 'Is a persistent object cache (Redis/Memcached) connected and working? Use for slow admin pages, high database load, or "should I add Redis" questions — it reports the backend, connection health, sampled hit rate, Redis memory and eviction policy. `flush-log` lists recent flushes and which plugin or code asked for each. `get`/`set <key> [value]` read and write individual settings; `status` also reports whether each value comes from wp-config.php or the database.',
 				'synopsis'  => array(
 					array(
 						'type'     => 'positional',
 						'name'     => 'action',
-						'options'  => array( 'status', 'flush', 'retry-sync', 'snippet', 'enable', 'disable', 'test', 'get', 'set', 'override', 'revert' ),
+						'options'  => array( 'status', 'flush-log', 'flush', 'retry-sync', 'snippet', 'enable', 'disable', 'cleanup-previous', 'test', 'get', 'set', 'override', 'revert' ),
 						'optional' => true,
 					),
 					array(
@@ -1059,8 +1878,28 @@ final class ObjectCacheModule extends Module {
 					),
 					array(
 						'type'        => 'flag',
+						'name'        => 'site',
+						// The Hub keeps `site` for picking the target site.
+						'mcp_name'    => 'subsite',
+						'description' => 'With flush on multisite: flush only the site that --url names (over MCP: the site whose endpoint was called). Other sites and network-wide data keep their cache.',
+						'optional'    => true,
+					),
+					array(
+						'type'        => 'flag',
 						'name'        => 'restore',
 						'description' => 'With disable: put back the plugin xSpeed switched from.',
+						'optional'    => true,
+					),
+					array(
+						'type'        => 'flag',
+						'name'        => 'confirm-unshared',
+						'description' => 'With cleanup-previous: the previous plugin used no key prefix, and nothing else uses this Redis database, so its keys may be deleted.',
+						'optional'    => true,
+					),
+					array(
+						'type'        => 'assoc',
+						'name'        => 'redis_password',
+						'description' => 'With set: the Redis password for the server being set, sent in the same change, so a move to another server can carry it.',
 						'optional'    => true,
 					),
 				),
@@ -1068,8 +1907,76 @@ final class ObjectCacheModule extends Module {
 		);
 	}
 
+	/**
+	 * Actions whose effect reaches every site of a network: the drop-in and
+	 * the connection settings in wp-config.php (or its sidecar) serve every
+	 * site, `cleanup-previous` deletes keys from the Redis database they all
+	 * use, and `flush` without --site empties every site's cache.
+	 * `retry-sync` rewrites the shared drop-in, and `test` connects to the
+	 * shared server with the network's stored login. (#1081)
+	 */
+	private const NETWORK_ACTIONS = array( 'flush', 'enable', 'disable', 'cleanup-previous', 'set', 'override', 'revert', 'retry-sync', 'test' );
+
+	/**
+	 * What an MCP `objcache` call needs on multisite from the person it acts
+	 * for. Switching the other plugin (`enable --takeover`, `disable
+	 * --restore`) needs its plugin capabilities, and a network-wide action
+	 * needs a network administrator; a `flush --site` stays on this site.
+	 * Nothing on a single site.
+	 *
+	 * @param string               $action     The action.
+	 * @param array<int, string>   $positional Positionals after it.
+	 * @param array<string, mixed> $options    Named options.
+	 * @return string[]
+	 */
+	public static function cli_capabilities( string $action, array $positional = array(), array $options = array() ): array {
+		unset( $positional );
+		if ( ! is_multisite() ) {
+			return array();
+		}
+		$caps = array();
+		if ( ( 'enable' === $action && ! empty( $options['takeover'] ) ) || ( 'disable' === $action && ! empty( $options['restore'] ) ) ) {
+			$caps = array( 'activate_plugins', 'manage_network_plugins' );
+		}
+		$one_site = 'flush' === $action && ! empty( $options['site'] );
+		if ( in_array( $action, self::NETWORK_ACTIONS, true ) && ! $one_site ) {
+			$caps[] = \XSpeed\Modules\Mcp\Mcp_Principal::NETWORK_CAPABILITY;
+		}
+		return $caps;
+	}
+
+	/**
+	 * Inside an MCP call, stop unless its principal may do what the action
+	 * needs. Mcp_Tools and Cli_Bridge check first; this is the last check.
+	 *
+	 * @param string               $action The action.
+	 * @param array<string, mixed> $assoc  Named options.
+	 */
+	private static function require_principal( string $action, array $assoc ): void {
+		$caps = self::cli_capabilities( $action, array(), $assoc );
+		if ( array() === $caps || ! \XSpeed\Modules\Mcp\Mcp_Tools::in_dispatch() || \XSpeed\Modules\Mcp\Mcp_Principal::can( $caps ) ) {
+			return;
+		}
+		$refusal = 'flush' === $action
+			? self::network_flush_refusal()
+			: \XSpeed\Modules\Mcp\Mcp_Principal::refusal( $caps );
+		\WP_CLI::error( 'capability_required: ' . $refusal->get_error_message() );
+	}
+
+	/**
+	 * The refusal for a network-wide flush over MCP, naming the one-site flush
+	 * the caller can make instead.
+	 */
+	public static function network_flush_refusal(): \WP_Error {
+		return \XSpeed\Modules\Mcp\Mcp_Principal::network_refusal(
+			__( 'flushing the object cache without `subsite: true`', 'xspeed' ),
+			__( 'Call flush_object_cache with `subsite: true` to flush only the site whose MCP address this call reached (`wp xspeed objcache flush --site` on the command line).', 'xspeed' )
+		);
+	}
+
 	public function cli_handler( array $args, array $assoc ): void {
 		$action = $args[0] ?? 'status';
+		self::require_principal( (string) $action, $assoc );
 		switch ( $action ) {
 			case 'status':
 				$sync = self::dropin_sync_status();
@@ -1096,10 +2003,57 @@ final class ObjectCacheModule extends Module {
 					\WP_CLI::warning( sprintf( __( 'Deleting old Redis generations failed: %s. The next flush retries; `wp cron event schedule xspeed_oc_reclaim now && wp cron event run xspeed_oc_reclaim` retries now.', 'xspeed' ), $reclaim['error'] ) );
 				}
 				$d = Object_Cache::detect();
+				$import = Object_Cache_Takeover::config_summary();
+				if ( null !== $import && ! $d['drop_in_is_ours'] ) {
+					\WP_CLI::log( sprintf( '%s:  carried over: %s; saved value used instead: %s; not carried over: %s', $import['from'], implode( ', ', $import['carried'] ) ?: '-', implode( ', ', $import['saved_wins'] ) ?: '-', implode( ', ', $import['not_carried'] ) ?: '-' ) );
+					foreach ( $import['blockers'] as $blocker ) {
+						\WP_CLI::warning( $blocker );
+					}
+					if ( array() === $import['blockers'] ) {
+						\WP_CLI::log( sprintf( 'switch connects to: %s, database %d, key prefix %s', $import['server'], $import['database'], $import['key_prefix'] ) );
+					}
+				}
 				\WP_CLI::log( 'drop-in installed: ' . ( $d['drop_in_installed'] ? 'yes' : 'no' ) );
 				\WP_CLI::log( 'label:             ' . $d['drop_in_label'] );
 				\WP_CLI::log( 'backend:           ' . $d['backend'] );
 				\WP_CLI::log( 'ext object cache:  ' . ( $d['wp_cache_active'] ? 'yes' : 'no' ) );
+				if ( '' !== $d['disabled_by'] ) {
+					/* translators: %s: constant name. */
+					\WP_CLI::warning( sprintf( __( '%s is set in wp-config.php, so the object cache does not use Redis or Memcached. Remove it to turn the cache back on.', 'xspeed' ), $d['disabled_by'] ) );
+				}
+				// The server this process wrote to, and how it got there. (#938)
+				$topo = is_array( $d['topology'] ?? null ) ? $d['topology'] : null;
+				if ( null !== $topo && ( '' !== $topo['node'] || 'standalone' !== $topo['mode'] ) ) {
+					\WP_CLI::log( 'topology:          ' . $topo['mode'] . ( '' !== $topo['node'] ? ', writes to ' . $topo['node'] : '' ) . ( '' !== $topo['replica'] ? ', reads from ' . $topo['replica'] : '' ) . ( $topo['tls'] ? ', TLS' : '' ) );
+				}
+				if ( '' !== $d['reason'] ) {
+					\WP_CLI::log( 'not connected:     ' . $d['reason'] . ( '' !== (string) ( $d['backoff_reason'] ?? '' ) && 'backoff' === $d['reason'] ? ' (after ' . $d['backoff_reason'] . ')' : '' ) . ( $d['backoff_until'] > time() ? ', next try ' . gmdate( 'Y-m-d H:i:s', $d['backoff_until'] ) . ' UTC' : '' ) );
+					if ( '' !== (string) ( $d['reason_detail'] ?? '' ) ) {
+						\WP_CLI::log( 'why:               ' . $d['reason_detail'] );
+					}
+				}
+				if ( null !== $d['write_refused'] ) {
+					\WP_CLI::log( 'last refused write: ' . $d['write_refused']['reason'] . ', ' . gmdate( 'Y-m-d H:i:s', $d['write_refused']['at'] ) . ' UTC' );
+				}
+				// Extension files, as this process loaded them, then the last
+				// one any request could not load. (#980)
+				foreach ( $d['extensions'] as $ext ) {
+					\WP_CLI::log( sprintf( 'extension:         %s %s%s', $ext['file'], $ext['state'], '' !== $ext['reason'] ? ' (' . $ext['reason'] . ')' : '' ) );
+				}
+				if ( null !== $d['extension_failure'] ) {
+					\WP_CLI::log( sprintf( 'extension problem: %s %s (%s), %s UTC', $d['extension_failure']['file'], $d['extension_failure']['state'], $d['extension_failure']['reason'], gmdate( 'Y-m-d H:i:s', $d['extension_failure']['at'] ) ) );
+				}
+				if ( null !== $d['replaced'] ) {
+					\WP_CLI::warning(
+						'replaced' === $d['replaced']['state']
+							/* translators: %s: plugin name. */
+							? sprintf( __( 'xSpeed\'s object cache was replaced by %s. Run `wp xspeed objcache enable --takeover` to put it back.', 'xspeed' ), $d['replaced']['label'] )
+							: __( 'xSpeed\'s object-cache.php was removed. Run `wp xspeed objcache enable` to put it back.', 'xspeed' )
+					);
+				}
+				foreach ( self::insight_lines() as $line ) {
+					\WP_CLI::log( $line );
+				}
 				if ( '' !== $reclaim['status'] ) {
 					\WP_CLI::log(
 						sprintf(
@@ -1114,10 +2068,19 @@ final class ObjectCacheModule extends Module {
 
 				// A backend that connects but refuses WRITES looks identical to
 				// a healthy one everywhere else -- that is the whole failure.
-				$probe = self::live_write_failure();
+				// Not while the drop-in is not connected: the probe fails then
+				// too, and "connected but storing nothing" would contradict the
+				// not-connected line above. (#1007)
+				$probe = '' === $d['reason'] ? self::live_write_failure() : null;
 				if ( null !== $probe ) {
+					$why = $probe['message'] ?: 'unknown error';
+					// A probe that failed on a dropped socket during a refusal
+					// would describe a memory refusal as a connection fault.
+					if ( null !== $d['write_refused'] && 0 === strpos( $why, 'Connection error:' ) ) {
+						$why = 'Redis refused a write (' . $d['write_refused']['reason'] . ')';
+					}
 					\WP_CLI::warning(
-						'writes refused: ' . ( $probe['message'] ?: 'unknown error' )
+						'writes refused: ' . $why
 						. ' — the cache is connected but storing nothing.'
 					);
 				}
@@ -1142,7 +2105,7 @@ final class ObjectCacheModule extends Module {
 						sprintf(
 							'  %-20s %-24s [%s]',
 							$key,
-							self::scalar_for_display( $settings[ $key ] ?? null ),
+							$this->setting_for_display( $key, $settings[ $key ] ?? null ),
 							$source
 						)
 					);
@@ -1208,7 +2171,7 @@ final class ObjectCacheModule extends Module {
 				// get_public(), so a credential is never printed to a terminal
 				// or captured in a CI log.
 				$settings = \XSpeed\Settings_Manager::get_public( self::SLUG );
-				\WP_CLI::log( self::scalar_for_display( $settings[ $key ] ?? null ) );
+				\WP_CLI::log( $this->setting_for_display( $key, $settings[ $key ] ?? null ) );
 				return;
 			case 'set':
 				$key = $args[1] ?? '';
@@ -1233,7 +2196,43 @@ final class ObjectCacheModule extends Module {
 					);
 				}
 
-				$this->update_settings( array( $key => $args[2] ) );
+				// The save would round 0.5 to a whole number or clamp 999 into
+				// range and still print Success, so the value that runs is not
+				// the one typed. Refuse it and say what is accepted.
+				$spec = $this->settings_schema()[ $key ];
+				if ( 'int' === ( $spec['type'] ?? '' ) ) {
+					$typed = trim( (string) $args[2] );
+					$min   = $spec['min'] ?? null;
+					$max   = $spec['max'] ?? null;
+					if ( ! preg_match( '/\A-?\d+\z/', $typed ) || ( null !== $min && (int) $typed < $min ) || ( null !== $max && (int) $typed > $max ) ) {
+						\WP_CLI::error(
+							sprintf(
+								'"%1$s" takes a whole number%2$s, not %3$s. Nothing was saved.',
+								$key,
+								null !== $min && null !== $max ? sprintf( ' from %d to %d', $min, $max ) : '',
+								$typed
+							)
+						);
+					}
+				}
+
+				// The same test the panel and REST answer with: while the
+				// cache is on, a connection value the server does not accept
+				// is refused before it reaches the option row or wp-config.php.
+				// MCP's run_command lands here too. (#692)
+				// The password can travel with a new server in one call, or
+				// a move to another server could never pass the check that
+				// keeps the saved password off it (#1076).
+				$changes = array( $key => $args[2] );
+				if ( isset( $assoc['redis_password'] ) && 'redis_password' !== $key ) {
+					$changes['redis_password'] = (string) $assoc['redis_password'];
+				}
+				$refusal = $this->settings_refusal( $changes );
+				if ( null !== $refusal ) {
+					\WP_CLI::error( $refusal->get_error_message() );
+				}
+
+				$this->update_settings( $changes );
 
 				// Read back rather than echoing the input: coercion may have
 				// clamped or rejected it, and reporting the input would claim a
@@ -1246,13 +2245,48 @@ final class ObjectCacheModule extends Module {
 				// from BEFORE the write, making a successful save look ignored.
 				// The row is what the next request's block was built from. (#398)
 				$after = \XSpeed\Settings_Manager::get_public( self::SLUG, true );
-				\WP_CLI::success( $key . ' = ' . self::scalar_for_display( $after[ $key ] ?? null ) );
+				\WP_CLI::success( $key . ' = ' . $this->setting_for_display( $key, $after[ $key ] ?? null ) );
+				return;
+			case 'flush-log':
+				$entries = Insights::recent_flushes( 20 );
+				if ( ! $entries ) {
+					\WP_CLI::log( 'No flushes recorded yet.' );
+					return;
+				}
+				foreach ( $entries as $f ) {
+					\WP_CLI::log(
+						sprintf(
+							'%s UTC  %-6s %-8s %s  by %s  via %s',
+							gmdate( 'Y-m-d H:i:s', (int) $f['t'] ),
+							$f['scope'],
+							$f['vetoed'] ? 'vetoed' : ( $f['ok'] ? 'ok' : 'failed' ),
+							'group' === $f['scope'] ? '[' . $f['group'] . ']' : '',
+							$f['caller'],
+							$f['cause']
+						)
+					);
+					foreach ( (array) $f['trace'] as $frame ) {
+						\WP_CLI::log( '    ' . $frame );
+					}
+				}
 				return;
 			case 'retry-sync':
 				$result = self::retry_dropin();
 				$result['ok'] ? \WP_CLI::success( $result['message'] ) : \WP_CLI::error( $result['message'] );
 				return;
 			case 'flush':
+				if ( \XSpeed\Cache::object_cache_is_foreign() ) {
+					$owner = \XSpeed\Cache::foreign_object_cache_owner();
+					\WP_CLI::error( sprintf( 'Not flushed: the object cache in use belongs to %s. Flush it from that plugin.', '' !== $owner ? $owner : 'another plugin' ) );
+				}
+				if ( ! empty( $assoc['site'] ) && is_multisite() ) {
+					$ok = \XSpeed\Cache::flush_object_cache( false );
+					if ( ! $ok && '' !== \XSpeed\Cache::object_flush_refusal() ) {
+						\WP_CLI::error( 'capability_required: ' . \XSpeed\Cache::object_flush_refusal() );
+					}
+					$ok ? \WP_CLI::success( sprintf( 'Flushed site %d.', get_current_blog_id() ) ) : \WP_CLI::error( 'Flush failed.' );
+					return;
+				}
 				$ok = Object_Cache::flush();
 				$ok ? \WP_CLI::success( 'Flushed.' ) : \WP_CLI::error( 'Flush failed.' );
 				return;
@@ -1260,7 +2294,7 @@ final class ObjectCacheModule extends Module {
 				\WP_CLI::log( Object_Cache::render_config_snippet( $this->get_settings() ) );
 				return;
 			case 'test':
-				$t = Object_Cache::test_connection( $this->get_settings() );
+				$t = Object_Cache::test_connection( Object_Cache_Takeover::connection( $this->get_settings() )['settings'] );
 				$t['ok'] ? \WP_CLI::success( $t['message'] ) : \WP_CLI::error( $t['message'] );
 				return;
 			case 'enable':
@@ -1275,20 +2309,91 @@ final class ObjectCacheModule extends Module {
 				}
 				$r['ok'] ? \WP_CLI::success( $r['message'] ) : \WP_CLI::error( $r['message'] );
 				return;
-			case 'disable':
-				$r = Object_Cache::disable( array( 'restore' => ! empty( $assoc['restore'] ) ) );
-				// Disabling worked; a restore that could not complete is a
-				// warning, not a failed command.
-				if ( $r['ok'] && false === ( $r['restored'] ?? null ) ) {
-					\WP_CLI::warning( $r['message'] );
-					\WP_CLI::success( 'Object cache disabled.' );
-					return;
+			case 'cleanup-previous':
+				$r = Object_Cache_Takeover::cleanup_previous( array( 'confirm_unshared' => ! empty( $assoc['confirm-unshared'] ) ) );
+				if ( ! $r['ok'] && 'needs_confirm' === ( $r['code'] ?? '' ) ) {
+					\WP_CLI::error( $r['message'] . ' Run again with --confirm-unshared.' );
 				}
+				$r['ok'] ? \WP_CLI::success( $r['message'] ) : \WP_CLI::error( $r['message'] );
+				return;
+			case 'disable':
+				// A restore that did not complete leaves xSpeed in place and
+				// fails the command (exit 1) with the reason.
+				$r = Object_Cache::disable( array( 'restore' => ! empty( $assoc['restore'] ) ) );
 				$r['ok'] ? \WP_CLI::success( $r['message'] ) : \WP_CLI::error( $r['message'] );
 				return;
 			default:
 				\WP_CLI::error( "Unknown action: $action" );
 		}
+	}
+
+	/**
+	 * Hit rate, memory and policy for `status`. Each line says where its
+	 * number comes from, since a sampled ratio and a server counter differ.
+	 *
+	 * @return string[]
+	 */
+	private static function insight_lines(): array {
+		$snap  = Insights::snapshot( 6 );
+		$s     = $snap['summary'];
+		$lines = array();
+		$lines[] = sprintf(
+			'hit rate:          %s',
+			null === $s['ratio']
+				? ( $snap['persistent'] ? 'no samples yet (about 1 request in ' . max( 1, (int) $snap['sample_rate'] ) . ' is sampled)' : 'n/a (not connected)' )
+				: sprintf( '%.1f%% over the last 6 hours (%d sampled requests; per request %.2f ms in Redis, %.1f commands in %.1f round trips)', $s['ratio'], $s['samples'], $s['ms_per_request'], (float) $s['commands_per_request'], $s['calls_per_request'] )
+		);
+		$m = $snap['memory'];
+		if ( is_array( $m ) ) {
+			$per_hour = $snap['evictions']['per_hour'];
+			$verdict  = Insights::eviction_verdict( $m, $per_hour );
+			$lines[] = sprintf(
+				'redis memory:      %s used, maxmemory %s, policy %s%s',
+				size_format( $m['used'], 1 ),
+				$m['max'] > 0 ? size_format( $m['max'], 1 ) : '0 (no limit)',
+				'' !== $m['policy'] ? $m['policy'] : 'unknown',
+				'good' === $verdict['status'] ? '' : '  [warning: ' . implode( ', ', $verdict['problems'] ) . ']'
+			);
+			$lines[] = sprintf(
+				'redis keys:        %s in this database, %d evicted since start, %s',
+				null === $m['keys'] ? '?' : (string) $m['keys'],
+				$m['evicted'],
+				null === $per_hour ? 'evicted in the last hour not known yet' : $per_hour . ' evicted in the last hour' . ( $snap['evictions']['minutes'] < 60 ? ' (readings cover ' . $snap['evictions']['minutes'] . ' min)' : '' )
+			);
+			$local    = Insights::is_local_host( Insights::redis_host() );
+			$lines[]  = sprintf( 'latency limit:     %s ms (Redis %s)', number_format( Insights::latency_warn_ms( $local ), 0 ), $local ? 'on this server' : 'on another host' );
+		}
+		$cf = Insights::client_facts();
+		if ( '' !== $cf['client'] ) {
+			$cv      = Insights::client_verdict( $cf['client'], $cf['phpredis'], $cf['builtin_file'], $cf['our_file'], $cf['builtin_matches'] );
+			$lines[] = sprintf(
+				'client:            %s%s%s',
+				$cf['client'],
+				'phpredis' === $cf['client'] ? ' ' . $cf['phpredis'] : '',
+				'good' === $cv['status'] ? '' : '  [warning: ' . implode( ', ', $cv['problems'] ) . ']'
+			);
+		}
+		$last = Insights::recent_flushes( 1 );
+		if ( $last ) {
+			$lines[] = sprintf( 'last flush:        %s UTC, %s, by %s', gmdate( 'Y-m-d H:i:s', (int) $last[0]['t'] ), $last[0]['scope'], $last[0]['caller'] );
+		}
+		return $lines;
+	}
+
+	/**
+	 * One setting as the CLI prints it. A secret reads "(set)" or "(not set)":
+	 * the masked form is for the panel to echo back, and a terminal has no
+	 * use for even its length. (#1024)
+	 *
+	 * @param string $key   Setting key.
+	 * @param mixed  $value Value from get_public(), so a secret is masked already.
+	 */
+	public function setting_for_display( string $key, $value ): string {
+		$spec = $this->settings_schema()[ $key ] ?? null;
+		if ( is_array( $spec ) && Settings_Manager::is_secret_field( $key, $spec ) ) {
+			return Settings_Manager::secret_state( $value );
+		}
+		return self::scalar_for_display( $value );
 	}
 
 	/**
@@ -1333,6 +2438,10 @@ final class ObjectCacheModule extends Module {
 		$state = Object_Cache::detect();
 		if ( ! empty( $state['persistent'] ) ) {
 			return __( 'The object cache drop-in is installed and storing data. This is measured from the running cache, not from the settings on this page.', 'xspeed' );
+		}
+		if ( '' !== $state['disabled_by'] ) {
+			/* translators: %s: constant name. */
+			return sprintf( __( '%s is set in wp-config.php, so the object cache stores nothing. Remove it to turn the cache back on.', 'xspeed' ), $state['disabled_by'] );
 		}
 		if ( ! empty( $state['degraded'] ) ) {
 			return __( 'The drop-in is installed but is not storing anything, so this counts as off. Check the connection settings below.', 'xspeed' );

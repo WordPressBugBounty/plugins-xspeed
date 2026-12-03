@@ -71,6 +71,12 @@ final class TurboRenderModule extends Module {
 	 */
 	private const DEFAULT_ENABLED = true;
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'enabled' => null,
+	);
+
+
 	/**
 	 * Sections presumed above the fold and left untouched. Three, not two:
 	 * the only other automatic implementation (WP Rocket's lazy render)
@@ -157,6 +163,20 @@ final class TurboRenderModule extends Module {
 	 * @var string[]|null
 	 */
 	private ?array $captured = null;
+
+	/**
+	 * The last page candidates() scanned, with what it found.
+	 *
+	 * @var array{html:string, classes:string[], masked:string, offsets:int[], children:array<int,int[]>}|null
+	 */
+	private ?array $candidates_memo = null;
+
+	/**
+	 * What capture() returned, and its masked copy.
+	 *
+	 * @var array{0:string,1:string}|null
+	 */
+	private ?array $marked = null;
 
 	public function ui_metadata(): array {
 		return array(
@@ -285,7 +305,7 @@ final class TurboRenderModule extends Module {
 
 	/** The real boot body — see boot() for why it runs on `init`. */
 	public function boot_on_init(): void {
-		if ( ! $this->get_setting( 'enabled', self::DEFAULT_ENABLED ) ) {
+		if ( $this->plain_fields_empty( array( 'enabled' ) ) || ! $this->get_setting( 'enabled', self::DEFAULT_ENABLED ) ) {
 			return;
 		}
 		// After the CSS passes (combiner @5, a Pro CSS pass @6): they rewrite
@@ -392,10 +412,19 @@ final class TurboRenderModule extends Module {
 	 */
 	public function capture( $html ) {
 		$this->captured = null;
+		$this->marked   = null;
 		if ( ! $this->get_setting( 'enabled', false ) || $this->declines( $html, self::measuring() ) ) {
 			return $html;
 		}
 		list( $masked, $offsets ) = $this->candidates( $html );
+
+		// When every marker will land in a tag every scan reads whole, right
+		// after its name, and the page spells no marker of its own,
+		// strip_markers() would give back this page and these positions, so
+		// process() takes them from here. (#1028)
+		$unmarked = false === stripos( $html, self::CAND_ATTR ) && self::insertable( $html, $masked, $offsets )
+			? array( $html, array_flip( array_values( $offsets ) ) )
+			: null;
 
 		$sorted = $offsets;
 		sort( $sorted );
@@ -411,11 +440,38 @@ final class TurboRenderModule extends Module {
 		$marks = array_values( $offsets );
 		arsort( $marks );
 		foreach ( $marks as $ordinal => $offset ) {
-			$gap  = (int) strcspn( $html, " \t\r\n/>", $offset + 1 );
-			$html = substr_replace( $html, ' ' . self::CAND_ATTR . '="' . $ordinal . '"', $offset + 1 + $gap, 0 );
+			$gap    = (int) strcspn( $html, " \t\r\n/>", $offset + 1 );
+			$attr   = ' ' . self::CAND_ATTR . '="' . $ordinal . '"';
+			$html   = substr_replace( $html, $attr, $offset + 1 + $gap, 0 );
+			$masked = substr_replace( $masked, $attr, $offset + 1 + $gap, 0 );
 		}
 		$this->captured = $sigs;
+		// The markers sit inside open tags outside every masked span and
+		// spell no span delimiter, so masking the marked page gives the
+		// same bytes as marking the masked page. strip_markers() reads it
+		// when the page reaches it unchanged. (#1028)
+		$this->marked = array( $html, $masked, $unmarked );
 		return $html;
+	}
+
+	/**
+	 * Whether an attribute added right after the name of the open tag at
+	 * each offset leaves every scan of the page reading the same tags:
+	 * each is a tag of the page's own list (see Html_Spans::opens_are_tags())
+	 * and its name ends where the attribute goes.
+	 *
+	 * @param string $html   The page.
+	 * @param string $masked mask( $html ).
+	 * @param int[]  $offsets Open tags' `<`.
+	 */
+	private static function insertable( string $html, string $masked, array $offsets ): bool {
+		foreach ( $offsets as $offset ) {
+			$gap = (int) strcspn( $html, " \t\r\n/>", $offset + 1 );
+			if ( strspn( $html, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-', $offset + 1 ) !== $gap ) {
+				return false;
+			}
+		}
+		return \XSpeed\Html_Spans::opens_are_tags( $masked, $offsets );
 	}
 
 	/**
@@ -431,7 +487,13 @@ final class TurboRenderModule extends Module {
 			return $html;
 		}
 		// Before any return: a marker left in would ship.
-		list( $html, $markers ) = self::strip_markers( $html );
+		$marked       = $this->marked;
+		$this->marked = null;
+		if ( null !== $marked && $marked[0] === $html && null !== $marked[2] ) {
+			list( $html, $markers ) = $marked[2];
+		} else {
+			list( $html, $markers ) = self::strip_markers( $html, null !== $marked && $marked[0] === $html ? $marked[1] : null );
+		}
 		$measuring              = self::measuring();
 		if ( $this->declines( $html, $measuring ) ) {
 			return $html;
@@ -457,7 +519,8 @@ final class TurboRenderModule extends Module {
 
 		// Keyed by the section's ordinal: its position in $offsets, the
 		// number the measurement render gives it.
-		$edits = array();
+		$edits     = array();
+		$span_ends = array();
 		// Visible sections counted so far, per screen size. (#959)
 		$seen = array_fill_keys( self::DEVICES, 0 );
 		foreach ( array_values( $offsets ) as $ordinal => $offset ) {
@@ -502,12 +565,20 @@ final class TurboRenderModule extends Module {
 			if ( self::breaks_under_containment( $masked, $offset, $span_end, $sorted, $doc_end ) ) {
 				continue;
 			}
-			$edits[ $ordinal ] = $offset;
+			$edits[ $ordinal ]     = $offset;
+			$span_ends[ $ordinal ] = $span_end;
 		}
 
 		if ( empty( $edits ) ) {
 			return $html;
 		}
+
+		// Each stamp is added right after a name in a tag every scan reads
+		// whole, so the stamped page has the same tags, moved by the stamps
+		// before them: its sections end where these spans end, moved. Read
+		// from here, lazy_section_images() does not walk the page again.
+		// (#1028)
+		$insertable = self::insertable( $html, $masked, array_values( $edits ) );
 
 		$sizes = $bound ? $this->measured_sizes( $offsets, $edits, $captured ) : array();
 
@@ -517,10 +588,32 @@ final class TurboRenderModule extends Module {
 		// with a measured size carries its ordinal for the size rule to
 		// select; the rest keep the empty value they always had.
 		arsort( $edits );
+		$added = array();
 		foreach ( $edits as $ordinal => $offset ) {
-			$gap  = (int) strcspn( $html, " \t\r\n/>", $offset + 1 );
-			$mark = isset( $sizes[ $ordinal ] ) ? (string) $ordinal : '';
-			$html = substr_replace( $html, ' data-xspeed-turbo="' . $mark . '"', $offset + 1 + $gap, 0 );
+			$gap    = (int) strcspn( $html, " \t\r\n/>", $offset + 1 );
+			$mark   = ' data-xspeed-turbo="' . ( isset( $sizes[ $ordinal ] ) ? (string) $ordinal : '' ) . '"';
+			$html   = substr_replace( $html, $mark, $offset + 1 + $gap, 0 );
+			$masked = substr_replace( $masked, $mark, $offset + 1 + $gap, 0 ); // As in capture(): equal to masking the stamped page.
+
+			$added[ $offset + 1 + $gap ] = strlen( $mark );
+		}
+		$moved = null;
+		if ( $insertable ) {
+			ksort( $added );
+			$moved = array();
+			foreach ( $edits as $ordinal => $offset ) {
+				$end   = $span_ends[ $ordinal ];
+				$start = $offset;
+				$stop  = $end;
+				foreach ( $added as $at => $length ) {
+					$start += $at < $offset ? $length : 0;
+					if ( null !== $end && $at < $end ) {
+						$stop += $length;
+					}
+				}
+				$moved[ $start ] = $stop;
+			}
+			ksort( $moved );
 		}
 
 		/**
@@ -544,7 +637,7 @@ final class TurboRenderModule extends Module {
 		 * @param bool $hold Default true.
 		 */
 		if ( apply_filters( 'xspeed_turbo_render_hold_media', true ) ) {
-			$html   = self::lazy_section_images( $html );
+			$html   = self::lazy_section_images( $html, $masked, $moved );
 			$style .= self::HOLD_STYLE . self::HOLD_SCRIPT;
 		}
 		$style .= self::JUMP_SCRIPT;
@@ -628,13 +721,33 @@ final class TurboRenderModule extends Module {
 		 */
 		$skip = max( 1, (int) apply_filters( 'xspeed_turbo_render_after', (int) $this->get_setting( 'skip_first', self::DEFAULT_SKIP_FIRST ) ) );
 
-		$masked  = self::mask( $html );
-		$offsets = array();
-		$pattern = '#<(?:section|div|footer|main|article)\b[^>]*\bclass\s*=\s*(["\'])[^"\']*(?:' . implode( '|', array_map( 'preg_quote', $classes ) ) . ')[^"\']*\1[^>]*>#i';
-		if ( ! empty( $classes ) && preg_match_all( $pattern, $masked, $m, PREG_OFFSET_CAPTURE ) ) {
-			foreach ( $m[0] as $hit ) {
-				$offsets[] = (int) $hit[1];
+		// capture() and the stamping pass usually see the same page: on our
+		// own buffer always, on the cache path unless a pass between them
+		// changed it. The scan is a pure function of the page and the
+		// classes, so the second pass reuses it. (#1028)
+		$memo = $this->candidates_memo;
+		if ( null !== $memo && $memo['html'] === $html && $memo['classes'] === $classes ) {
+			$masked  = $memo['masked'];
+			$offsets = $memo['offsets'];
+		} else {
+			$masked  = self::mask( $html );
+			$offsets = array();
+			// A page that never spells one of the classes has no match, and
+			// the pattern backtracks through every <div> to learn that.
+			$present = array_filter( $classes, static fn( string $c ): bool => false !== stripos( $masked, $c ) );
+			$pattern = '#<(?:section|div|footer|main|article)\b[^>]*\bclass\s*=\s*(["\'])[^"\']*(?:' . implode( '|', array_map( 'preg_quote', $classes ) ) . ')[^"\']*\1[^>]*>#i';
+			if ( ! empty( $present ) && preg_match_all( $pattern, $masked, $m, PREG_OFFSET_CAPTURE ) ) {
+				foreach ( $m[0] as $hit ) {
+					$offsets[] = (int) $hit[1];
+				}
 			}
+			$memo = array(
+				'html'     => $html,
+				'classes'  => $classes,
+				'masked'   => $masked,
+				'offsets'  => $offsets,
+				'children' => array(),
+			);
 		}
 
 		/**
@@ -646,8 +759,12 @@ final class TurboRenderModule extends Module {
 		 * @param bool $enabled
 		 */
 		if ( empty( $offsets ) && apply_filters( 'xspeed_turbo_render_fallback', true ) ) {
-			$offsets = self::main_children( $masked, $skip );
+			if ( ! isset( $memo['children'][ $skip ] ) ) {
+				$memo['children'][ $skip ] = self::main_children( $masked, $skip );
+			}
+			$offsets = $memo['children'][ $skip ];
 		}
+		$this->candidates_memo = $memo;
 		return array( $masked, array_values( $offsets ), $skip );
 	}
 
@@ -657,12 +774,13 @@ final class TurboRenderModule extends Module {
 	 * in a script, a comment, a quoted value or the page's text is content,
 	 * and removing it would change what the visitor reads.
 	 *
-	 * @param string $html Final page buffer.
+	 * @param string      $html   Final page buffer.
+	 * @param string|null $masked mask( $html ) when already known.
 	 * @return array{0:string, 1:array<int, int>} The page without markers, and
 	 *         the offset in it of each marked open tag's `<` => its ordinal.
 	 */
-	private static function strip_markers( string $html ): array {
-		$masked = false === stripos( $html, self::CAND_ATTR ) ? '' : self::mask( $html );
+	private static function strip_markers( string $html, ?string $masked = null ): array {
+		$masked = false === stripos( $html, self::CAND_ATTR ) ? '' : ( $masked ?? self::mask( $html ) );
 		if ( '' === $masked || ! preg_match_all( '#<([a-zA-Z][a-zA-Z0-9-]*)(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>#', $masked, $tags, PREG_SET_ORDER | PREG_OFFSET_CAPTURE ) ) {
 			return array( $html, array() );
 		}
@@ -734,9 +852,15 @@ final class TurboRenderModule extends Module {
 	 * @param string $span The section's markup.
 	 */
 	private static function sig( string $span ): string {
+		// Only an attribute named data-xspeed-* or nonce is rewritten, so a
+		// span or a tag that never spells either is hashed as it stands,
+		// without a callback per tag and per attribute. (#1028)
+		if ( ! self::names_volatile( $span ) ) {
+			return substr( sha1( $span ), 0, 16 );
+		}
 		$normalized = (string) preg_replace_callback(
 			'#<[a-zA-Z][a-zA-Z0-9-]*\K(?:"[^"]*"|\'[^\']*\'|[^>"\'])*#',
-			static fn( array $tag ): string => (string) preg_replace_callback(
+			static fn( array $tag ): string => ! self::names_volatile( $tag[0] ) ? $tag[0] : (string) preg_replace_callback(
 				'#(\s+)([^\s=/>"\']+)(\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>"\']*))?#',
 				static function ( array $attr ): string {
 					$name = strtolower( $attr[2] );
@@ -750,6 +874,11 @@ final class TurboRenderModule extends Module {
 			$span
 		);
 		return substr( sha1( $normalized ), 0, 16 );
+	}
+
+	/** Whether markup spells an attribute name sig() rewrites. */
+	private static function names_volatile( string $markup ): bool {
+		return false !== stripos( $markup, 'data-xspeed-' ) || false !== stripos( $markup, 'nonce' );
 	}
 
 	/**
@@ -1054,26 +1183,44 @@ final class TurboRenderModule extends Module {
 	 * @return array<int, array{start:int, end:int, tag:string}>
 	 */
 	private static function element_children( string $masked, int $cursor ): array {
-		static $void     = array( 'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr' );
-		static $want     = array( 'div', 'section', 'article', 'footer', 'aside', 'figure', 'table', 'ul', 'ol' );
-		static $implicit = array( 'p', 'li', 'dt', 'dd', 'td', 'th', 'tr', 'option', 'optgroup' );
+		static $void     = array( 'area' => true, 'base' => true, 'br' => true, 'col' => true, 'embed' => true, 'hr' => true, 'img' => true, 'input' => true, 'link' => true, 'meta' => true, 'param' => true, 'source' => true, 'track' => true, 'wbr' => true );
+		static $want     = array( 'div' => true, 'section' => true, 'article' => true, 'footer' => true, 'aside' => true, 'figure' => true, 'table' => true, 'ul' => true, 'ol' => true );
+		static $implicit = array( 'p' => true, 'li' => true, 'dt' => true, 'dd' => true, 'td' => true, 'th' => true, 'tr' => true, 'option' => true, 'optgroup' => true );
 
 		$children = array();
 		$pending  = null;
 		$stack    = array();
-		while ( preg_match( '#<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|\'[^\']*\'|[^>"\'])*)>#', $masked, $t, PREG_OFFSET_CAPTURE, $cursor ) ) {
-			$offset  = (int) $t[0][1];
-			$cursor  = $offset + strlen( (string) $t[0][0] );
-			$closing = '' !== $t[1][0];
-			$tag     = strtolower( (string) $t[2][0] );
-			if ( in_array( $tag, $void, true ) ) {
+		// The page's tag list when the walk can read it (see
+		// Html_Spans::tags_from()), else one search per tag. (#1028)
+		$tags  = \XSpeed\Html_Spans::tags_from( $masked, $cursor );
+		$i     = null === $tags ? 0 : $tags[4];
+		$count = null === $tags ? 0 : count( $tags[0] );
+		while ( true ) {
+			if ( null !== $tags ) {
+				if ( $i >= $count ) {
+					break;
+				}
+				$offset  = $tags[0][ $i ];
+				$cursor  = $tags[1][ $i ];
+				$closing = $tags[2][ $i ];
+				$tag     = $tags[3][ $i ];
+				++$i;
+			} elseif ( preg_match( '#<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|\'[^\']*\'|[^>"\'])*)>#', $masked, $t, PREG_OFFSET_CAPTURE, $cursor ) ) {
+				$offset  = (int) $t[0][1];
+				$cursor  = $offset + strlen( (string) $t[0][0] );
+				$closing = '' !== $t[1][0];
+				$tag     = strtolower( (string) $t[2][0] );
+			} else {
+				break;
+			}
+			if ( isset( $void[ $tag ] ) ) {
 				continue;
 			}
 			if ( ! $closing ) {
-				if ( in_array( $tag, $implicit, true ) && end( $stack ) === $tag ) {
+				if ( isset( $implicit[ $tag ] ) && end( $stack ) === $tag ) {
 					array_pop( $stack ); // A sibling <li>/<p>/<td> implicitly closes the previous one.
 				}
-				if ( empty( $stack ) && in_array( $tag, $want, true ) ) {
+				if ( empty( $stack ) && isset( $want[ $tag ] ) ) {
 					$pending = array(
 						'start' => $offset,
 						'end'   => $offset,
@@ -1084,7 +1231,7 @@ final class TurboRenderModule extends Module {
 				continue;
 			}
 			if ( ! in_array( $tag, $stack, true ) ) {
-				if ( in_array( $tag, $implicit, true ) ) {
+				if ( isset( $implicit[ $tag ] ) ) {
 					continue; // Stray </p>-style close: harmless, skip it.
 				}
 				break; // The container's own close tag: the walk is done.
@@ -1134,10 +1281,43 @@ final class TurboRenderModule extends Module {
 		// A <style> element in the body often carries rules for other parts
 		// of the page (a sticky header rule printed by a page builder), so it
 		// says nothing about this section. Inline style="" attributes do.
-		$span = (string) preg_replace( '#<style\b[^>]*>.*?</style>#is', '', $span );
+		// Each body runs to the first `</style>`, as `.*?` read it, without
+		// stepping through the CSS one byte at a time. (#1028)
+		$span = (string) preg_replace( '#<style\b[^>]*+>(?:[^<]++|<(?!/style>))*+</style>#i', '', $span );
 
 		return (bool) preg_match( '#<use[\s/>]|position\s*:\s*(?:-webkit-)?(?:fixed|sticky)\b#i', $span )
-			|| (bool) preg_match( self::DROPDOWN_PATTERN, $span );
+			|| self::has_dropdown( $span );
+	}
+
+	/**
+	 * Whether DROPDOWN_PATTERN matches, answered without trying its first
+	 * branch at every byte of a long span. That branch matches a whole
+	 * class-like token ending in sub-menu, submenu or dropdown-menu, so
+	 * each such ending is found first and the token before it checked.
+	 * Kept equal to preg_match( DROPDOWN_PATTERN ). (#1028)
+	 */
+	private static function has_dropdown( string $span ): bool {
+		if ( false === stripos( $span, 'menu' ) && false === stripos( $span, 'has-child' ) && false === stripos( $span, 'aria-haspopup' ) ) {
+			return false;
+		}
+		if ( preg_match( '#(?<![\w-])(?:menu-item-has-children|has-child|wp-block-navigation__submenu-container)(?![\w-])|\baria-haspopup\s*=#i', $span ) ) {
+			return true;
+		}
+		if ( ! preg_match_all( '#(?:sub-?menu|dropdown-menu)(?![\w-])#i', $span, $endings, PREG_OFFSET_CAPTURE ) ) {
+			return false;
+		}
+		foreach ( $endings[0] as $ending ) {
+			// The token's start: the byte after the last one before the
+			// ending that is neither a word character nor `-`.
+			$start = (int) $ending[1];
+			while ( $start > 0 && ( '-' === $span[ $start - 1 ] || '_' === $span[ $start - 1 ] || ctype_alnum( $span[ $start - 1 ] ) ) ) {
+				--$start;
+			}
+			if ( preg_match( '#^(?:[a-z0-9_]+-)*$#iD', substr( $span, $start, (int) $ending[1] - $start ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1220,11 +1400,19 @@ final class TurboRenderModule extends Module {
 	 * image marked fetchpriority="high", data-skip-lazy or data-no-lazy,
 	 * one matching Lazy's Excluded Images, and any loading value other
 	 * than eager.
+	 *
+	 * @param string               $html   The stamped page.
+	 * @param string               $masked mask( $html ).
+	 * @param array<int,?int>|null $known  element_end() of each stamped
+	 *                                     section, by its `<`, when known.
 	 */
-	private static function lazy_section_images( string $html ): string {
-		$masked = self::mask( $html );
+	private static function lazy_section_images( string $html, string $masked, ?array $known = null ): string {
 		if ( ! preg_match_all( '#<[a-zA-Z][a-zA-Z0-9-]*\s+data-xspeed-turbo="\d*"#', $masked, $opens, PREG_OFFSET_CAPTURE ) ) {
 			return $html;
+		}
+		// Usable only when the stamps are the only marked tags.
+		if ( null !== $known && array_keys( $known ) !== array_map( static fn( array $open ): int => (int) $open[1], $opens[0] ) ) {
+			$known = null;
 		}
 		$spans = array();
 		$until = -1;
@@ -1233,7 +1421,7 @@ final class TurboRenderModule extends Module {
 			if ( $start < $until ) {
 				continue; // Nested inside a span already taken.
 			}
-			$end = self::element_end( $masked, $start );
+			$end = null !== $known ? $known[ $start ] : self::element_end( $masked, $start );
 			if ( null === $end ) {
 				continue;
 			}

@@ -309,8 +309,16 @@ final class Mcp_Tools {
 				'handler'     => array( self::class, 'clean_database' ),
 			),
 			'flush_object_cache' => array(
-				'description' => 'Flush the persistent object cache (Redis / Memcached), if enabled.',
-				'inputSchema' => self::object_schema( array(), array() ),
+				'description' => 'Flush the persistent object cache (Redis / Memcached), if enabled. On multisite this clears every site in the network unless `subsite` is true, and only a connection made by a network administrator may do that: any other connection is refused and should pass `subsite: true`.',
+				'inputSchema' => self::object_schema(
+					array(
+						'subsite' => array(
+							'type'        => 'boolean',
+							'description' => 'Multisite only: flush just the site whose MCP endpoint this call reached, as `wp xspeed objcache flush --site --url=<that site>` does. Other sites and network-wide data keep their cache. Ignored on a single site.',
+						),
+					),
+					array()
+				),
 				'write'       => true,
 				'handler'     => array( self::class, 'flush_object_cache' ),
 			),
@@ -663,26 +671,26 @@ final class Mcp_Tools {
 				unset( $catalog[ $tool ] );
 			}
 		}
-		// Alias generation reads both maps; the drop loop above reads only
-		// $conditional.
-		$conditional = array_merge( $conditional, $always );
-
 		/*
 		 * One dedicated tool per xSpeed CLI command, generated from the same
 		 * Cli_Bridge catalog the CLI registers from — so the AI can reach the
 		 * long tail without the list_commands -> run_command hop, and the
 		 * generated set can never drift from the CLI.
 		 *
-		 * Commands already covered by a typed tool above are SKIPPED. The
-		 * `isset()` guard below only catches NAME collisions, and a generated
-		 * name never collides — `xspeed cf` becomes `xspeed_cf`, which is not
-		 * `purge_cloudflare`. So both used to ship: two tools for one action,
-		 * with the generated one marked write even when it wrapped a read,
-		 * and a per-tool permission on one name silently bypassable via the
-		 * other. $conditional already maps every typed tool to its command;
-		 * inverted, that IS the skip list.
+		 * An action a typed tool above runs is left out of the generated
+		 * tool. The `isset()` guard below only catches NAME collisions, and a
+		 * generated name never collides — `xspeed cf` becomes `xspeed_cf`,
+		 * which is not `purge_cloudflare`. So both used to ship: two tools for
+		 * one action, and a per-tool permission on one name silently
+		 * bypassable via the other.
+		 *
+		 * The exclusion is per ACTION. It used to be per command, so one
+		 * typed tool on `xspeed objcache` hid `get`, `set`, `flush-log` and
+		 * the rest, which then had no tool at all. A proxy that refuses
+		 * run_command could not reach them.
 		 */
-		foreach ( self::cli_generated_tools( array_flip( $conditional ) ) as $name => $spec ) {
+		$covered = self::typed_coverage( $catalog, array_merge( $conditional, $always ) );
+		foreach ( self::cli_generated_tools( $covered ) as $name => $spec ) {
 			if ( ! isset( $catalog[ $name ] ) ) {
 				$catalog[ $name ] = $spec;
 			}
@@ -739,21 +747,28 @@ final class Mcp_Tools {
 	 * straight through. Tool names are the command with the `xspeed ` prefix
 	 * dropped and spaces -> underscores (`xspeed cf` -> `xspeed_cf`).
 	 *
-	 * @return array<string, array{description:string, inputSchema:array, write:bool, handler:callable}>
+	 * A command some of whose actions a typed tool runs gets a tool limited
+	 * to the rest: its `action` enum names only those, its `risk` keeps each
+	 * one's own level, and its handler refuses any other action, naming the
+	 * typed tool for it. A command a typed tool covers whole (`*`), or whose
+	 * every remaining action is owner-only, gets no tool.
+	 *
+	 * @param array<string,array<string,string>> $covered typed_coverage(): command => action => typed tool.
+	 * @return array<string, array<string,mixed>>
 	 */
 	private static function cli_generated_tools( array $covered = array() ): array {
 		$tools = array();
 		foreach ( Cli_Bridge::commands() as $command => $spec ) {
-			// Already exposed as typed tools with real schemas and honest
-			// read/write kinds — generating a coarse alias too would give the
-			// AI two ways to do one thing and make a per-tool permission on
-			// the typed name bypassable via the generated one.
-			if ( isset( $covered[ $command ] ) ) {
+			$command = (string) $command;
+			$typed   = $covered[ $command ] ?? array();
+			// Every action has a typed tool with a real schema and an honest
+			// read/write kind.
+			if ( isset( $typed['*'] ) ) {
 				continue;
 			}
 			// A command no MCP call may run is not offered as a tool.
 			// invoke() still refuses it by name.
-			if ( self::command_fully_blocked( (string) $command ) ) {
+			if ( self::command_fully_blocked( $command ) ) {
 				continue;
 			}
 			$tool_name = self::cli_tool_name( $command );
@@ -761,29 +776,13 @@ final class Mcp_Tools {
 				continue;
 			}
 
-			// Build the input schema from the command's synopsis: positional
-			// args become string properties (the first is usually the action,
-			// exposed with its allowed values as an enum); assoc args become
-			// named options.
-			$properties = array();
-			$required   = array();
-			foreach ( $spec['synopsis'] as $arg ) {
-				if ( ! isset( $arg['name'] ) ) {
-					continue;
-				}
-				$arg_name = (string) $arg['name'];
-				$prop     = array(
-					'type'        => 'string',
-					'description' => isset( $arg['description'] ) ? (string) $arg['description'] : '',
-				);
-				if ( isset( $arg['options'] ) && is_array( $arg['options'] ) && ! empty( $arg['options'] ) ) {
-					$prop['enum'] = array_values( array_map( 'strval', $arg['options'] ) );
-				}
-				$properties[ $arg_name ] = $prop;
-				$is_optional             = ! empty( $arg['optional'] );
-				$is_flag                 = isset( $arg['type'] ) && 'flag' === $arg['type'];
-				if ( ! $is_optional && ! $is_flag ) {
-					$required[] = $arg_name;
+			// The actions an MCP call may run here: owner-only and blocked
+			// ones are refused by invoke() on every route anyway.
+			$levels    = self::command_action_levels( $command, $spec );
+			$reachable = array();
+			foreach ( $levels as $action => $level ) {
+				if ( 'owner' !== $level && '' === self::blocked_hit( $command, (string) $action ) ) {
+					$reachable[] = (string) $action;
 				}
 			}
 
@@ -800,29 +799,330 @@ final class Mcp_Tools {
 					? $spec['shortdesc']
 					: sprintf( 'Run the "%s" xSpeed command.', $command ) );
 
-			list( $write, $write_actions, $read_actions ) = self::cli_write_profile( $command, $spec['synopsis'], $spec['risk'] ?? null );
+			if ( empty( $typed ) ) {
+				list( $write, $write_actions, $read_actions ) = self::cli_write_profile( $command, $spec['synopsis'], $spec['risk'] ?? null );
+
+				$tools[ $tool_name ] = array(
+					'description'   => $description,
+					'inputSchema'   => self::generated_schema( $spec['synopsis'] ),
+					'write'         => $write,
+					// The action values that mutate state. When set, read-only
+					// enforcement is per-ACTION (a read-only grant may still call
+					// the tool with a read action like "status"/"scan").
+					'write_actions' => $write_actions,
+					// The complement — actions positively classified as reads.
+					// action_writes() allowlists against THIS rather than negating
+					// write_actions, so an action added to a command later is
+					// refused under a read-only grant until it has been
+					// classified, instead of silently becoming callable.
+					'read_actions'  => $read_actions,
+					// Published in tools/list (_meta.xspeed.risk) so the Hub can
+					// enforce the same levels without its own copy of them.
+					'risk'          => self::normalize_risk( $spec['risk'] ?? null ),
+					// The command takes a credential: an MCP call needs the
+					// `configure` grant (configure_command()).
+					'configure'     => ! empty( $spec['configure'] ),
+					'command'       => $command,
+					'actions'       => $reachable,
+					'handler'       => self::cli_handler_for( $command, $spec['synopsis'] ),
+				);
+				continue;
+			}
+
+			// What no typed tool runs. Synopsis order, so the enum reads the
+			// way the CLI help does.
+			$left = array_values(
+				array_filter(
+					$reachable,
+					static function ( string $action ) use ( $typed ): bool {
+						return ! isset( $typed[ $action ] );
+					}
+				)
+			);
+			if ( empty( $left ) ) {
+				continue;
+			}
+			$named = array_values( array_diff( $left, array( '' ) ) );
+			// The action is a property only a command with an `action`
+			// positional has; without one the rest cannot be told apart.
+			if ( ! empty( $named ) && ! self::has_action_positional( $spec['synopsis'] ) ) {
+				continue;
+			}
+
+			$risk          = array();
+			$write_actions = array();
+			$read_actions  = array();
+			foreach ( $left as $action ) {
+				$risk[ $action ] = $levels[ $action ];
+				if ( 'read' === $levels[ $action ] ) {
+					$read_actions[] = $action;
+				} else {
+					$write_actions[] = $action;
+				}
+			}
+
+			$elsewhere = array();
+			foreach ( $typed as $action => $tool ) {
+				$elsewhere[] = sprintf( '%s: %s', '' === (string) $action ? '(no action)' : (string) $action, $tool );
+			}
+			$description .= sprintf(
+				' This tool runs only these actions: %s. The others have their own tools (%s).',
+				implode( ', ', array_map( static fn( string $a ): string => '' === $a ? '(no action)' : $a, $left ) ),
+				implode( '; ', $elsewhere )
+			);
 
 			$tools[ $tool_name ] = array(
 				'description'   => $description,
-				'inputSchema'   => self::object_schema( $properties, $required ),
-				'write'         => $write,
-				// The action values that mutate state. When set, read-only
-				// enforcement is per-ACTION (a read-only grant may still call
-				// the tool with a read action like "status"/"scan").
+				'inputSchema'   => self::generated_schema( $spec['synopsis'], $named, ! in_array( '', $left, true ) ),
+				'write'         => ! empty( $write_actions ),
 				'write_actions' => $write_actions,
-				// The complement — actions positively classified as reads.
-				// action_writes() allowlists against THIS rather than negating
-				// write_actions, so an action added to a command later is
-				// refused under a read-only grant until it has been
-				// classified, instead of silently becoming callable.
 				'read_actions'  => $read_actions,
-				// Published in tools/list (_meta.xspeed.risk) so the Hub can
-				// enforce the same levels without its own copy of them.
-				'risk'          => self::normalize_risk( $spec['risk'] ?? null ),
-				'handler'       => self::cli_handler_for( $command, $spec['synopsis'] ),
+				// Only the levels of the actions this tool runs, so a proxy
+				// reading _meta.xspeed.risk sees exactly what it can reach.
+				'risk'          => $risk,
+				'configure'     => ! empty( $spec['configure'] ),
+				'command'       => $command,
+				'actions'       => $left,
+				'handler'       => self::residual_handler( self::cli_handler_for( $command, $spec['synopsis'] ), $left, $typed ),
 			);
 		}
 		return $tools;
+	}
+
+	/**
+	 * The input schema of a generated tool, from the command's synopsis:
+	 * positional args become string properties (the first is usually the
+	 * action, exposed with its allowed values as an enum); assoc args become
+	 * named options.
+	 *
+	 * @param array         $synopsis        Command synopsis.
+	 * @param string[]|null $actions         The `action` values this tool takes; null keeps the synopsis enum.
+	 * @param bool          $action_required Whether a call must name one.
+	 */
+	private static function generated_schema( array $synopsis, ?array $actions = null, bool $action_required = false ): array {
+		$properties = array();
+		$required   = array();
+		foreach ( $synopsis as $arg ) {
+			if ( ! isset( $arg['name'] ) ) {
+				continue;
+			}
+			$arg_name = (string) $arg['name'];
+			if ( 'positional' !== ( $arg['type'] ?? 'positional' ) && isset( $arg['mcp_name'] ) && is_string( $arg['mcp_name'] ) && '' !== $arg['mcp_name'] ) {
+				$arg_name = $arg['mcp_name'];
+			}
+			$prop = array(
+				'type'        => 'string',
+				'description' => isset( $arg['description'] ) ? (string) $arg['description'] : '',
+			);
+			if ( isset( $arg['options'] ) && is_array( $arg['options'] ) && ! empty( $arg['options'] ) ) {
+				$prop['enum'] = array_values( array_map( 'strval', $arg['options'] ) );
+			}
+			$is_optional = ! empty( $arg['optional'] );
+			$is_flag     = isset( $arg['type'] ) && 'flag' === $arg['type'];
+			if ( null !== $actions && 'action' === $arg_name ) {
+				$prop['enum'] = array_values( $actions );
+				$is_optional  = ! $action_required;
+			}
+			$properties[ $arg_name ] = $prop;
+			if ( ! $is_optional && ! $is_flag ) {
+				$required[] = $arg_name;
+			}
+		}
+		return self::object_schema( $properties, $required );
+	}
+
+	/**
+	 * Whether the synopsis has the positional generated tools call `action`.
+	 *
+	 * @param array $synopsis Command synopsis.
+	 */
+	private static function has_action_positional( array $synopsis ): bool {
+		foreach ( $synopsis as $arg ) {
+			if ( 'action' === ( $arg['name'] ?? '' ) && 'positional' === ( $arg['type'] ?? 'positional' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Wrap a generated handler so it runs only the actions its tool lists.
+	 *
+	 * The schema's enum is advice to the client, not a check, and the
+	 * command itself accepts every action. Without this the tool would be a
+	 * second door onto actions a typed tool owns: a per-tool permission on
+	 * the typed name would not hold on this one.
+	 *
+	 * @param callable              $inner   cli_handler_for().
+	 * @param string[]              $allowed Actions this tool runs; '' allows a call with none.
+	 * @param array<string,string>  $typed   Action => typed tool, for the refusal.
+	 */
+	private static function residual_handler( callable $inner, array $allowed, array $typed ): callable {
+		return static function ( array $tool_args ) use ( $inner, $allowed, $typed ) {
+			$action = $tool_args['action'] ?? '';
+			if ( ! is_string( $action ) || ! in_array( $action, $allowed, true ) ) {
+				$label = is_scalar( $action ) ? (string) $action : '';
+				$other = is_string( $action ) && isset( $typed[ $action ] ) ? $typed[ $action ] : '';
+				return new \WP_Error(
+					'xspeed_mcp_action_elsewhere',
+					'' !== $other
+						? sprintf(
+							/* translators: 1: action name, 2: tool name. */
+							__( 'This tool does not run "%1$s". Use the %2$s tool for it.', 'xspeed' ),
+							'' === $label ? __( '(no action)', 'xspeed' ) : $label,
+							$other
+						)
+						: sprintf(
+							/* translators: %s: comma-separated action names. */
+							__( 'Pass an action this tool runs: %s.', 'xspeed' ),
+							implode( ', ', array_filter( $allowed, 'strlen' ) )
+						),
+					array( 'status' => 400 )
+				);
+			}
+			return $inner( $tool_args );
+		};
+	}
+
+	/**
+	 * The actions a typed tool runs, for the tools in this catalog: command
+	 * => action => tool, `*` when one tool runs the whole command.
+	 *
+	 * @param array<string,array> $catalog Typed tools built so far.
+	 * @param array<string,string> $maps    CONDITIONAL_TOOL_COMMANDS + ALWAYS_TOOL_COMMANDS.
+	 * @return array<string,array<string,string>>
+	 */
+	private static function typed_coverage( array $catalog, array $maps ): array {
+		$covered = array();
+		foreach ( self::TYPED_TOOL_ACTIONS as $tool => $commands ) {
+			// A conditional tool dropped above reaches nothing.
+			if ( ! isset( $catalog[ $tool ] ) ) {
+				continue;
+			}
+			foreach ( $commands as $command => $actions ) {
+				foreach ( $actions as $action ) {
+					$covered[ $command ][ (string) $action ] = $tool;
+				}
+			}
+		}
+		// A typed tool mapped to a command but missing above keeps hiding
+		// that whole command, as before the list existed: two tools for one
+		// action is the worse mistake. McpToolParityTest names the tool.
+		foreach ( $maps as $tool => $command ) {
+			if ( isset( $catalog[ $tool ] ) && ! isset( self::TYPED_TOOL_ACTIONS[ $tool ] ) ) {
+				$covered[ $command ]['*'] = $tool;
+			}
+		}
+		return $covered;
+	}
+
+	/**
+	 * Every action a command takes with its risk level: '' for a call with
+	 * no action. A per-action declaration is used as written; a single level
+	 * applies to every action; an undeclared command (an add-on that
+	 * predates `risk`) is classified by verb, as cli_write_profile() does.
+	 *
+	 * @param string $command Full command name.
+	 * @param array  $spec    Cli_Bridge::commands() entry.
+	 * @return array<string,string> action => level.
+	 */
+	private static function command_action_levels( string $command, array $spec ): array {
+		$declared = self::normalize_risk( $spec['risk'] ?? null );
+		if ( is_array( $declared ) ) {
+			return $declared;
+		}
+
+		$enum     = null;
+		$optional = true;
+		foreach ( (array) ( $spec['synopsis'] ?? array() ) as $arg ) {
+			if ( isset( $arg['type'], $arg['options'] ) && 'positional' === $arg['type'] && is_array( $arg['options'] ) ) {
+				$enum     = array_map( 'strval', $arg['options'] );
+				$optional = ! empty( $arg['optional'] );
+				break;
+			}
+		}
+
+		if ( null === $enum ) {
+			if ( is_string( $declared ) ) {
+				return array( '' => $declared );
+			}
+			return array( '' => in_array( trim( $command ), self::CLI_READ_ONLY_COMMANDS, true ) ? 'read' : 'write' );
+		}
+
+		$out = array();
+		if ( $optional ) {
+			$out[''] = is_string( $declared ) ? $declared : 'write';
+		}
+		foreach ( $enum as $action ) {
+			$key         = strtolower( trim( $action ) );
+			$out[ $key ] = is_string( $declared )
+				? $declared
+				: ( in_array( $key, self::CLI_READ_VERBS, true ) ? 'read' : 'write' );
+		}
+		return $out;
+	}
+
+	/**
+	 * The full MCP tool catalog in a form another system can check itself
+	 * against: every advertised tool with its schema and contract, and every
+	 * command action with its risk and the one tool that runs it (null when
+	 * no MCP call may). Descriptions are left out, so wording changes do not
+	 * read as a different surface. Served by `wp xspeed mcp catalog` and
+	 * snapshotted in tests/Fixtures/mcp-catalog.json.
+	 *
+	 * @return array{schema:int,tools:array<int,array<string,mixed>>,commands:array<string,array<string,array{risk:string,tool:?string}>>}
+	 */
+	public static function parity_catalog(): array {
+		$catalog = self::catalog();
+		$covered = self::typed_coverage( $catalog, array_merge( self::CONDITIONAL_TOOL_COMMANDS, self::ALWAYS_TOOL_COMMANDS ) );
+
+		$tools     = array();
+		$generated = array();
+		foreach ( self::list() as $entry ) {
+			$spec    = $catalog[ $entry['name'] ];
+			$tools[] = array(
+				'name'        => $entry['name'],
+				'inputSchema' => $entry['inputSchema'],
+				'annotations' => $entry['annotations'],
+				'xspeed'      => $entry['_meta']['xspeed'],
+			);
+			if ( isset( $spec['command'] ) ) {
+				foreach ( (array) ( $spec['actions'] ?? array() ) as $action ) {
+					$generated[ (string) $spec['command'] ][ (string) $action ] = (string) $entry['name'];
+				}
+			}
+		}
+		usort(
+			$tools,
+			static function ( array $a, array $b ): int {
+				return strcmp( (string) $a['name'], (string) $b['name'] );
+			}
+		);
+
+		$commands = array();
+		foreach ( Cli_Bridge::commands() as $command => $spec ) {
+			$command = (string) $command;
+			foreach ( self::command_action_levels( $command, $spec ) as $action => $level ) {
+				$action = (string) $action;
+				$tool   = $covered[ $command ][ $action ]
+					?? $covered[ $command ]['*']
+					?? $generated[ $command ][ $action ]
+					?? null;
+				if ( 'owner' === $level || '' !== self::blocked_hit( $command, $action ) ) {
+					$tool = null;
+				}
+				$commands[ $command ][ $action ] = array(
+					'risk' => $level,
+					'tool' => $tool,
+				);
+			}
+		}
+
+		return array(
+			'schema'   => 1,
+			'tools'    => $tools,
+			'commands' => $commands,
+		);
 	}
 
 	/** Derive an MCP tool name from a CLI command ("xspeed cf" -> "xspeed_cf"). */
@@ -959,6 +1259,50 @@ final class Mcp_Tools {
 	}
 
 	/**
+	 * Argument names a proxy in front of this server keeps for itself. The
+	 * Hub picks the target with `site` and `workspace` and drops any tool
+	 * whose schema uses either, so a CLI option with one of these names is
+	 * published under the `mcp_name` its synopsis gives instead.
+	 */
+	public const RESERVED_ARGUMENT_NAMES = array( 'site', 'workspace' );
+
+	/**
+	 * Tool property => CLI option, for synopsis args that set `mcp_name`.
+	 *
+	 * @param array $synopsis Command synopsis.
+	 * @return array<string,string>
+	 */
+	private static function cli_option_renames( array $synopsis ): array {
+		$renames = array();
+		foreach ( $synopsis as $arg ) {
+			if ( isset( $arg['name'], $arg['mcp_name'] ) && 'positional' !== ( $arg['type'] ?? 'positional' ) && is_string( $arg['mcp_name'] ) && '' !== $arg['mcp_name'] ) {
+				$renames[ $arg['mcp_name'] ] = (string) $arg['name'];
+			}
+		}
+		return $renames;
+	}
+
+	/**
+	 * A tool call's arguments with renamed options back under their CLI
+	 * names. The CLI name itself is not accepted in place of the tool's.
+	 *
+	 * @param array                $tool_args Decoded tool arguments.
+	 * @param array<string,string> $renames   cli_option_renames().
+	 */
+	private static function cli_options_from_tool( array $tool_args, array $renames ): array {
+		foreach ( $renames as $cli ) {
+			unset( $tool_args[ $cli ] );
+		}
+		foreach ( $renames as $tool => $cli ) {
+			if ( array_key_exists( $tool, $tool_args ) ) {
+				$tool_args[ $cli ] = $tool_args[ $tool ];
+				unset( $tool_args[ $tool ] );
+			}
+		}
+		return $tool_args;
+	}
+
+	/**
 	 * Build the handler for a generated command tool. It maps the tool's
 	 * arguments back to Cli_Bridge::run(): positional synopsis args (in order)
 	 * become $args; everything else is passed as named options.
@@ -976,9 +1320,11 @@ final class Mcp_Tools {
 			}
 		}
 
-		return static function ( array $tool_args ) use ( $command, $positionals ) {
+		$renames = self::cli_option_renames( $synopsis );
+
+		return static function ( array $tool_args ) use ( $command, $positionals, $renames ) {
 			$args  = array();
-			$assoc = $tool_args;
+			$assoc = self::cli_options_from_tool( $tool_args, $renames );
 			// Pull positionals out (in order) into $args; the rest are options.
 			// Stop at the first one missing, as a command line would: a gap
 			// must not let a later value slide into the action's place. The
@@ -1045,7 +1391,7 @@ final class Mcp_Tools {
 	 * list from this, so a new command reaches it with no Hub change.
 	 *
 	 * @param array $spec Catalog entry.
-	 * @return array{write:bool,readActions:string[],destructive:bool,risk:mixed}
+	 * @return array{write:bool,readActions:string[],destructive:bool,risk:mixed,configure:bool}
 	 */
 	private static function tool_contract( array $spec ): array {
 		return array(
@@ -1053,6 +1399,7 @@ final class Mcp_Tools {
 			'readActions' => array_values( array_map( 'strval', (array) ( $spec['read_actions'] ?? array() ) ) ),
 			'destructive' => self::spec_is_destructive( $spec ),
 			'risk'        => $spec['risk'] ?? null,
+			'configure'   => ! empty( $spec['configure'] ),
 		);
 	}
 
@@ -1116,11 +1463,75 @@ final class Mcp_Tools {
 	/**
 	 * Invoke a tool by name with decoded arguments.
 	 *
+	 * Both doors (the JSON-RPC endpoint and the broker route) come through
+	 * here, so this is where a credential the call carried is kept out of
+	 * the reply. Several refusals name the tool, the action or the command
+	 * line the caller sent, and a run_command line can hold `--key=…`
+	 * (#975). The activity log does the same for its own copy in record().
+	 *
 	 * @param string $name Tool name.
 	 * @param array  $args Decoded arguments.
 	 * @return array|\WP_Error Result payload or error.
 	 */
 	public static function invoke( string $name, array $args ) {
+		$secrets = Mcp_Activity_Log::secret_values( array( 'name' => $name ) + $args );
+		$result  = self::dispatch( $name, $args );
+		// Read after the call: a tool that saved a new secret must not
+		// print it back either. (#1065)
+		$secrets = Mcp_Activity_Log::with_stored_secrets( $secrets );
+
+		if ( $result instanceof \WP_Error ) {
+			return self::scrub_error( $result, $secrets );
+		}
+
+		return Mcp_Activity_Log::scrub_values( $result, $secrets );
+	}
+
+	/**
+	 * A copy of $error with each of $secrets, and any inline credential
+	 * flag's value, taken out of its messages and data.
+	 *
+	 * @param \WP_Error $error   The refusal.
+	 * @param string[]  $secrets From Mcp_Activity_Log::secret_values().
+	 */
+	private static function scrub_error( \WP_Error $error, array $secrets ): \WP_Error {
+		$text = static function ( string $message ) use ( $secrets ): string {
+			return Mcp_Activity_Log::redact_text_in_message( (string) Mcp_Activity_Log::scrub_values( $message, $secrets ) );
+		};
+		$data = static function ( $value ) use ( $secrets ) {
+			return null === $value ? null : Mcp_Activity_Log::scrub_values( $value, $secrets );
+		};
+
+		$code  = $error->get_error_code();
+		$clean = new \WP_Error( $code, $text( (string) $error->get_error_message() ), $data( $error->get_error_data() ) );
+
+		// A WP_Error rarely carries more than one code; keep any others too.
+		if ( method_exists( $error, 'get_error_codes' ) ) {
+			foreach ( $error->get_error_codes() as $other ) {
+				if ( $other === $code ) {
+					continue;
+				}
+				foreach ( $error->get_error_messages( $other ) as $message ) {
+					$clean->add( $other, $text( (string) $message ) );
+				}
+				$other_data = $data( $error->get_error_data( $other ) );
+				if ( null !== $other_data ) {
+					$clean->add_data( $other_data, $other );
+				}
+			}
+		}
+
+		return $clean;
+	}
+
+	/**
+	 * invoke() before its reply is scrubbed.
+	 *
+	 * @param string $name Tool name.
+	 * @param array  $args Decoded arguments.
+	 * @return array|\WP_Error Result payload or error.
+	 */
+	private static function dispatch( string $name, array $args ) {
 		$catalog = self::catalog();
 
 		/*
@@ -1220,6 +1631,30 @@ final class Mcp_Tools {
 		}
 
 		/*
+		 * A command that takes a credential (a licence key) needs the
+		 * `configure` grant, the same one writing a credential setting needs.
+		 * Resolved from the command rather than the tool name, so the
+		 * run_command door is held to it too.
+		 */
+		$configure = self::configure_command( $name, $args );
+		// A one-time grant from the connected service, valid for this exact
+		// call, stands in for the scope. The command claims it when it runs.
+		if ( '' !== $configure && ! self::can_configure() && ! self::grant_approves( array( 'name' => $configure ), $name, $args ) ) {
+			$error = new \WP_Error(
+				'xspeed_mcp_configure_required',
+				sprintf(
+					/* translators: %s: command name. */
+					__( '"%s" takes a credential, so it needs the "configure" scope, which is off by default. Reconnect the MCP client granting the configure scope, or run it from WP-CLI on the server.', 'xspeed' ),
+					$configure
+				),
+				array( 'status' => 403 )
+			);
+			Mcp_Activity_Log::record( $name, $args, false, $error->get_error_message(), 'write', self::$channel );
+
+			return $error;
+		}
+
+		/*
 		 * Scan-before-clean, enforced at the dispatcher rather than in one
 		 * handler.
 		 *
@@ -1236,9 +1671,21 @@ final class Mcp_Tools {
 		 * covers each door at once — including any future tool that wraps the
 		 * same command. (#184)
 		 */
+		// Capabilities the command needs from whoever the call acts for on
+		// multisite (Mcp_Principal). Empty on a single site.
+		$caps = self::required_capabilities( $name, $args );
+
 		$destructive = self::destructive_action( $name, $args );
 		if ( ! empty( $destructive ) ) {
-			$approval  = Mcp_Approvals::required();
+			/*
+			 * A command can accept a one-time grant for one destructive
+			 * action in place of the owner's click: the grant is a person's
+			 * approval made on the connected service. Only the command's own
+			 * declaration can say so, and it still claims the grant when it
+			 * runs. Without one the call goes through approval as before.
+			 */
+			$granted   = self::grant_approves( $destructive, $name, $args );
+			$approval  = ! $granted && Mcp_Approvals::required();
 			$confirmed = null;
 
 			/*
@@ -1247,7 +1694,7 @@ final class Mcp_Tools {
 			 * further down (a stale database preview) doesn't use it up.
 			 */
 			if ( $approval ) {
-				$approved = self::verify_approval( $args, $name, $destructive, false );
+				$approved = self::verify_approval( $args, $name, $destructive, false, null, $caps );
 				if ( is_wp_error( $approved ) ) {
 					Mcp_Activity_Log::record( $name, $args, false, $approved->get_error_message(), 'write', self::$channel );
 					return $approved;
@@ -1257,7 +1704,7 @@ final class Mcp_Tools {
 			// The database clean keeps its preview token either way: it seals
 			// what the scan showed, which an approval alone does not. Without
 			// approval, every destructive action falls back to the token.
-			if ( ! $approval || self::PREVIEW_CONFIRMED_ACTION === self::canonical_action( $destructive ) ) {
+			if ( ! $granted && ( ! $approval || self::PREVIEW_CONFIRMED_ACTION === self::canonical_action( $destructive ) ) ) {
 				$confirmed = self::verify_confirm_token( $args, $name, $destructive );
 				if ( is_wp_error( $confirmed ) ) {
 					// The refusal message can carry a freshly minted token (see
@@ -1269,7 +1716,7 @@ final class Mcp_Tools {
 			}
 
 			if ( $approval ) {
-				$claimed = self::verify_approval( $args, $name, $destructive, true, is_array( $confirmed ) ? $confirmed : null );
+				$claimed = self::verify_approval( $args, $name, $destructive, true, is_array( $confirmed ) ? $confirmed : null, $caps );
 				if ( is_wp_error( $claimed ) ) {
 					Mcp_Activity_Log::record( $name, $args, false, $claimed->get_error_message(), 'write', self::$channel );
 					return $claimed;
@@ -1281,6 +1728,19 @@ final class Mcp_Tools {
 			}
 		}
 		unset( $args['approval_id'] );
+
+		/*
+		 * On multisite, plugin and licence commands reach past this one site,
+		 * so the person the call acts for must hold the capability: the
+		 * approver when it was approved, else the credential's owner, or the
+		 * grant key's owner when it carries a grant the command checks next.
+		 */
+		if ( array() !== $caps && ! Mcp_Principal::can( $caps, self::carries_grant( $name, $args ) ) ) {
+			Mcp_Principal::end_call();
+			$error = Mcp_Principal::refusal( $caps );
+			Mcp_Activity_Log::record( $name, $args, false, $error->get_error_message(), 'write', self::$channel );
+			return $error;
+		}
 
 		/*
 		 * The token authorised the call; it is not an argument any handler
@@ -1313,6 +1773,7 @@ final class Mcp_Tools {
 		} finally {
 			self::$dispatching     = false;
 			self::$confirmed_types = null;
+			Mcp_Principal::end_call();
 		}
 	}
 
@@ -1694,7 +2155,7 @@ final class Mcp_Tools {
 			return array(
 				'purged' => $type,
 				'count'  => Cache::purge_type( $type, $cause ),
-				'ok'     => true,
+				'ok'     => Cache::purge_type_complete( $type ),
 				'stats'  => Cache::get_stats(),
 			);
 		}
@@ -1933,7 +2394,9 @@ final class Mcp_Tools {
 	 * @return array<string,mixed> A Settings_Manager::save() policy.
 	 */
 	private static function settings_write_policy( bool $patch = false ): array {
-		$checks = array( 'reachable' );
+		// On multisite, settings written into files every site shares need a
+		// network administrator behind the call (#1057).
+		$checks = array( 'reachable', 'network' );
 		// A patch refuses turning on a feature an active plugin refuses, as
 		// the REST batch does (IMPLEMENTATION.md §6.2). A single-module write
 		// does not check conflicts, as before.
@@ -1972,6 +2435,10 @@ final class Mcp_Tools {
 		// out-of-schema key, keeps the stored value for a rejected one (#206),
 		// and drops a field pinned by a wp-config.php constant (#398).
 		$checks[] = 'inspect';
+		// The module's own test, last. Object Cache tries a changed
+		// connection while the cache is on and refuses one the server does
+		// not accept, the same as REST and the CLI. (#692)
+		$checks[] = 'module';
 
 		return array(
 			'mode'        => 'strict',
@@ -2024,6 +2491,9 @@ final class Mcp_Tools {
 	 * @param array<string,mixed> $data   save() refusal data.
 	 */
 	private static function settings_refusal_error( string $module, string $code, array $data ): \WP_Error {
+		if ( 'module_refused' === $code && ( $data['error'] ?? null ) instanceof \WP_Error ) {
+			return $data['error'];
+		}
 		switch ( $code ) {
 			case 'unknown_module':
 				return new \WP_Error(
@@ -2060,6 +2530,16 @@ final class Mcp_Tools {
 						'status'         => 403,
 						'refused_fields' => $data['fields'],
 					)
+				);
+
+			case 'network_shared':
+				return Mcp_Principal::network_refusal(
+					sprintf(
+						/* translators: %s: module slug. */
+						__( 'a change to the "%s" settings', 'xspeed' ),
+						$module
+					),
+					__( 'These settings are written into files every site of the network reads.', 'xspeed' )
 				);
 
 			case 'consent_grant':
@@ -2440,6 +2920,56 @@ final class Mcp_Tools {
 	);
 
 	/**
+	 * The command actions each typed tool runs: tool => command => actions,
+	 * `*` for every action of the command, '' for a call with no action.
+	 *
+	 * The two maps above say which command a typed tool belongs to; this
+	 * says which of its ACTIONS the tool reaches. A command used to be
+	 * skipped by the generator as soon as any typed tool named it, so every
+	 * action no typed tool runs (`objcache get`, `cache edge`, `preloader
+	 * set`…) had no tool at all and only run_command reached it. A proxy
+	 * that refuses run_command, as the Hub does, could not reach them.
+	 * catalog() now generates a tool for what is left, and that is only as
+	 * exact as this list, so it is written out rather than read from names.
+	 * McpToolParityTest holds it to the handlers and to every command.
+	 */
+	private const TYPED_TOOL_ACTIONS = array(
+		'get_cache_status'        => array( 'xspeed cache' => array( '', 'status' ) ),
+		'get_cache_inventory'     => array( 'xspeed cache' => array( 'inventory', 'size' ) ),
+		'get_purge_log'           => array( 'xspeed cache' => array( 'purge-log' ) ),
+		'purge_url'               => array( 'xspeed cache' => array( 'purge-url' ) ),
+		'recheck_rewrite_rules'   => array( 'xspeed cache' => array( 'recheck-rewrite' ) ),
+		'purge_cache'             => array(
+			'xspeed purge' => array( '*' ),
+			'xspeed cache' => array( 'purge' ),
+		),
+		'list_modules'            => array( 'xspeed settings' => array( '', 'list' ) ),
+		'get_settings'            => array( 'xspeed settings' => array( 'get' ) ),
+		'update_settings'         => array( 'xspeed settings' => array( 'update' ) ),
+		'get_health'              => array( 'xspeed health' => array( '*' ) ),
+		'run_pagespeed'           => array( 'xspeed psi' => array( '*' ) ),
+		// run_pagespeed falls back to `score run` too; run_score is the tool
+		// that owns it, since it is the one that exists on every install.
+		'run_score'               => array( 'xspeed score' => array( 'run' ) ),
+		'get_score_history'       => array( 'xspeed score' => array( 'history' ) ),
+		'purge_cloudflare'        => array( 'xspeed cf' => array( 'purge' ) ),
+		'cloudflare_verify'       => array( 'xspeed cf' => array( 'verify' ) ),
+		'set_cloudflare_dev_mode' => array( 'xspeed cf' => array( 'dev-on', 'dev-off' ) ),
+		'scan_database'           => array( 'xspeed db' => array( 'scan' ) ),
+		'clean_database'          => array( 'xspeed db' => array( 'clean' ) ),
+		'optimize_database'       => array( 'xspeed db' => array( 'optimize' ) ),
+		'flush_object_cache'      => array( 'xspeed objcache' => array( 'flush' ) ),
+		'test_object_cache'       => array( 'xspeed objcache' => array( 'test' ) ),
+		'get_object_cache_status' => array( 'xspeed objcache' => array( '', 'status', 'snippet' ) ),
+		'toggle_object_cache'     => array( 'xspeed objcache' => array( 'enable', 'disable' ) ),
+		'start_preloader'         => array( 'xspeed preloader' => array( 'start' ) ),
+		'get_preloader_status'    => array( 'xspeed preloader' => array( 'status' ) ),
+		'stop_preloader'          => array( 'xspeed preloader' => array( 'stop' ) ),
+		'generate_critical_css'   => array( 'xspeed ccss' => array( 'generate' ) ),
+		'manage_critical_css'     => array( 'xspeed ccss' => array( 'list', 'clear' ) ),
+	);
+
+	/**
 	 * The risk levels a CLI command declares, least to most severe.
 	 *
 	 * - read: inspects only.
@@ -2571,6 +3101,46 @@ final class Mcp_Tools {
 		}
 
 		return $blocked;
+	}
+
+	/**
+	 * The command a call would run when that command takes a credential and
+	 * so needs the `configure` grant, or '' when it does not.
+	 *
+	 * Resolves the call the way blocked_action() does: run_command through
+	 * Cli_Bridge::classify(), a generated tool back to its command.
+	 *
+	 * @param string $name Tool name.
+	 * @param array  $args Decoded tool arguments.
+	 * @return string Canonical command name, or ''.
+	 */
+	private static function configure_command( string $name, array $args ): string {
+		$commands = Cli_Bridge::commands();
+		$needs    = static function ( string $command ) use ( $commands ): bool {
+			return ! empty( $commands[ $command ]['configure'] );
+		};
+
+		if ( 'run_command' === $name ) {
+			$command = isset( $args['command'] ) ? (string) $args['command'] : '';
+			if ( '' === trim( $command ) ) {
+				return '';
+			}
+			$positional = isset( $args['args'] ) && is_array( $args['args'] ) ? $args['args'] : array();
+			$resolved   = Cli_Bridge::classify( $command, $positional );
+			if ( $needs( $resolved['name'] ) ) {
+				return $resolved['name'];
+			}
+			$joined = trim( $resolved['name'] . ' ' . $resolved['action'] );
+			return $needs( $joined ) ? $joined : '';
+		}
+
+		foreach ( self::cli_commands_by_tool_name()[ $name ] ?? array( str_replace( '_', ' ', $name ) ) as $command ) {
+			if ( $needs( (string) $command ) ) {
+				return (string) $command;
+			}
+		}
+
+		return '';
 	}
 
 	/**
@@ -2755,6 +3325,165 @@ final class Mcp_Tools {
 	}
 
 	/**
+	 * Whether the command behind a call says the call's grant approves it.
+	 *
+	 * The command gets the same positional args and options it would be run
+	 * with, so the grant is checked against the target that would be
+	 * changed. Anything unclear (no declaration, an unresolved command, a
+	 * callback that throws) answers false, which keeps the approval or the
+	 * scope check.
+	 *
+	 * @param array{name?:string,action?:string} $call Command, and the action it must run when set.
+	 * @param string                             $name Tool name.
+	 * @param array                              $args Decoded tool arguments.
+	 */
+	private static function grant_approves( array $call, string $name, array $args ): bool {
+		$command = (string) ( $call['name'] ?? '' );
+		$spec    = Cli_Bridge::commands()[ $command ] ?? null;
+		if ( ! is_array( $spec ) || empty( $spec['grant_approves'] ) || ! is_callable( $spec['grant_approves'] ) ) {
+			return false;
+		}
+
+		$resolved = self::command_call( $command, $spec, $name, $args );
+		if ( null === $resolved ) {
+			return false;
+		}
+		list( $action, $rest, $options ) = $resolved;
+		if ( array_key_exists( 'action', $call ) && $action !== (string) $call['action'] ) {
+			return false;
+		}
+
+		try {
+			return true === call_user_func( $spec['grant_approves'], $action, $rest, $options );
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+	}
+
+	/**
+	 * The commands a call reaches: the run_command target, or every command
+	 * a generated tool name could have come from.
+	 *
+	 * @param string $name Tool name.
+	 * @param array  $args Decoded tool arguments.
+	 * @return string[]
+	 */
+	private static function commands_for_call( string $name, array $args ): array {
+		if ( 'run_command' === $name ) {
+			$split = Cli_Bridge::split(
+				isset( $args['command'] ) ? (string) $args['command'] : '',
+				isset( $args['args'] ) && is_array( $args['args'] ) ? $args['args'] : array()
+			);
+			return '' === $split['name'] ? array() : array( $split['name'] );
+		}
+		return self::cli_commands_by_tool_name()[ $name ] ?? array();
+	}
+
+	/**
+	 * Capabilities a call needs from the person it acts for, from each
+	 * reached command's `capabilities` declaration. A declaration that
+	 * throws asks for a network administrator, the fail-closed answer.
+	 *
+	 * @param string $name Tool name.
+	 * @param array  $args Decoded tool arguments.
+	 * @return string[]
+	 */
+	private static function required_capabilities( string $name, array $args ): array {
+		$caps = array();
+		foreach ( self::commands_for_call( $name, $args ) as $command ) {
+			$spec = Cli_Bridge::commands()[ $command ] ?? null;
+			if ( ! is_array( $spec ) || empty( $spec['capabilities'] ) || ! is_callable( $spec['capabilities'] ) ) {
+				continue;
+			}
+			$resolved = self::command_call( $command, $spec, $name, $args );
+			if ( null === $resolved ) {
+				continue;
+			}
+			try {
+				$more = call_user_func( $spec['capabilities'], $resolved[0], $resolved[1], $resolved[2] );
+			} catch ( \Throwable $e ) {
+				$more = array( 'manage_network_plugins' );
+			}
+			$caps = array_merge( $caps, array_map( 'strval', is_array( $more ) ? $more : array() ) );
+		}
+		return array_values( array_unique( $caps ) );
+	}
+
+	/**
+	 * Whether a call sends a --grant, the way the command reads it, that the
+	 * command's own `grant_approves` check accepts.
+	 *
+	 * @param string $name Tool name.
+	 * @param array  $args Decoded tool arguments.
+	 */
+	private static function carries_grant( string $name, array $args ): bool {
+		foreach ( self::commands_for_call( $name, $args ) as $command ) {
+			$spec     = Cli_Bridge::commands()[ $command ] ?? null;
+			$resolved = is_array( $spec ) ? self::command_call( $command, $spec, $name, $args ) : null;
+			// Counted only when the command's own grant check accepts it,
+			// not for any value in `grant`. (#1081)
+			if ( null !== $resolved && is_string( $resolved[2]['grant'] ?? null ) && '' !== $resolved[2]['grant'] && is_callable( $spec['grant_approves'] ?? null ) ) {
+				try {
+					if ( true === call_user_func( $spec['grant_approves'], $resolved[0], $resolved[1], $resolved[2] ) ) {
+						return true;
+					}
+				} catch ( \Throwable $e ) {
+					unset( $e );
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The action, remaining positionals and options a call hands a command,
+	 * the way it would be run. Null when a run_command call names another
+	 * command.
+	 *
+	 * @param string $command Command name.
+	 * @param array  $spec    Its cli_commands() entry.
+	 * @param string $name    Tool name.
+	 * @param array  $args    Decoded tool arguments.
+	 * @return array{0:string,1:array<int,string>,2:array<string,mixed>}|null
+	 */
+	private static function command_call( string $command, array $spec, string $name, array $args ): ?array {
+		if ( 'run_command' === $name ) {
+			$split = Cli_Bridge::split(
+				isset( $args['command'] ) ? (string) $args['command'] : '',
+				isset( $args['args'] ) && is_array( $args['args'] ) ? $args['args'] : array()
+			);
+			if ( $split['name'] !== $command ) {
+				return null;
+			}
+			$positional = $split['args'];
+			$options    = isset( $args['options'] ) && is_array( $args['options'] ) ? $args['options'] : array();
+		} else {
+			// Same mapping cli_handler_for() applies: synopsis positionals in
+			// order, stopping at the first gap; everything else is an option.
+			$positional = array();
+			$options    = self::cli_options_from_tool( $args, self::cli_option_renames( (array) ( $spec['synopsis'] ?? array() ) ) );
+			$gap        = false;
+			foreach ( (array) ( $spec['synopsis'] ?? array() ) as $arg ) {
+				if ( ! isset( $arg['name'] ) || ( isset( $arg['type'] ) && 'positional' !== $arg['type'] ) ) {
+					continue;
+				}
+				$pname   = (string) $arg['name'];
+				$present = array_key_exists( $pname, $options ) && '' !== (string) $options[ $pname ];
+				if ( ! $present ) {
+					$gap = true;
+				} elseif ( ! $gap ) {
+					$positional[] = (string) $options[ $pname ];
+				}
+				unset( $options[ $pname ] );
+			}
+		}
+		unset( $options['approval_id'], $options['confirm_token'] );
+
+		$action = strtolower( trim( (string) ( $positional[0] ?? '' ) ) );
+		return array( $action, array_values( array_slice( $positional, 1 ) ), $options );
+	}
+
+	/**
 	 * Render a classified pair as the canonical "<command> <action>".
 	 *
 	 * @param array{name?:string,action?:string} $action Pair from destructive_action().
@@ -2862,9 +3591,10 @@ final class Mcp_Tools {
 	 * @param array         $action  Classified pair from destructive_action().
 	 * @param bool          $consume Claim the approval (the last check before running).
 	 * @param string[]|null $types   Categories from the token already consumed by invoke().
+	 * @param string[]      $caps    Capabilities the approver must hold on multisite.
 	 * @return true|\WP_Error
 	 */
-	private static function verify_approval( array $args, string $tool, array $action, bool $consume, ?array $types = null ) {
+	private static function verify_approval( array $args, string $tool, array $action, bool $consume, ?array $types = null, array $caps = array() ) {
 		if ( self::PREVIEW_CONFIRMED_ACTION === self::canonical_action( $action ) ) {
 			// The owner approves deletion categories, not the bytes of a renewable token.
 			if ( null === $types ) {
@@ -2880,15 +3610,18 @@ final class Mcp_Tools {
 			}
 		}
 
-		$id = isset( $args['approval_id'] ) && is_scalar( $args['approval_id'] )
-			? strtolower( trim( (string) $args['approval_id'] ) )
-			: '';
-		if ( '' !== $id ) {
-			return Mcp_Approvals::check( $id, $tool, $args, $consume );
+		// Checked exactly as sent: an id with padding or in capitals is
+		// refused, not trimmed and lower-cased into a real one (#958 QA
+		// round 6). A non-string id is refused too, not asked again.
+		$id = $args['approval_id'] ?? null;
+		if ( null !== $id && '' !== $id ) {
+			return Mcp_Approvals::check( is_string( $id ) ? $id : '', $tool, $args, $consume );
 		}
 
-		$canonical = self::canonical_action( $action );
-		$request   = Mcp_Approvals::request( $tool, $canonical, $args, self::$channel );
+		// The action is shown to the owner and sent back to the caller, and a
+		// run_command line can carry an inline --key in it (Miu, #975 round 3).
+		$canonical = Mcp_Activity_Log::redact_text( self::canonical_action( $action ) );
+		$request   = Mcp_Approvals::request( $tool, $canonical, $args, self::$channel, $caps );
 		if ( is_wp_error( $request ) ) {
 			return $request;
 		}
@@ -3029,7 +3762,7 @@ final class Mcp_Tools {
 	 * @return \WP_Error
 	 */
 	private static function confirm_required( string $tool, array $action ): \WP_Error {
-		$canonical = self::canonical_action( $action );
+		$canonical = Mcp_Activity_Log::redact_text( self::canonical_action( $action ) );
 
 		if ( self::PREVIEW_CONFIRMED_ACTION === $canonical ) {
 			return new \WP_Error(
@@ -3062,7 +3795,8 @@ final class Mcp_Tools {
 					/* translators: 1: tool name, 2: action value, 3: the confirm_token to send back. */
 					__( 'Call %1$s again with action: %2$s plus confirm_token: %3$s', 'xspeed' ),
 					$tool,
-					(string) ( $action['action'] ?? '' ),
+					// The action value can carry an inline key, like the heading (Miu, #975 round 4).
+					Mcp_Activity_Log::redact_text( (string) ( $action['action'] ?? '' ) ),
 					$token
 				) );
 
@@ -3357,14 +4091,28 @@ final class Mcp_Tools {
 	}
 
 	/**
-	 * Flush the persistent object cache.
+	 * Flush the persistent object cache, or on multisite one site's part.
 	 *
-	 * @param array $args Unused.
+	 * @param array $args subsite?: bool. Not `site`, which the Hub keeps for itself.
 	 * @return array|\WP_Error
 	 */
 	public static function flush_object_cache( array $args ) {
-		unset( $args );
-		return Cli_Bridge::run( 'objcache', array( 'flush' ) );
+		// The command reads the site from the request it runs in, which over
+		// MCP is the site whose endpoint was called: the CLI's --url.
+		$assoc = array();
+		if ( ! empty( $args['subsite'] ) && filter_var( $args['subsite'], FILTER_VALIDATE_BOOLEAN ) ) {
+			$assoc['site'] = true;
+		}
+		/*
+		 * Refused rather than narrowed to this site (#1057): a caller asking
+		 * for the network flush wants every site cleared, and a one-site
+		 * flush reported as "Flushed." would leave the others stale with no
+		 * sign of it. The refusal names `subsite: true`.
+		 */
+		if ( empty( $assoc['site'] ) && ! Mcp_Principal::may_reach_network() ) {
+			return \XSpeed\Modules\ObjectCache\ObjectCacheModule::network_flush_refusal();
+		}
+		return Cli_Bridge::run( 'objcache', array( 'flush' ), $assoc );
 	}
 
 	/**

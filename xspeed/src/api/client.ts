@@ -163,4 +163,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(patch),
     }),
+  /**
+   * The same save, sent so it survives the page going away: a change made
+   * just before leaving the screen was dropped with its debounce timer (N5).
+   */
+  flushModuleSettings: (slug: string, patch: Record<string, unknown>) =>
+    request<Record<string, unknown>>(`/${slug}/`, {
+      method: 'POST',
+      body: JSON.stringify(patch),
+      keepalive: true,
+    }).catch(() => undefined),
 };

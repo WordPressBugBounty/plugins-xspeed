@@ -36,8 +36,10 @@ export function SaveIndicator({ state }: { state: SaveState }) {
   // previous content instead of flipping to the default spinner
   // branch. See the inline comment in the JSX below.
   const lastShown = useRef<SaveState>('saving');
+  const everShown = useRef(false);
   if (state === 'saving' || state === 'saved' || state === 'failed') {
     lastShown.current = state;
+    everShown.current = true;
   }
 
   useEffect(() => {
@@ -102,7 +104,10 @@ export function SaveIndicator({ state }: { state: SaveState }) {
               : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'
         }`}
       >
-        {isFailed ? (
+        {/* Nothing to say until a save has happened: an idle, never-shown
+            toast still rendered "Saving changes…" at opacity 0, which the page
+            text (and anyone reading it) took for a save stuck in progress. */}
+        {state === 'idle' && !everShown.current ? null : isFailed ? (
           <>
             <AlertTriangle size={14} className="text-rose-600 dark:text-rose-400" />
             <span>{__('Save failed — your change was not saved')}</span>

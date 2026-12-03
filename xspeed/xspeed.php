@@ -2,7 +2,7 @@
 /**
  * Plugin Name: xSpeed Cache
  * Description: Minimal, ultra-fast caching plugin for WordPress.
- * Version: 1.4.10
+ * Version: 1.5.0
  * Requires at least: 6.0
  * Tested up to: 7.1
  * Requires PHP: 7.4
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'XSPEED_VERSION', '1.4.10' );
+define( 'XSPEED_VERSION', '1.5.0' );
 define( 'XSPEED_FILE', __FILE__ );
 define( 'XSPEED_DIR', plugin_dir_path( __FILE__ ) );
 define( 'XSPEED_URL', plugin_dir_url( __FILE__ ) );
@@ -155,6 +155,9 @@ spl_autoload_register(
 				. str_replace( '\\', '/', substr( $relative, strlen( 'Modules\\' ) ) ) . '.php';
 			if ( ! file_exists( $module_file ) ) {
 				xspeed_log_autoload_miss( $class, $module_file );
+				if ( class_exists( '\\XSpeed\\Plugin', false ) && method_exists( '\\XSpeed\\Plugin', 'files_changed_under_us' ) ) {
+					\XSpeed\Plugin::files_changed_under_us();
+				}
 			}
 			return;
 		}
@@ -169,6 +172,11 @@ spl_autoload_register(
 		// half-applied update, a stale opcache or realpath cache, a security
 		// plugin quarantining the file.
 		xspeed_log_autoload_miss( $class, $file );
+		// After a rollback this code may be the newer release still in
+		// opcache: have the files on disk compiled again (R10).
+		if ( class_exists( '\\XSpeed\\Plugin', false ) && method_exists( '\\XSpeed\\Plugin', 'files_changed_under_us' ) ) {
+			\XSpeed\Plugin::files_changed_under_us();
+		}
 	}
 );
 
@@ -263,14 +271,14 @@ function xspeed_missing_core_classes() {
 	 * hook, so a single missing file under includes/modules/ fatals every
 	 * request exactly like a missing engine class does.
 	 *
-	 * Read the list out of class-plugin.php's own `new \XSpeed\Modules\…()`
-	 * calls rather than hand-keeping it here, so a module added or removed
-	 * there cannot leave this check silently out of date.
+	 * Plugin::FREE_MODULES is the list register_free_modules() walks, so a
+	 * module added or removed there cannot leave this check out of date. It
+	 * used to be found by reading class-plugin.php and matching its `new`
+	 * calls, a 44 KB read and a regex on every request (#1028). Without
+	 * class-plugin.php there is no list, as there was no file to read.
 	 */
-	$plugin_file = XSPEED_DIR . 'includes/class-plugin.php';
-	$source      = is_readable( $plugin_file ) ? @file_get_contents( $plugin_file ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Runs before WP_Filesystem exists, and reads a plugin file by absolute path.
-	if ( false !== $source && preg_match_all( '/new\s+(\\\\XSpeed\\\\Modules\\\\[A-Za-z0-9_\\\\]+)\s*\(/', $source, $m ) ) {
-		foreach ( array_unique( $m[1] ) as $class ) {
+	if ( class_exists( '\\XSpeed\\Plugin' ) ) {
+		foreach ( \XSpeed\Plugin::FREE_MODULES as $class ) {
 			if ( ! class_exists( $class ) ) {
 				$missing[] = ltrim( $class, '\\' );
 			}
@@ -296,6 +304,9 @@ add_action(
 
 		$missing = xspeed_missing_core_classes();
 		if ( ! empty( $missing ) ) {
+			if ( class_exists( '\\XSpeed\\Plugin', false ) && method_exists( '\\XSpeed\\Plugin', 'files_changed_under_us' ) ) {
+				\XSpeed\Plugin::files_changed_under_us();
+			}
 			add_action(
 				'admin_notices',
 				function () use ( $missing ) {

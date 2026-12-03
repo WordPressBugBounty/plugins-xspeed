@@ -93,6 +93,20 @@ class Cache {
 	private static bool $sweep_complete = true;
 
 	/**
+	 * Whether the last `purge_type( 'page' )` removed every cached page it
+	 * found. False when a page survived its delete or a directory could not
+	 * be read, so the caller can report the purge as incomplete.
+	 *
+	 * @var bool
+	 */
+	private static bool $last_page_purge_complete = true;
+
+	/** Whether the last page or assets purge completed its local invalidation. */
+	public static function last_page_purge_complete(): bool {
+		return self::$last_page_purge_complete;
+	}
+
+	/**
 	 * The `X-XSpeed-Cache` value decided for this request, and — when the
 	 * decision was BYPASS — the slug of the gate that made it.
 	 *
@@ -2714,8 +2728,10 @@ class Cache {
 		}
 
 		$file = self::cache_file_for( $key );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_put_contents_file_put_contents -- WP_Filesystem requires admin context for credentials; this runs on a frontend shutdown where it's unavailable.
-		file_put_contents( $file, $full, LOCK_EX );
+		$stored = self::publish_page( $file, $full, $asset_stamp );
+		if ( 0 === $stored ) {
+			return;
+		}
 
 		/** This action is documented in includes/class-cache.php */
 		do_action( 'xspeed_flat_file_written', $file, $full );
@@ -2734,8 +2750,46 @@ class Cache {
 		if ( self::static_rewrite_allowed()
 			&& self::response_is_plain_html()
 			&& array() === self::per_entry_edge_headers() ) {
-			self::store_static( $full );
+			self::store_static( $full, $asset_stamp );
 		}
+	}
+
+	/**
+	 * Publish a rendered page under the asset purge boundary.
+	 *
+	 * The body is staged beside the target and checked against the stamp the
+	 * render began with before it is renamed into place, so a reader never
+	 * sees a page an assets purge has already invalidated. A purge that opens
+	 * during the rename takes the page back by inode: a newer render's copy at
+	 * the same path stays.
+	 *
+	 * @return int|false Bytes written, 0 when the purge refused it, false on a write failure.
+	 */
+	private static function publish_page( string $file, string $bytes, ?string $stamp ) {
+		if ( self::assets_purged_since( $stamp ) ) {
+			return 0;
+		}
+		$tmp = $file . '.' . bin2hex( random_bytes( 6 ) ) . '.tmp';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_put_contents_file_put_contents -- WP_Filesystem requires admin context; page writes happen on the front end.
+		$written = @file_put_contents( $tmp, $bytes, LOCK_EX ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a failed write is reported by the return value.
+		// A short or failed write leaves nothing behind for a sweep to miss.
+		if ( false === $written || strlen( $bytes ) !== $written ) {
+			@unlink( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- our own staged file.
+			return false;
+		}
+		$inode = @fileinode( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- our own staged file.
+		if ( self::assets_purged_since( $stamp ) || ! @rename( $tmp, $file ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.rename_rename -- atomic publish of our own cache file.
+			@unlink( $tmp ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- our own staged file.
+			return self::assets_purged_since( $stamp ) ? 0 : false;
+		}
+		if ( self::assets_purged_since( $stamp ) ) {
+			clearstatcache( true, $file );
+			if ( false !== $inode && @fileinode( $file ) === $inode ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- the sweep may have removed it.
+				@unlink( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- only the file this request published.
+			}
+			return 0;
+		}
+		return $written;
 	}
 
 	/**
@@ -3678,6 +3732,10 @@ class Cache {
 	 * and the entry it describes always agree.
 	 */
 	public static function device_suffix(): string {
+		// One copy for every device, the usual case, without the read plan.
+		if ( false === Settings_Manager::plain_field( 'cache', 'mobile_separate' ) ) {
+			return Cache_Devices::SHARED_SUFFIX;
+		}
 		$opts = self::cache_settings();
 		if ( ! Cache_Devices::split( $opts ) ) {
 			return Cache_Devices::SHARED_SUFFIX;
@@ -4273,6 +4331,53 @@ class Cache {
 		}
 		$path = preg_replace( '#[^a-zA-Z0-9._\-/]#', '', $path );
 		return trim( (string) $path, '/' );
+	}
+
+	/**
+	 * Static-tree folders of the other blogs that sit under the current
+	 * blog's folder.
+	 *
+	 * On a subdirectory network every blog shares the host folder, so the main
+	 * site's folder `<host>/` holds `<host>/shop/` for the blog at `/shop/`.
+	 * A sweep of the main site walked into it and emptied that blog's cache
+	 * too. Each blog's folder is built the way current_static_scope() builds
+	 * the current one: the current root plus the rest of the blog's path.
+	 *
+	 * @param string $static_root Absolute static-tree root of the current blog.
+	 * @return string[] Absolute folders to leave alone.
+	 */
+	private static function other_blog_static_dirs( string $static_root ): array {
+		if ( ! function_exists( 'is_multisite' ) || ! is_multisite() || ! function_exists( 'get_sites' ) || ! function_exists( 'get_blog_details' ) ) {
+			return array();
+		}
+		if ( function_exists( 'is_subdomain_install' ) && is_subdomain_install() ) {
+			return array();
+		}
+		$current = get_blog_details();
+		if ( ! $current ) {
+			return array();
+		}
+		$own   = '/' . trim( (string) $current->path, '/' ) . '/';
+		$own   = '//' === $own ? '/' : $own;
+		$sites = get_sites(
+			array(
+				'domain'       => (string) $current->domain,
+				'site__not_in' => array( (int) $current->blog_id ),
+				'number'       => 0,
+			)
+		);
+		$skip  = array();
+		foreach ( $sites as $site ) {
+			$path = '/' . trim( (string) $site->path, '/' ) . '/';
+			if ( '//' === $path || $path === $own || 0 !== strpos( $path, $own ) ) {
+				continue;
+			}
+			$rest = trim( (string) preg_replace( '#[^a-zA-Z0-9._\-/]#', '', substr( $path, strlen( $own ) ) ), '/' );
+			if ( '' !== $rest ) {
+				$skip[] = rtrim( $static_root, '/' ) . '/' . $rest;
+			}
+		}
+		return $skip;
 	}
 
 	/**
@@ -5023,8 +5128,11 @@ class Cache {
 			return $buffer;
 		}
 
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_put_contents_file_put_contents -- WP_Filesystem requires admin context for credentials; cache writes happen on frontend requests where it's unavailable.
-		$stored = file_put_contents( $file, $full, LOCK_EX );
+		$stored = self::publish_page( $file, $full, $asset_stamp );
+		// An assets purge opened while this page rendered: serve it, store nothing.
+		if ( 0 === $stored ) {
+			return $buffer;
+		}
 
 		/*
 		 * No edge headers on a MISS. Not even a stored one.
@@ -5094,7 +5202,7 @@ class Cache {
 		if ( self::static_rewrite_allowed()
 			&& self::response_is_plain_html()
 			&& array() === self::per_entry_edge_headers() ) {
-			self::store_static( $full );
+			self::store_static( $full, $asset_stamp );
 		}
 
 		return $buffer;
@@ -5205,7 +5313,7 @@ class Cache {
 		return is_array( $stored ) && ! empty( $stored['reason'] ) ? $stored : array();
 	}
 
-	private static function store_static( string $html ): void {
+	private static function store_static( string $html, ?string $asset_stamp = null ): void {
 		if ( self::request_wants_json() ) {
 			return;
 		}
@@ -5303,8 +5411,10 @@ class Cache {
 		if ( false === $dir_real || false === $static_real || 0 !== strpos( $dir_real . '/', $static_real . '/' ) ) {
 			return;
 		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_put_contents_file_put_contents -- Same rationale as the flat-hash cache write above: WP_Filesystem isn't available on frontend requests, and the cache write must happen during shutdown.
-		$written = file_put_contents( $file, $html, LOCK_EX );
+		$written = self::publish_page( $file, $html, $asset_stamp );
+		if ( 0 === $written ) {
+			return;
+		}
 
 		// A nonce-bearing page expires on the nonce's schedule, not the site's.
 		// Nothing reads this file at serve time — the web server hands over
@@ -5652,8 +5762,9 @@ class Cache {
 
 		self::ensure_host_dir();
 		$key = self::cache_key();
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_put_contents_file_put_contents -- WP_Filesystem requires admin context for credentials; cache writes happen on frontend requests where it's unavailable.
-		if ( false === file_put_contents( self::cache_file_for( $key ), $full, LOCK_EX ) ) {
+		$markdown = self::publish_page( self::cache_file_for( $key ), $full, $asset_stamp );
+		// 0: an assets purge opened during the render; false: the write failed.
+		if ( ! $markdown ) {
 			return $buffer;
 		}
 		// Replays text/markdown on a HIT, and the per-entry edge hold.
@@ -5689,14 +5800,33 @@ class Cache {
 		asort( $mtimes );
 		$removed = 0;
 		foreach ( array_slice( array_keys( $mtimes ), 0, $excess ) as $file ) {
-			foreach ( array( $file, substr( $file, 0, -5 ) . '.meta', $file . '.br', self::brotli_size_sidecar( $file . '.br' ) ) as $path ) {
-				if ( is_file( $path ) ) {
-					wp_delete_file( $path );
-				}
+			if ( self::delete_cart_copy( $file ) ) {
+				++$removed;
 			}
-			++$removed;
 		}
 		return $removed;
+	}
+
+	/**
+	 * Remove one cart copy, its metadata and its compressed copies.
+	 *
+	 * The sidecars go only after the body is gone: a refused body keeps the
+	 * headers and compressed copies it is still served with.
+	 *
+	 * @param string $file Absolute path to a cart copy's HTML.
+	 * @return bool Whether this call removed the body.
+	 */
+	private static function delete_cart_copy( string $file ): bool {
+		return Asset_Combiner::patiently( static fn () => Asset_Combiner::with_asset_lock( $file, static function () use ( $file ): bool {
+			clearstatcache( true, $file );
+			if ( ! is_file( $file ) || ! Cache_GC::retain_page_assets( $file ) ) { return false; }
+			wp_delete_file( $file ); clearstatcache( true, $file );
+			if ( file_exists( $file ) ) { return false; }
+			foreach ( array( substr( $file, 0, -5 ) . '.meta', $file . '.br', self::brotli_size_sidecar( $file . '.br' ) ) as $path ) {
+				if ( is_file( $path ) ) { wp_delete_file( $path ); }
+			}
+			return true;
+		} ) );
 	}
 
 	private static function write_meta( string $key, string $html = '' ): void {
@@ -6773,12 +6903,9 @@ class Cache {
 		$base  = XSPEED_CACHE_DIR . '/' . self::bucket_for_url( '' !== $host ? $host : 'default', $path );
 		$count = 0;
 		foreach ( glob( $base . '/*.c*.html' ) ?: array() as $file ) {
-			foreach ( array( $file, substr( $file, 0, -5 ) . '.meta', $file . '.br', self::brotli_size_sidecar( $file . '.br' ) ) as $path_to_delete ) {
-				if ( is_file( $path_to_delete ) ) {
-					wp_delete_file( $path_to_delete );
-				}
+			if ( self::delete_cart_copy( $file ) ) {
+				++$count;
 			}
-			++$count;
 		}
 		return $count;
 	}
@@ -7157,7 +7284,49 @@ class Cache {
 		return $host . ':' . $port;
 	}
 
-	public static function purge_url( string $url, string $cause = 'manual' ): int {
+	private static $forward_operation_owner = null;
+
+	/** Nested unreported work cannot claim delivery for its caller's targets. */
+	private static function in_forward_operation( callable $action ) {
+		$prior = self::$forward_operation_owner;
+		$report = self::$forward_report;
+		$inherited = null !== $prior && $prior === self::$forward_report_owner;
+		if ( $inherited ) { self::$forward_report = null; }
+		self::$forward_operation_owner = self::$forward_report_owner;
+		try { return $action(); } finally {
+			self::$forward_operation_owner = $prior;
+			if ( $inherited ) { self::$forward_report = $report; }
+		}
+	}
+
+	public static function purge_url( string $url, string $cause = 'manual', ?int &$kept = null ): int {
+		return self::in_forward_operation( static function () use ( $url, $cause, &$kept ) { return self::purge_one_url( $url, $cause, $kept, false ); } );
+	}
+
+	private static function purge_one_url( string $url, string $cause, ?int &$kept, bool $batch_member ): int {
+		$outer = self::$url_kept;
+		$outer_batch = self::$url_batch;
+		$outer_forward = self::$forward_report;
+		$outer_operation = self::$url_purge_owner;
+		$parent_owner = null !== $outer_operation ? $outer_operation : ( $outer_batch['forward_owner'] ?? null );
+		$isolate_forward = ! $batch_member && ( null !== $outer_operation || null !== $outer_batch )
+			&& self::$forward_report_owner === $parent_owner;
+		if ( $isolate_forward ) { self::$forward_report = null; }
+		self::$url_purge_owner = self::$forward_report_owner;
+		if ( ! $batch_member ) { self::$url_batch = null; }
+		self::$url_kept = 0;
+		try {
+			return self::purge_url_files( $url, $cause );
+		} finally {
+			$kept = self::$url_kept;
+			self::$url_kept = $outer;
+			if ( ! $batch_member ) { self::$url_batch = $outer_batch; }
+			if ( $isolate_forward ) { self::$forward_report = $outer_forward; }
+			self::$url_purge_owner = $outer_operation;
+		}
+	}
+
+	private static function purge_url_files( string $url, string $cause ): int {
 		// A URL that names nothing is not a purge of everything. An empty or
 		// blank string used to fall through to the home_url() default below
 		// and clear the HOMEPAGE — so a third party calling
@@ -7277,6 +7446,12 @@ class Cache {
 
 		$count     = 0;
 		$cart_vary = Cart_Vary::enabled();
+		// A bucket that cannot be searched hides its pages: every check below
+		// would say "not cached" while the copy is still served.
+		if ( self::store_unreachable( XSPEED_CACHE_DIR, $base, $cart_vary ) ) {
+			++self::$url_kept;
+			$forms = array();
+		}
 		foreach ( $forms as $uri ) {
 			// '' = mobile_separate off; then every device copy. Entries from
 			// before a settings change are still on disk, so walk them all. A
@@ -7295,17 +7470,20 @@ class Cache {
 				// Only while the setting is on: the glob reads the whole
 				// bucket, and turning the setting off purges everything.
 				if ( $cart_vary ) {
-					$files = array_merge( $files, glob( $base . '/' . $key . '.c*.html' ) ?: array() );
+					$carts = glob( $base . '/' . $key . '.c*.html' );
+					if ( false === $carts ) {
+						++self::$url_kept;
+					}
+					$files = array_merge( $files, $carts ?: array() );
 				}
 				foreach ( $files as $file ) {
 					if ( is_file( $file ) ) {
-						wp_delete_file( $file );
-						++$count;
+						$retired = self::retire_url_page( $file );
+						if ( $retired > 0 ) { ++$count; }
+						elseif ( $retired < 0 ) { ++self::$url_kept; }
 					}
 					foreach ( array( substr( $file, 0, -5 ) . '.meta', $file . '.br', self::brotli_size_sidecar( $file . '.br' ) ) as $sidecar ) {
-						if ( is_file( $sidecar ) ) {
-							wp_delete_file( $sidecar );
-						}
+						self::retire_url_sidecar( $sidecar );
 					}
 				}
 			}
@@ -7320,17 +7498,21 @@ class Cache {
 			// `localhost8080`, so the bare host found nothing here either.
 			$dir  = rtrim( XSPEED_CACHE_STATIC_DIR, '/' ) . '/' . self::static_host_dir( $host ) . $rel;
 			$file = $dir . '/index.html';
-			if ( is_file( $file ) ) {
-				wp_delete_file( $file );
-				++$count;
+			if ( self::store_unreachable( XSPEED_CACHE_STATIC_DIR, $dir, false ) ) {
+				++self::$url_kept;
+			} elseif ( is_file( $file ) ) {
+				$retired = self::retire_url_page( $file );
+				if ( $retired > 0 ) {
+					++$count;
+				} elseif ( $retired < 0 ) {
+					++self::$url_kept;
+				}
 			}
 			// The expires marker goes too, as in rmtree_html(). Left behind,
 			// GC read its old deadline against a later copy of the page and
 			// evicted that copy early (#636).
 			foreach ( array( $file . '.br', self::brotli_size_sidecar( $file . '.br' ), $dir . '/' . self::EXPIRES_MARKER ) as $sidecar ) {
-				if ( is_file( $sidecar ) ) {
-					wp_delete_file( $sidecar );
-				}
+				self::retire_url_sidecar( $sidecar );
 			}
 		}
 
@@ -7477,7 +7659,7 @@ class Cache {
 	/**
 	 * The batch purge_urls() is collecting, or null outside one.
 	 *
-	 * @var array{url:string,host:string,path:string,removed:int,urls:array<string,bool>}|null
+	 * @var array{url:string,host:string,path:string,removed:int,urls:array<string,bool>,forward_owner:object|null}|null
 	 */
 	private static $url_batch = null;
 
@@ -7488,6 +7670,9 @@ class Cache {
 	 * @var array<string,bool>|null
 	 */
 	private static $forward_report = null;
+
+	/** @var object|null Identity of the caller collecting forwarding labels. */
+	private static $forward_report_owner = null;
 
 	/**
 	 * Note that a purge was handed to a cache in front of PHP: a server
@@ -7511,17 +7696,22 @@ class Cache {
 	/**
 	 * Run a purge and collect the caches in front of PHP it was sent to.
 	 *
+	 * Nested collectors return their own labels and leave this collector unchanged.
+	 *
 	 * @param callable $purge The purge to run.
 	 * @return array{result:mixed,forwarded:string[]}
 	 */
 	public static function report_forwarding( callable $purge ): array {
 		$outer                = self::$forward_report;
+		$outer_owner          = self::$forward_report_owner;
+		self::$forward_report_owner = new \stdClass();
 		self::$forward_report = array();
 		try {
 			$result = $purge();
 		} finally {
 			$forwarded            = array_keys( (array) self::$forward_report );
-			self::$forward_report = null === $outer ? null : $outer + (array) self::$forward_report;
+			self::$forward_report = $outer;
+			self::$forward_report_owner = $outer_owner;
 		}
 		return array(
 			'result'    => $result,
@@ -7537,6 +7727,18 @@ class Cache {
 	 */
 	private static $reported_url_purge = null;
 
+	/** Collector belonging to the active single-URL operation, rather than its nested listeners. */
+	private static $url_purge_owner = null;
+
+	/**
+	 * Cached page files purge_url() found but kept, because the safety check
+	 * on their linked assets failed. Read by purge_url_reported(), so an
+	 * operator is told the page is still cached instead of "already cold".
+	 *
+	 * @var int
+	 */
+	private static $url_kept = 0;
+
 	/**
 	 * Purge one URL for an operator, and say where the purge went.
 	 *
@@ -7550,16 +7752,18 @@ class Cache {
 	 *
 	 * @param string $url   Absolute URL or site-relative path.
 	 * @param string $cause Who asked, for the purge log.
-	 * @return array{removed:int,forwarded:string[]} Files removed here, and
-	 *                                               the caches the purge was sent to.
+	 * @return array{removed:int,forwarded:string[],kept:int} Files removed
+	 *         here, the caches the purge was sent to, and cached page files
+	 *         kept because a safety check failed.
 	 */
 	public static function purge_url_reported( string $url, string $cause ): array {
 		$outer                    = self::$reported_url_purge;
 		self::$reported_url_purge = true;
+		$kept = 0;
 		try {
 			$run = self::report_forwarding(
-				static function () use ( $url, $cause ): int {
-					return self::purge_url( $url, $cause );
+				static function () use ( $url, $cause, &$kept ): int {
+					return self::purge_url( $url, $cause, $kept );
 				}
 			);
 		} finally {
@@ -7567,6 +7771,20 @@ class Cache {
 		}
 		$removed   = (int) $run['result'];
 		$forwarded = $run['forwarded'];
+
+		if ( $kept > 0 ) {
+			Activity_Log::record(
+				'cache_purge_url',
+				sprintf(
+					/* translators: 1: cause of the purge, 2: URL or path, 3: number of cached files or folders left. */
+					__( 'Purge of one URL (%1$s) incomplete: %2$s, %3$d cached file(s) or folder(s) left because a file could not be deleted, its linked files could not be checked, or its folder could not be searched. The page may still be served from cache.', 'xspeed' ),
+					$cause,
+					$url,
+					$kept
+				),
+				Activity_Log::WARN
+			);
+		}
 
 		if ( $removed > 0 ) {
 			Cache_Inventory::invalidate();
@@ -7604,6 +7822,7 @@ class Cache {
 		return array(
 			'removed'   => $removed,
 			'forwarded' => $forwarded,
+			'kept'      => $kept,
 		);
 	}
 
@@ -7639,11 +7858,30 @@ class Cache {
 	 * @param string[] $urls   Absolute URLs or site-relative paths.
 	 * @param string   $cause  Who asked, for the purge log.
 	 * @param string   $intent Why responses changed: `content` by default.
+	 * @param int|null $kept   Receives the number of cache files left for a later retry.
 	 * @return int Cache files removed.
 	 */
-	public static function purge_urls( array $urls, string $cause = 'manual', string $intent = 'content' ): int {
-		$outer           = self::$url_batch;
+	public static function purge_urls( array $urls, string $cause = 'manual', string $intent = 'content', ?int &$kept = null ): int {
+		return self::in_forward_operation( static function () use ( $urls, $cause, $intent, &$kept ) { return self::purge_urls_owned( $urls, $cause, $intent, $kept ); } );
+	}
+
+	private static function purge_urls_owned( array $urls, string $cause, string $intent, ?int &$kept ): int {
+		$outer_forward = self::$forward_report;
+		$outer_batch = self::$url_batch;
+		$nested = null !== $outer_batch && self::$forward_report_owner === ( $outer_batch['forward_owner'] ?? null );
+		if ( $nested ) { self::$forward_report = null; }
+		try {
+			return self::purge_url_batch( $urls, $cause, $intent, $kept );
+		} finally {
+			self::$url_batch = $outer_batch;
+			if ( $nested ) { self::$forward_report = $outer_forward; }
+		}
+	}
+
+	private static function purge_url_batch( array $urls, string $cause, string $intent, ?int &$kept ): int {
+		$kept = 0;
 		self::$url_batch = array(
+			'forward_owner' => self::$forward_report_owner,
 			'url'     => '',
 			'host'    => '',
 			'path'    => '',
@@ -7652,11 +7890,12 @@ class Cache {
 		);
 		try {
 			foreach ( array_unique( array_filter( $urls, 'is_string' ) ) as $url ) {
-				self::purge_url( $url, $cause );
+				$url_kept = 0;
+				self::purge_one_url( $url, $cause, $url_kept, true );
+				$kept += $url_kept;
 			}
 		} finally {
-			$batch           = self::$url_batch;
-			self::$url_batch = $outer;
+			$batch = self::$url_batch;
 		}
 		if ( '' === $batch['url'] ) {
 			return 0;
@@ -7772,9 +8011,26 @@ class Cache {
 	 *               directory could not be read or a cache file survived deletion.
 	 */
 	public static function purge_local( ?string $host = null ): array {
+		$outer_complete = self::$sweep_complete;
+		$outer_bytes = self::$sweep_bytes;
+		$outer_forward = self::$forward_report;
+		self::$forward_report = null;
+		try {
+			return self::purge_local_files( $host );
+		} finally {
+			self::$forward_report = $outer_forward;
+			self::$sweep_complete = $outer_complete;
+			self::$sweep_bytes = $outer_bytes;
+		}
+	}
+
+	private static function purge_local_files( ?string $host ): array {
 		$network_wide        = ( '*' === $host );
 		self::$sweep_bytes    = 0;
 		self::$sweep_complete = true;
+		// A network purge clears min/ too: open the asset boundary before any
+		// page goes, as the assets purge does (the update purge comes here).
+		$opened = ! $network_wide || ! class_exists( '\\XSpeed\\Minifier' ) || Minifier::open_invalidation( true );
 		// The flat tree buckets by a flattened segment (host/a-b) while the
 		// static tree mirrors the URL (host/a/b), so they need separate
 		// scopes — see current_host_dir() vs current_static_scope().
@@ -7790,6 +8046,10 @@ class Cache {
 		}
 
 		$count = 0;
+		// A cache root under a folder the purge cannot search looks absent.
+		if ( self::store_unreachable( XSPEED_CACHE_DIR, XSPEED_CACHE_DIR, false ) ) {
+			self::$sweep_complete = false;
+		}
 		if ( is_dir( XSPEED_CACHE_DIR ) ) {
 			if ( ! is_readable( XSPEED_CACHE_DIR ) ) {
 				self::$sweep_complete = false;
@@ -7832,6 +8092,12 @@ class Cache {
 						continue;
 					}
 				}
+				// A bucket that cannot be searched or listed, or that sits under
+				// a folder that cannot be searched, hides its pages.
+				if ( self::store_unreachable( XSPEED_CACHE_DIR, $root ) ) {
+					self::$sweep_complete = false;
+					continue;
+				}
 				if ( ! is_dir( $root ) ) {
 					continue;
 				}
@@ -7841,9 +8107,8 @@ class Cache {
 				}
 				$files = self::sweep_glob( $root . '/*.html' );
 				if ( $files ) {
-					$count += count( $files );
 					foreach ( $files as $f ) {
-						self::sweep_delete( $f );
+						if ( self::sweep_delete( $f ) ) { ++$count; }
 					}
 				}
 				// Remove the .meta sidecars (content-type for feeds/sitemaps)
@@ -7880,12 +8145,17 @@ class Cache {
 		// xspeed-static/{host}/{path}/index.html, so a flat glob can't
 		// reach everything. Already host-segmented, so scoping is just a
 		// matter of starting one level down.
+		if ( self::store_unreachable( XSPEED_CACHE_STATIC_DIR, XSPEED_CACHE_STATIC_DIR, false ) ) {
+			self::$sweep_complete = false;
+		}
 		if ( is_dir( XSPEED_CACHE_STATIC_DIR ) ) {
 			$static_root = $network_wide
 				? XSPEED_CACHE_STATIC_DIR
 				: XSPEED_CACHE_STATIC_DIR . '/' . $static_scope;
-			if ( is_dir( $static_root ) ) {
-				$count += self::rmtree_html( $static_root );
+			if ( self::store_unreachable( XSPEED_CACHE_STATIC_DIR, $static_root ) ) {
+				self::$sweep_complete = false;
+			} elseif ( is_dir( $static_root ) ) {
+				$count += self::rmtree_html( $static_root, null === $host ? self::other_blog_static_dirs( $static_root ) : array() );
 			}
 		}
 		// REST response cache (cache/xspeed/rest/*.json) — same purge
@@ -7895,27 +8165,20 @@ class Cache {
 		self::$sweep_complete = self::$sweep_complete && $rest_complete;
 		$count += $rest;
 
-		// Minified + combined CSS/JS (cache/xspeed/min/ and min/combined/)
-		// go only on a NETWORK-wide sweep.
-		//
-		// They are named by content, so a site purge gains nothing by deleting
-		// them: the next render links the same names for unchanged sources
-		// and new names for changed ones. Deleting them did cost something.
-		// A page rendered just before the purge and stored just after linked
-		// files that were gone (unstyled until the TTL), and min/ is shared
-		// by every blog, so one subsite's purge broke every other subsite's
-		// cached pages. Orphans are Cache_GC's job; a network purge, an
-		// update, the explicit assets purge and deactivation still clear the
-		// tree, and the purge stamp stops a render in flight from being
-		// stored against deleted files.
-		$assets = ( $network_wide && class_exists( '\\XSpeed\\Minifier' ) ) ? Minifier::purge_minified() : 0;
+		$complete = self::$sweep_complete;
+		$bytes = self::$sweep_bytes;
+		// Network purges invalidate every manifest. Content-addressed outputs
+		// remain available to renders in flight and are collected by Cache_GC.
+		$manifest_complete = true;
+		$assets = ( $network_wide && class_exists( '\\XSpeed\\Minifier' ) ) ? Minifier::purge_minified( $manifest_complete ) : 0;
+		$complete = $complete && $manifest_complete && $opened;
 
 		return array(
 			'pages'    => $count - $rest,
 			'rest'     => $rest,
 			'assets'   => $assets,
-			'bytes'    => self::$sweep_bytes,
-			'complete' => self::$sweep_complete,
+			'bytes'    => $bytes,
+			'complete' => $complete,
 		);
 	}
 
@@ -7924,6 +8187,8 @@ class Cache {
 	 *
 	 * Runs regardless of whether the Object Cache module is currently
 	 * enabled — a drop-in installed earlier keeps serving until flushed.
+	 * Never through another plugin's drop-in, though: see
+	 * object_cache_is_foreign(). That case returns false and logs why.
 	 *
 	 * @param bool $network_wide Flush every blog's entries. wp_cache_flush()
 	 *                           is NETWORK-global, so on multisite the
@@ -7934,7 +8199,31 @@ class Cache {
 	 * @return bool Whether a flush was actually performed.
 	 */
 	public static function flush_object_cache( bool $network_wide = false ): bool {
+		self::$object_flush_refusal = '';
+		if ( self::object_cache_is_foreign() ) {
+			self::note_foreign_flush_skipped();
+			return false;
+		}
+		// A site administrator's MCP connection acts for one site, so it may
+		// not empty every site's cache, by asking for it or by a one-site
+		// flush the backend can only make network-wide (#1057).
+		if ( $network_wide && ! self::may_flush_network() ) {
+			return self::refuse_network_flush( false );
+		}
 		try {
+			// xSpeed's drop-in can delete one site's keys and nothing else.
+			$oc = $GLOBALS['wp_object_cache'] ?? null;
+			if ( ! $network_wide && is_multisite() && is_object( $oc ) && method_exists( $oc, 'flush_blog' ) ) {
+				$done = $oc->flush_blog( get_current_blog_id() );
+				if ( null !== $done ) {
+					return (bool) $done;
+				}
+				// Memcached can't list one site's keys, so the whole network goes.
+				if ( ! self::may_flush_network() ) {
+					return self::refuse_network_flush( true );
+				}
+				return (bool) wp_cache_flush();
+			}
 			if ( ! $network_wide && is_multisite() && function_exists( 'wp_cache_flush_group' ) && function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_group' ) ) {
 				// Blog-scoped groups only; a shared/global group (site options,
 				// user meta) is intentionally left alone.
@@ -7942,6 +8231,11 @@ class Cache {
 					wp_cache_flush_group( $group );
 				}
 				return true;
+			}
+			// WordPress's own in-memory cache only resets this request.
+			$persistent = function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache();
+			if ( ! $network_wide && is_multisite() && $persistent && ! self::may_flush_network() ) {
+				return self::refuse_network_flush( true );
 			}
 			if ( function_exists( 'wp_cache_flush' ) ) {
 				return (bool) wp_cache_flush();
@@ -7967,6 +8261,115 @@ class Cache {
 			}
 		}
 		return false;
+	}
+
+	/** @var string Why the last flush_object_cache() call was refused, or ''. */
+	private static $object_flush_refusal = '';
+
+	/**
+	 * Why the last flush_object_cache() call refused to flush every site, or
+	 * '' when it did not.
+	 */
+	public static function object_flush_refusal(): string {
+		return self::$object_flush_refusal;
+	}
+
+	/** Whether the call now running may flush every site's object cache. */
+	private static function may_flush_network(): bool {
+		return ! class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Principal' )
+			|| \XSpeed\Modules\Mcp\Mcp_Principal::may_reach_network();
+	}
+
+	/**
+	 * Record why a network-wide flush was refused, and report no flush.
+	 *
+	 * @param bool $widened A one-site flush the backend could only make for every site.
+	 */
+	private static function refuse_network_flush( bool $widened ): bool {
+		self::$object_flush_refusal = $widened
+			? __( 'On a multisite network this object cache can\'t delete one site\'s keys on their own, so flushing this site would flush every site, which needs a network administrator.', 'xspeed' )
+			: __( 'On a multisite network, flushing the whole object cache reaches every site, so it needs a network administrator.', 'xspeed' );
+		return false;
+	}
+
+	/**
+	 * Whether this request runs on another plugin's persistent object cache.
+	 *
+	 * Its wp_cache_flush() is not ours to call. Redis Object Cache and the
+	 * like flush with FLUSHDB, which empties the whole Redis database: every
+	 * other site and app sharing it loses its keys because xSpeed was
+	 * activated, updated or saw a plugin toggled. (#994) WordPress's own
+	 * in-memory cache is not foreign; flushing it only resets this request.
+	 */
+	public static function object_cache_is_foreign(): bool {
+		if ( ! function_exists( 'wp_using_ext_object_cache' ) || ! wp_using_ext_object_cache() ) {
+			return false;
+		}
+		$cache = $GLOBALS['wp_object_cache'] ?? null;
+		return is_object( $cache ) && ! $cache instanceof \XSpeed_Object_Cache;
+	}
+
+	/**
+	 * Name of the plugin whose object cache this request runs on, or '' when
+	 * the drop-in does not say. Messages use it to tell the admin where the
+	 * flush they asked for has to happen instead.
+	 */
+	public static function foreign_object_cache_owner(): string {
+		if ( ! class_exists( __NAMESPACE__ . '\\Object_Cache_Takeover' ) ) {
+			return '';
+		}
+		try {
+			$owner = Object_Cache_Takeover::owner();
+		} catch ( \Throwable $e ) {
+			unset( $e );
+			return '';
+		}
+		if ( 'foreign' !== ( $owner['state'] ?? '' ) ) {
+			return '';
+		}
+		$label = sanitize_text_field( (string) ( $owner['label'] ?? '' ) );
+		// owner() falls back to the file name when no header names a plugin.
+		return 'object-cache.php' === $label ? '' : $label;
+	}
+
+	/**
+	 * Why a purge left another plugin's object cache alone, as a clause for
+	 * the purge report: the dashboard toast, `wp xspeed purge` and REST.
+	 */
+	public static function foreign_object_cache_reason(): string {
+		$owner = self::foreign_object_cache_owner();
+		return '' !== $owner
+			/* translators: %s: name of the plugin that owns the object cache, e.g. "Redis Object Cache". */
+			? sprintf( __( 'it belongs to %s and was left alone; flush it from that plugin instead', 'xspeed' ), $owner )
+			: __( 'it belongs to another plugin and was left alone; flush it from that plugin instead', 'xspeed' );
+	}
+
+	/** Whether this request already logged a skipped foreign flush. */
+	private static $foreign_flush_noted = false;
+
+	/**
+	 * Say once per request why the object cache was left alone, so a purge
+	 * log that shows no flush does not read as a failure.
+	 */
+	public static function note_foreign_flush_skipped(): void {
+		if ( self::$foreign_flush_noted ) {
+			return;
+		}
+		self::$foreign_flush_noted = true;
+		try {
+			$owner = self::foreign_object_cache_owner();
+			Activity_Log::record(
+				'object_cache_flush_skipped',
+				'' !== $owner
+					/* translators: %s: name of the plugin that owns the object cache, e.g. "Redis Object Cache". */
+					? sprintf( __( 'Object cache not flushed: it belongs to %s, and flushing it can empty the whole Redis database. Flush it from that plugin if you need to.', 'xspeed' ), $owner )
+					: __( 'Object cache not flushed: another plugin\'s object cache is in use, and flushing it can empty the whole Redis database. Flush it from that plugin if you need to.', 'xspeed' ),
+				Activity_Log::INFO
+			);
+		} catch ( \Throwable $e ) {
+			// The log is an option, read through that same object cache.
+			unset( $e );
+		}
 	}
 
 	/**
@@ -8038,6 +8441,10 @@ class Cache {
 	 * @return int Page + REST entries removed.
 	 */
 	public static function purge_all( string $cause = 'manual', ?string $host = null, array $invalidation = array(), ?bool &$local_complete = null ) {
+		return self::in_forward_operation( static function () use ( $cause, $host, $invalidation, &$local_complete ) { return self::purge_all_owned( $cause, $host, $invalidation, $local_complete ); } );
+	}
+
+	private static function purge_all_owned( string $cause, ?string $host, array $invalidation, ?bool &$local_complete ) {
 		$network_wide  = ( '*' === $host );
 		$adapter_scope = isset( $invalidation['scope'] ) && is_string( $invalidation['scope'] )
 			? $invalidation['scope']
@@ -8757,7 +9164,7 @@ class Cache {
 	 * @param string[] $plugins Plugin basenames treated as our own.
 	 * @return string[]
 	 */
-	private static function self_update_plugins(): array {
+	public static function self_update_plugins(): array {
 		$ours = array( plugin_basename( XSPEED_FILE ) );
 
 		/** This filter is documented above. */
@@ -8912,9 +9319,22 @@ class Cache {
 	 *                      actionable once you know what kept clearing it.
 	 */
 	public static function purge_type( string $type, string $cause = 'manual' ): int {
+		return self::in_forward_operation( static fn () => self::purge_type_owned( $type, $cause ) );
+	}
+
+	/** A module can refuse completion without converting an action callback into a fatal. */
+	private static bool $rest_purge_complete = true;
+
+	public static function purge_type_complete( string $type ): bool {
+		$complete = 'rest' === $type ? self::$rest_purge_complete : ( ! in_array( $type, array( 'page', 'assets' ), true ) || self::last_page_purge_complete() );
+		return (bool) apply_filters( 'xspeed_purge_type_complete', $complete, $type );
+	}
+
+	private static function purge_type_owned( string $type, string $cause ): int {
 		switch ( $type ) {
 			case 'all':
-				$count = self::purge_all( $cause );
+				$complete = null;
+				$count = self::purge_all_owned( $cause, null, array(), $complete );
 				// "Purge All" is the user saying they don't trust anything
 				// stored anywhere — the one purge that should also reach
 				// caches of rendered output we don't own. purge_all() itself
@@ -8924,27 +9344,34 @@ class Cache {
 				return $count;
 
 			case 'page':
-				$count = self::purge_pages();
+				$count = self::purge_pages( $complete );
+				self::$last_page_purge_complete = $complete;
 				self::update_stats( array( 'last_purge' => time() ) );
 				Cache_Inventory::invalidate();
 				self::record_partial_purge( 'page', $cause, $count );
-				self::announce_purge( $cause, $count );
+				self::announce_local_purge( $cause, $count );
+				self::$last_page_purge_complete = $complete;
 				return $count;
 
 			case 'assets':
-				return self::purge_assets( $cause );
+				return self::purge_assets_owned( $cause );
 
 			case 'object':
-				if ( ! self::flush_object_cache( true ) ) {
+				// Someone who may not empty every site's cache gets their own
+				// site's, the same as the dashboard Flush. (#1061)
+				if ( ! self::flush_object_cache( self::may_flush_network() ) ) {
 					return 0;
 				}
 				self::record_partial_purge( 'object cache', $cause, null );
 				return 0;
 
 			case 'rest':
-				$count = Rest_Cache::purge();
+				$complete = true;
+				$count = Rest_Cache::purge( $complete );
+				self::$rest_purge_complete = $complete;
 				self::record_partial_purge( 'REST responses', $cause, $count );
-				self::announce_purge( $cause, $count );
+				self::announce_local_purge( $cause, $count );
+				self::$rest_purge_complete = $complete;
 				return $count;
 
 			default:
@@ -9120,50 +9547,62 @@ class Cache {
 	 *
 	 * Scope follows who shares what:
 	 *
-	 *   - Single site: min/ is deleted outright.
+	 *   - Single site: invalidate manifests and rebuild generation; keep outputs.
 	 *   - One site of a network: min/ is shared by every blog, so only this
 	 *     blog's manifests go. Its next render re-reads each source and
 	 *     rebuilds only what changed; no other blog loses a file it links.
 	 *     Outputs nothing links any more are left to Cache_GC.
-	 *   - $network: min/ and every blog's pages, network-wide.
+	 *   - $network: every blog's pages and manifests; shared outputs stay.
 	 *
-	 * Deleting min/ without clearing the pages that link it left every
-	 * cached page pointing at files that no longer exist. WordPress answers
-	 * the missing asset by 301-ing to its pretty-permalink form and serving
-	 * the 404 TEMPLATE as `HTTP 200 text/html`, which the browser accepts as
-	 * a stylesheet and parses to zero rules — no console error, no network
-	 * failure, no 4xx anywhere in devtools. The pages stayed broken for the
-	 * rest of the TTL, and the admin who clicked could not see it: they are
-	 * logged in, so their own requests bypass the page cache. (#244) So the
-	 * pages go too, and when files were actually deleted the edge is told
-	 * through `xspeed_after_purge_all`, or it keeps serving HTML that links
-	 * them.
+	 * Generated files remain available because a cached page or a render in
+	 * flight may still link them. This sweep retires the pages and invalidates
+	 * their asset manifests. The next render checks the source files again;
+	 * Cache_GC handles old unreferenced outputs.
 	 *
 	 * The public `xspeed_after_purge` event carries intent `assets`: rendered
 	 * markup did not change, only asset files did. A listener that keeps
 	 * measurements of rendered pages (selectors, layout) can keep them.
 	 *
 	 * @param string $cause   Who asked.
-	 * @param bool   $network Purge every blog's pages and all of min/.
+	 * @param bool   $network Purge every blog's pages and asset manifests.
+	 * @param bool|null $complete Receives page retirement and asset invalidation completion.
 	 * @return int Page entries removed.
 	 */
-	public static function purge_assets( string $cause, bool $network = false ): int {
+	public static function purge_assets( string $cause, bool $network = false, ?bool &$complete = null ): int {
+		return self::in_forward_operation( static function () use ( $cause, $network, &$complete ) { return self::purge_assets_owned( $cause, $network, $complete ); } );
+	}
+
+	private static function purge_assets_owned( string $cause, bool $network = false, ?bool &$complete = null ): int {
 		$deleted = 0;
 		$rest    = 0;
+		// The boundary comes first, so a render already under way cannot store
+		// its page after the sweep below has passed it.
+		$opened = ! class_exists( '\\XSpeed\\Minifier' ) || Minifier::open_invalidation( $network );
 		if ( $network ) {
-			// purge_local('*') clears min/ itself on a network-wide sweep.
+			// purge_local('*') clears every blog's manifests on a network-wide sweep.
 			$removed = self::purge_local( '*' );
 			$count   = (int) $removed['pages'];
 			$rest    = (int) $removed['rest'];
 			$deleted = (int) $removed['assets'];
+			// The assets purge clears pages too, so it reports their outcome.
+			self::$last_page_purge_complete = ! empty( $removed['complete'] );
+			$complete = self::$last_page_purge_complete;
 		} else {
-			if ( class_exists( '\\XSpeed\\Minifier' ) && is_multisite() ) {
-				Minifier::purge_manifests( Asset_Manifest::blog_id() );
-			} elseif ( class_exists( '\\XSpeed\\Minifier' ) ) {
-				$deleted = Minifier::purge_minified();
+			$count = self::purge_pages( $complete );
+			self::$last_page_purge_complete = $complete;
+			$manifest_complete = true;
+			if ( class_exists( '\\XSpeed\\Minifier' ) ) {
+				if ( is_multisite() ) {
+					// Other blogs share the outputs, but keep their own manifests.
+					Minifier::purge_manifests( Asset_Manifest::blog_id(), $manifest_complete );
+				} else {
+					$deleted = Minifier::purge_minified( $manifest_complete );
+				}
 			}
-			$count = self::purge_pages();
+			$complete = $complete && $manifest_complete;
 		}
+		$complete = $complete && $opened;
+		self::$last_page_purge_complete = self::$last_page_purge_complete && $opened;
 
 		self::update_stats( array( 'last_purge' => time() ) );
 		Cache_Inventory::invalidate();
@@ -9178,7 +9617,7 @@ class Cache {
 		}
 
 		if ( ! $network ) {
-			self::announce_purge( $cause, $count, 'site', 'assets' );
+			self::announce_local_purge( $cause, $count, 'site', 'assets' );
 		} elseif ( function_exists( 'do_action' ) ) {
 			try {
 				self::dispatch_purge_event(
@@ -9199,6 +9638,7 @@ class Cache {
 			}
 		}
 
+		self::$last_page_purge_complete = $complete;
 		return $count + $rest;
 	}
 
@@ -9211,31 +9651,56 @@ class Cache {
 	 *
 	 * @return int Number of page entries removed.
 	 */
-	private static function purge_pages(): int {
-		$count = 0;
+	private static function purge_pages( ?bool &$complete = null ): int {
+		$outer_complete = self::$sweep_complete;
+		$outer_bytes = self::$sweep_bytes;
+		$outer_forward = self::$forward_report;
+		self::$forward_report = null;
+		try {
+			return self::purge_page_files();
+		} finally {
+			self::$forward_report = $outer_forward;
+			$complete = self::$sweep_complete;
+			self::$sweep_complete = $outer_complete;
+			self::$sweep_bytes = $outer_bytes;
+		}
+	}
+
+	private static function purge_page_files(): int {
+		$count                = 0;
+		self::$sweep_complete = true;
 		// Scoped to this site — see purge_all(). (#6)
 		$scope     = self::current_host_dir();
 		$flat_root = XSPEED_CACHE_DIR . '/' . $scope;
-		if ( is_dir( $flat_root ) ) {
+		// glob() returns an empty list for a directory it cannot read, which
+		// would report an unreadable store as empty while its pages stay on disk.
+		// Without search permission the listing works but file_exists() is
+		// false for every entry, so a refused delete would look like a removed page.
+		if ( self::store_unreachable( XSPEED_CACHE_DIR, $flat_root ) ) {
+			self::$sweep_complete = false;
+		} elseif ( is_dir( $flat_root ) ) {
 			foreach ( (array) glob( $flat_root . '/*.html' ) as $f ) {
-				wp_delete_file( $f );
-				++$count;
+				if ( self::sweep_delete( $f ) ) {
+					++$count;
+				}
 			}
 			foreach ( (array) glob( $flat_root . '/*.meta' ) as $m ) {
-				wp_delete_file( $m );
+				self::sweep_delete( $m );
 			}
 			foreach ( (array) glob( $flat_root . '/*.br' ) as $b ) {
-				wp_delete_file( $b );
+				self::sweep_delete( $b );
 			}
 			// `*.br` does not match `*.br.size`; a size record outliving its
 			// body would later be read against a DIFFERENT sibling's bytes.
 			foreach ( (array) glob( $flat_root . '/*.br.size' ) as $b ) {
-				wp_delete_file( $b );
+				self::sweep_delete( $b );
 			}
 		}
 		$static_root = XSPEED_CACHE_STATIC_DIR . '/' . self::current_static_scope();
-		if ( is_dir( $static_root ) ) {
-			$count += self::rmtree_html( $static_root );
+		if ( self::store_unreachable( XSPEED_CACHE_STATIC_DIR, $static_root ) ) {
+			self::$sweep_complete = false;
+		} elseif ( is_dir( $static_root ) ) {
+			$count += self::rmtree_html( $static_root, self::other_blog_static_dirs( $static_root ) );
 		}
 
 		return $count;
@@ -9252,7 +9717,9 @@ class Cache {
 		$event_sequence = self::$purge_event_sequence;
 		$hook           = 'xspeed_purge_type_' . $type;
 		$has_handler    = false !== has_action( $hook );
-		do_action( $hook );
+		// The custom handler owns its affected targets; its calls share this report.
+		$owner = self::$forward_operation_owner; self::$forward_operation_owner = null;
+		try { do_action( $hook ); } finally { self::$forward_operation_owner = $owner; }
 		self::record_partial_purge( $type, $cause, null );
 
 		// Announce, same as the types this class owns. Pro's "Purge Critical
@@ -9280,7 +9747,7 @@ class Cache {
 			&& $event_sequence === self::$purge_event_sequence
 			&& in_array( $scope, array( 'site', 'network' ), true )
 		) {
-			self::announce_purge( $cause, 0, $scope, 'presentation' );
+			self::announce_local_purge( $cause, 0, $scope, 'presentation' );
 		}
 
 		return 0;
@@ -9314,6 +9781,10 @@ class Cache {
 	 * @param string $intent  Reason rendered responses changed.
 	 */
 	public static function announce_purge( string $cause, int $removed, string $scope = 'site', string $intent = 'complete' ): void {
+		self::in_forward_operation( static function () use ( $cause, $removed, $scope, $intent ) { self::announce_local_purge( $cause, $removed, $scope, $intent ); } );
+	}
+
+	private static function announce_local_purge( string $cause, int $removed, string $scope = 'site', string $intent = 'complete' ): void {
 		// Announcing is additive: the local sweep has already happened and
 		// succeeded. Notification must never be able to turn a working purge
 		// into a fatal, so anything the URL helpers do in an unusual context
@@ -9435,16 +9906,157 @@ class Cache {
 	 *
 	 * @param string $file Absolute path inside the cache tree.
 	 */
-	private static function sweep_delete( string $file ): void {
-		$size = @filesize( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- the file may be gone already; see docblock.
-		if ( is_int( $size ) ) {
-			self::$sweep_bytes += $size;
+	private static function sweep_delete( string $file ): bool {
+		if ( ! is_file( $file ) ) { return false; }
+		$complete = Asset_Combiner::patiently( static fn () => Asset_Combiner::with_asset_lock( $file, static fn () => self::sweep_delete_owned( $file ) ) );
+		if ( ! $complete && is_file( $file ) ) { self::$sweep_complete = false; }
+		return $complete;
+	}
+
+	private static function sweep_delete_owned( string $file ): bool {
+		clearstatcache( true, $file );
+		if ( ! is_file( $file ) ) { return false; }
+		if ( self::sidecar_has_body( $file ) ) {
+			return false;
+		}
+		if ( ! Cache_GC::retain_page_assets( $file ) ) {
+			self::$sweep_complete = false;
+			return false;
+		}
+		$size = @filesize( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a concurrent sweep can remove it.
+		wp_delete_file( $file );
+		clearstatcache( true, $file );
+		$removed = ! is_file( $file );
+		if ( file_exists( $file ) ) {
+			self::$sweep_complete = false;
+			return false;
+		}
+		if ( $removed && is_int( $size ) ) { self::$sweep_bytes += $size; }
+		return $removed;
+	}
+
+	/**
+	 * Retire one cached page for a URL purge.
+	 *
+	 * Counted only once the body is gone: a failed safety check or a refused
+	 * delete leaves the page servable, and the purge must say so.
+	 *
+	 * @param string $file Absolute path to the cached HTML.
+	 * @return int 1 removed, 0 already absent, -1 retained.
+	 */
+	private static function retire_url_page( string $file ): int {
+		$outcome = -1;
+		// A closure, not fn: fn would take $outcome by value and drop the answer.
+		Asset_Combiner::patiently( static function () use ( $file, &$outcome ): bool {
+			return Asset_Combiner::with_asset_lock( $file, static function () use ( $file, &$outcome ): bool {
+				clearstatcache( true, $file );
+				if ( ! is_file( $file ) ) { $outcome = 0; return true; }
+				$outcome = self::retire_url_page_owned( $file ) ? 1 : -1;
+				return $outcome > 0;
+			} );
+		} );
+		clearstatcache( true, $file );
+		return -1 === $outcome && ! is_file( $file ) ? 0 : $outcome;
+	}
+
+	private static function retire_url_page_owned( string $file ): bool {
+		if ( ! Cache_GC::retain_page_assets( $file ) ) {
+			return false;
 		}
 		wp_delete_file( $file );
 		clearstatcache( true, $file );
-		if ( file_exists( $file ) ) {
-			self::$sweep_complete = false;
+		return ! file_exists( $file );
+	}
+
+	/**
+	 * Delete one sidecar of a page a URL purge retired.
+	 *
+	 * A sidecar that outlives its body counts as kept, so the purge is not
+	 * reported complete: a deadline left behind would later expire a fresh
+	 * copy of the page early. A sidecar whose body is still there stays, with
+	 * that body already counted as kept.
+	 *
+	 * @param string $sidecar Absolute path to the sidecar.
+	 */
+	private static function retire_url_sidecar( string $sidecar ): void {
+		if ( ! is_file( $sidecar ) || self::sidecar_has_body( $sidecar ) ) {
+			return;
 		}
+		wp_delete_file( $sidecar );
+		clearstatcache( true, $sidecar );
+		if ( file_exists( $sidecar ) ) {
+			++self::$url_kept;
+		}
+	}
+
+	/** Refused HTML retirement must keep its deadline, headers and encodings. */
+	private static function sidecar_has_body( string $file ): bool {
+		if ( basename( $file ) === self::EXPIRES_MARKER ) {
+			$body = dirname( $file ) . '/index.html';
+		} elseif ( '.meta' === substr( $file, -5 ) ) {
+			$body = substr( $file, 0, -5 ) . '.html';
+		} elseif ( '.br.size' === substr( $file, -8 ) ) {
+			$body = substr( $file, 0, -8 );
+		} elseif ( '.br' === substr( $file, -3 ) ) {
+			$body = substr( $file, 0, -3 );
+		} else {
+			return false;
+		}
+		clearstatcache( true, $body );
+		return is_file( $body );
+	}
+
+	/**
+	 * Whether a cache directory exists but cannot be checked.
+	 *
+	 * Without search permission on a folder, or on any folder above it, every
+	 * file test under it reports "absent", so a page that is still on disk
+	 * would look purged or never cached. Walks down from $base, the cache
+	 * root, so a missing folder still reads as absent once its parent can be
+	 * searched. When $base itself cannot be seen, its nearest existing parent
+	 * decides: one that cannot be searched hides the whole store.
+	 *
+	 * @param string $base   Cache root the directory sits under.
+	 * @param string $dir    Directory to check.
+	 * @param bool   $listed Also require that $dir can be listed.
+	 */
+	private static function store_unreachable( string $base, string $dir, bool $listed = true ): bool {
+		$base = rtrim( $base, '/' );
+		$dir  = rtrim( $dir, '/' );
+		if ( 0 !== strpos( $dir . '/', $base . '/' ) ) {
+			return false;
+		}
+		$rest  = trim( substr( $dir, strlen( $base ) ), '/' );
+		$parts = '' === $rest ? array() : explode( '/', $rest );
+		$path  = $base;
+		while ( true ) {
+			clearstatcache( true, $path );
+			if ( ! is_dir( $path ) ) {
+				return $path === $base && self::parent_hides( $base );
+			}
+			if ( ! is_executable( $path ) ) {
+				return true;
+			}
+			if ( array() === $parts ) {
+				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- A failed listing is the signal, not an error to show.
+				return $listed && false === @scandir( $path, SCANDIR_SORT_NONE );
+			}
+			$path .= '/' . array_shift( $parts );
+		}
+	}
+
+	/** Whether the nearest existing folder above $path cannot be searched. */
+	private static function parent_hides( string $path ): bool {
+		$parent = dirname( $path );
+		while ( $parent !== $path ) {
+			clearstatcache( true, $parent );
+			if ( is_dir( $parent ) ) {
+				return ! is_executable( $parent );
+			}
+			$path   = $parent;
+			$parent = dirname( $path );
+		}
+		return false;
 	}
 
 	/** A failed directory read must not look like an empty cache. */
@@ -9457,17 +10069,30 @@ class Cache {
 		return $files;
 	}
 
-	private static function rmtree_html( string $dir ): int {
-		if ( ! is_dir( $dir ) ) {
+	/**
+	 * @param string   $dir  Directory to sweep.
+	 * @param string[] $skip Directories left alone, with everything under them.
+	 */
+	private static function rmtree_html( string $dir, array $skip = array() ): int {
+		if ( ! is_dir( $dir ) || in_array( $dir, $skip, true ) ) {
 			return 0;
 		}
 		$removed = 0;
 		// SCANDIR_SORT_NONE skips alphabetic sort — we're going to walk
 		// the whole tree regardless of order.
 		$entries = @scandir( $dir, SCANDIR_SORT_NONE ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
-		if ( false === $entries ) {
+		// Without search permission no entry can be checked or deleted.
+		if ( false === $entries || ! is_executable( $dir ) ) {
 			self::$sweep_complete = false;
 			return 0;
+		}
+		// Retire bodies before considering any metadata, regardless of directory order.
+		foreach ( $entries as $entry ) {
+			if ( '.html' === substr( $entry, -5 ) && is_file( $dir . '/' . $entry ) ) {
+				if ( self::sweep_delete( $dir . '/' . $entry ) ) {
+					++$removed;
+				}
+			}
 		}
 		foreach ( $entries as $entry ) {
 			if ( '.' === $entry || '..' === $entry ) {
@@ -9475,17 +10100,17 @@ class Cache {
 			}
 			$path = $dir . '/' . $entry;
 			if ( is_dir( $path ) ) {
-				$removed += self::rmtree_html( $path );
+				if ( in_array( $path, $skip, true ) ) {
+					continue;
+				}
+				$removed += self::rmtree_html( $path, $skip );
 				// Best-effort empty-dir cleanup; ignore failures (a
 				// foreign file inside would block rmdir, which is fine).
 				// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Best-effort empty-dir cleanup; WP_Filesystem needs admin credentials we don't have during a normal purge.
 				@rmdir( $path );
 				continue;
 			}
-			if ( substr( $entry, -5 ) === '.html' ) {
-				self::sweep_delete( $path );
-				++$removed;
-			} elseif ( self::EXPIRES_MARKER === $entry ) {
+			if ( self::EXPIRES_MARKER === $entry ) {
 				// store_static()'s deadline for a nonce page. Left behind, it
 				// kept every such folder from being removed, and the failed
 				// rmdir warned once per folder: Query Monitor turned those
@@ -9786,6 +10411,17 @@ class Cache {
 	 * }
 	 */
 	public static function toggle( $enable, bool $consented = true ) {
+		/*
+		 * advanced-cache.php, WP_CACHE and the .htaccess block serve every
+		 * site of a network, so turning the page cache on or off from one
+		 * site's MCP connection changes it for all of them (#1057). Keeping
+		 * an already serving cache on is not a change, and the settings
+		 * re-bake relies on it.
+		 */
+		$network_refused = class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Principal' ) && ! \XSpeed\Modules\Mcp\Mcp_Principal::may_reach_network();
+		if ( $network_refused && ! ( (bool) $enable && self::page_cache_operational() && self::DROPIN_XSPEED === self::dropin_owner() ) ) {
+			return self::blocked_toggle_state( __( 'On a multisite network the page cache files (advanced-cache.php, WP_CACHE and the .htaccess rules) serve every site, so turning the page cache on or off needs a network administrator.', 'xspeed' ) );
+		}
 		Page_Cache_Detector::invalidate();
 		$expected = Page_Cache_Detector::inspect()['revision'];
 		/** Diagnostic seam; changing the expected revision can only force a safe refusal. */
@@ -13614,6 +14250,10 @@ class Cache {
 		}
 		$type = isset( $_GET['type'] ) ? sanitize_key( wp_unslash( $_GET['type'] ) ) : 'all';
 		check_admin_referer( 'xspeed_purge_' . $type );
+		// A site administrator's click acts for their site only. (#1081)
+		if ( class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Principal' ) ) {
+			\XSpeed\Modules\Mcp\Mcp_Principal::signed_in_begin();
+		}
 
 		// Only honour known types; anything else falls back to a full purge.
 		if ( ! array_key_exists( $type, self::purge_types() ) ) {

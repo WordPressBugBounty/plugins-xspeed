@@ -160,8 +160,11 @@ final class Listing_Pages {
 	 * `xspeed_listing_pages_enabled` agrees.
 	 */
 	public static function enabled(): bool {
-		$opts = Settings_Manager::get( 'cache' );
-		if ( empty( $opts['purge_affected_only'] ) ) {
+		$narrow = Settings_Manager::plain_field( 'cache', 'purge_affected_only' );
+		if ( null === $narrow ) {
+			$narrow = ! empty( Settings_Manager::get( 'cache' )['purge_affected_only'] );
+		}
+		if ( ! $narrow ) {
 			return false;
 		}
 		/**
@@ -660,6 +663,12 @@ final class Listing_Pages {
 	 * @param bool       $complete The page rendered in full.
 	 */
 	public static function store( string $url, ?array $summary, bool $complete = true ): void {
+		// Most pages list nothing and never did. Their render has nothing
+		// to add and no record to drop, which a stat per device copy shows
+		// without working out this request's device (#1028).
+		if ( null === $summary && ! self::has_record_for( $url ) ) {
+			return;
+		}
 		$key    = md5( $url . self::device() );
 		$specs  = null === $summary ? array() : $summary['specs'];
 		$record = null === $summary ? null : $summary['record'];
@@ -729,6 +738,20 @@ final class Listing_Pages {
 			$record = null === $record ? $item['list'] : self::merge( array( $record, $item['list'] ) );
 		}
 		return array( array_values( $pending ), $record );
+	}
+
+	/**
+	 * Whether any device copy of the page at $url has a record.
+	 *
+	 * @param string $url Page URL.
+	 */
+	private static function has_record_for( string $url ): bool {
+		foreach ( Cache_Devices::stored_suffixes() as $suffix ) {
+			if ( is_file( self::page_file( md5( $url . $suffix ) ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

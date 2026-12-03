@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { LAYER_Z, useLayer } from './layers';
 
 export interface MenuItem {
   label: string;
@@ -63,6 +64,7 @@ export function Menu({
   }, [open, align]);
 
   /** Close and put focus back on the trigger, so keyboard users stay put. */
+  const isTop = useLayer(open);
   const close = (refocus: boolean) => {
     setOpen(false);
     if (refocus) root.current?.querySelector<HTMLElement>('[aria-haspopup="menu"]')?.focus();
@@ -76,7 +78,7 @@ export function Menu({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close(true);
+      if (e.key === 'Escape' && isTop()) close(true);
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -123,13 +125,16 @@ export function Menu({
             role="menu"
             aria-label={label}
             onKeyDown={onListKey}
+            // A press inside the menu is not a press outside a dialog it
+            // was opened from.
+            onMouseDown={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
               top: pos?.top ?? -9999,
               left: pos?.left,
               right: pos?.right,
               visibility: pos ? 'visible' : 'hidden',
-              zIndex: 60,
+              zIndex: LAYER_Z.floating,
             }}
             className="min-w-[220px] max-w-[calc(100vw-32px)] overflow-hidden rounded-control border border-line bg-paper py-1 shadow-md"
           >

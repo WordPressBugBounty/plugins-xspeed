@@ -11,7 +11,7 @@ import { __ } from '../i18n';
  * round-trip semantics can't fork per panel again (QA B1 round 2).
  *
  * The server never sends the real credential — reads carry a masked hint
- * (`sk-1••••wxyz`). The three states this component must get right:
+ * (`••••••••`, never any character of it). The three states this component must get right:
  *
  * 1. SAVED, UNTOUCHED — the box is EMPTY and the mask is the placeholder.
  *    Seeding the box with the mask is the QA B8 bug: click-and-type APPENDS,
@@ -105,7 +105,7 @@ export function SecretField({
         }
         className={`${
           inputClassName ??
-          'w-56 rounded-control border border-line bg-paper px-2.5 py-1.5 text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-primary'
+          'w-56 rounded-control border border-line bg-paper px-2.5 py-1.5 text-[13px] text-ink'
         }${readOnly ? ' opacity-60 cursor-not-allowed' : ''}`}
         aria-label={label}
       />

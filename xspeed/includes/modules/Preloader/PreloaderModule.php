@@ -27,6 +27,12 @@ final class PreloaderModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'warm_on_publish' => true,
+		'warm_on_comment' => false,
+	);
+
 	public function ui_metadata(): array {
 		return array(
 			'label'        => __( 'Preloader', 'xspeed' ),
@@ -264,7 +270,7 @@ final class PreloaderModule extends Module {
 		// Content warmer — auto-warm a single URL on post publish /
 		// comment so the first visitor after a publish/comment sees a
 		// HIT, not the cold MISS that Cache::purge_all just created.
-		$opts = Settings_Manager::get( self::SLUG );
+		$opts = Settings_Manager::plain_fields( self::SLUG, array_keys( self::PLAIN_FIELDS ) ) ?? Settings_Manager::get( self::SLUG );
 		if ( ! empty( $opts['warm_on_publish'] ) ) {
 			add_action( 'transition_post_status', array( $this, 'on_post_transition' ), 10, 3 );
 		}

@@ -17,6 +17,8 @@ namespace XSpeed\Modules\Mcp;
 
 defined( 'ABSPATH' ) || exit;
 
+use XSpeed\Request_Token;
+
 /**
  * Consent page, single-use codes and their redemption.
  *
@@ -42,6 +44,9 @@ final class Mcp_Hub_Connect {
 	/** Transient prefix; the key is the code's SHA-256, never the code. */
 	private const CODE_KEY = 'xspeed_hubc_';
 
+	/** Option-name prefix of a redeemed code (Request_Token::claim_once()). */
+	private const CODE_CLAIM_PREFIX = 'xspeed_hubcc_';
+
 	/** What the Hub reads before sending anyone here. */
 	public static function connect_info(): array {
 		return array(
@@ -54,13 +59,19 @@ final class Mcp_Hub_Connect {
 	}
 
 	/** A Hub `state`: opaque base64url, long enough to be unguessable. */
+	private const STATE_PATTERN = '/\A[A-Za-z0-9_-]{32,128}\z/';
+
+	/** An S256 challenge: base64url of a SHA-256. */
+	private const CHALLENGE_PATTERN = '/\A[A-Za-z0-9_-]{43}\z/';
+
+	/** A Hub `state`: opaque base64url, long enough to be unguessable. */
 	public static function valid_state( string $state ): bool {
-		return 1 === preg_match( '/^[A-Za-z0-9_-]{32,128}$/', $state );
+		return 1 === preg_match( self::STATE_PATTERN, $state );
 	}
 
 	/** An S256 challenge: base64url of a SHA-256, so exactly 43 characters. */
 	public static function valid_challenge( string $challenge ): bool {
-		return 1 === preg_match( '/^[A-Za-z0-9_-]{43}$/', $challenge );
+		return 1 === preg_match( self::CHALLENGE_PATTERN, $challenge );
 	}
 
 	/** The S256 challenge a verifier answers to (RFC 7636 §4.2). */
@@ -95,17 +106,24 @@ final class Mcp_Hub_Connect {
 	 * @return array{site_url:string,site_token:string,user_id:int}|null
 	 */
 	public static function redeem_code( string $code, string $verifier ): ?array {
-		if ( 1 !== preg_match( '/^[a-f0-9]{64}$/', $code ) ) {
+		if ( 1 !== preg_match( '/\A[a-f0-9]{64}\z/', $code ) ) {
 			return null;
 		}
 		// RFC 7636 §4.1: 43–128 unreserved characters.
-		if ( 1 !== preg_match( '/^[A-Za-z0-9._~-]{43,128}$/', $verifier ) ) {
+		if ( 1 !== preg_match( '/\A[A-Za-z0-9._~-]{43,128}\z/', $verifier ) ) {
 			return null;
 		}
 		$key   = self::CODE_KEY . hash( 'sha256', $code );
 		$entry = get_transient( $key );
-		delete_transient( $key );
 		if ( ! is_array( $entry ) || ! isset( $entry['challenge'], $entry['user_id'], $entry['expires'] ) ) {
+			delete_transient( $key );
+			return null;
+		}
+		// The transient read and delete are two steps, so two redemptions of
+		// one code could both read it. The INSERT claim lets one through.
+		$claimed = \XSpeed\Request_Token::claim_once( self::CODE_CLAIM_PREFIX, $code, 2 * self::CODE_TTL );
+		delete_transient( $key );
+		if ( ! $claimed ) {
 			return null;
 		}
 		if ( (int) $entry['expires'] < time() ) {
@@ -159,14 +177,14 @@ final class Mcp_Hub_Connect {
 
 		$is_post = isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) );
 		// phpcs:disable WordPress.Security.NonceVerification -- GET renders; POST is verified below before anything is acted on.
-		$source    = $is_post ? $_POST : $_GET;
-		$state     = isset( $source['state'] ) ? sanitize_text_field( wp_unslash( $source['state'] ) ) : '';
-		$challenge = isset( $source['code_challenge'] ) ? sanitize_text_field( wp_unslash( $source['code_challenge'] ) ) : '';
-		$method    = isset( $source['code_challenge_method'] ) ? sanitize_text_field( wp_unslash( $source['code_challenge_method'] ) ) : 'S256';
-		$account   = isset( $source['account'] ) ? sanitize_email( wp_unslash( $source['account'] ) ) : '';
+		$source = $is_post ? $_POST : $_GET;
 		// phpcs:enable
+		$args      = self::request_args( $source );
+		$state     = $args['state'];
+		$challenge = $args['code_challenge'];
+		$account   = isset( $source['account'] ) && is_string( $source['account'] ) ? sanitize_email( wp_unslash( $source['account'] ) ) : '';
 
-		if ( ! self::valid_state( $state ) || ! self::valid_challenge( $challenge ) || 'S256' !== $method ) {
+		if ( ! $args['valid'] ) {
 			self::emit_page(
 				__( 'This link is not valid', 'xspeed' ),
 				'<p>' . esc_html__( 'Start again from xSpeed Hub: Add site, then Connect with WordPress.', 'xspeed' ) . '</p>',
@@ -194,6 +212,26 @@ final class Mcp_Hub_Connect {
 		}
 
 		self::emit_consent( $state, $challenge, $account );
+	}
+
+	/**
+	 * The Hub's state and PKCE values, exactly as sent, and whether all three
+	 * are well formed. Nothing is sanitized into shape first: a state in
+	 * `<b>` tags, padded or with a trailing newline is refused, not repaired,
+	 * because the Hub matches it byte for byte (#958 QA round 6).
+	 *
+	 * @param array<string, mixed> $source $_GET or $_POST.
+	 * @return array{state:string,code_challenge:string,valid:bool}
+	 */
+	public static function request_args( array $source ): array {
+		$state     = Request_Token::field( $source, 'state', self::STATE_PATTERN );
+		$challenge = Request_Token::field( $source, 'code_challenge', self::CHALLENGE_PATTERN );
+		$method    = isset( $source['code_challenge_method'] ) ? wp_unslash( $source['code_challenge_method'] ) : 'S256';
+		return array(
+			'state'          => $state,
+			'code_challenge' => $challenge,
+			'valid'          => '' !== $state && '' !== $challenge && 'S256' === $method,
+		);
 	}
 
 	/** The Approve / Deny screen. */

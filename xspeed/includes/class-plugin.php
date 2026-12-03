@@ -24,6 +24,67 @@ class Plugin {
 	/** @var Usage_Tracker|null */
 	private $usage_tracker = null;
 
+	/**
+	 * Callable that drops a script's compiled copy. Replaced by tests only;
+	 * opcache_invalidate() is a PHP internal that cannot be stubbed.
+	 *
+	 * @var callable|null
+	 */
+	private static $opcache_invalidate = null;
+
+	/** Whether this request already dropped the compiled files. */
+	private static $files_dropped = false;
+
+	/**
+	 * The plugin's files were replaced under the code this request runs.
+	 *
+	 * WordPress drops the compiled files after an update only in the PHP
+	 * process that ran it. A WP-CLI rollback has its own opcache, so the web
+	 * server's workers keep the newer compiled code, and it asks for classes
+	 * the older files do not have, until opcache checks the timestamps again
+	 * (R10). This drops every compiled file of the plugin from the web
+	 * server's opcache, so the next request reads the files on disk.
+	 *
+	 * @param bool $verify Act only when the main file on disk names another
+	 *                     version than this code. A missing class alone is
+	 *                     no proof: an add-on may ask for a class a newer
+	 *                     release has.
+	 */
+	public static function files_changed_under_us( bool $verify = true ): void {
+		if ( self::$files_dropped ) {
+			return;
+		}
+		if ( $verify ) {
+			if ( ! defined( 'XSPEED_FILE' ) || ! defined( 'XSPEED_VERSION' ) || ! function_exists( 'get_file_data' ) || ! is_readable( XSPEED_FILE ) ) {
+				return;
+			}
+			$disk = get_file_data( XSPEED_FILE, array( 'version' => 'Version' ) );
+			if ( empty( $disk['version'] ) || XSPEED_VERSION === $disk['version'] ) {
+				return;
+			}
+		}
+		self::$files_dropped = true;
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Names why xSpeed stood down for this request.
+		error_log( '[xspeed] the plugin files changed under the running code; dropping its compiled files' );
+
+		$invalidate = self::$opcache_invalidate;
+		if ( null === $invalidate ) {
+			if ( ! function_exists( 'opcache_invalidate' ) ) {
+				return;
+			}
+			$invalidate = 'opcache_invalidate';
+		}
+		if ( ! defined( 'XSPEED_DIR' ) || ! is_dir( XSPEED_DIR ) ) {
+			return;
+		}
+		$files = new \RecursiveIteratorIterator( new \RecursiveDirectoryIterator( XSPEED_DIR, \FilesystemIterator::SKIP_DOTS ) );
+		foreach ( $files as $file ) {
+			if ( 'php' === $file->getExtension() ) {
+				@call_user_func( $invalidate, $file->getPathname(), true ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- opcache may be disabled or restricted (opcache.restrict_api); nothing to do either way.
+			}
+		}
+	}
+
 	public static function instance() {
 		if ( null === self::$instance ) {
 			self::$instance = new self();
@@ -32,7 +93,24 @@ class Plugin {
 	}
 
 	public function init() {
+		// First, so an update that starts later in this request finds every
+		// class already in memory before the files change. (#1082)
+		//
+		// Upgrade_Guard is in every release since 1.5.0, so when it cannot be
+		// loaded the files on disk are an older release than this code: PHP
+		// workers still run it from opcache after a rollback replaced the
+		// files. Booting on reached the next class the older files lack
+		// (Request_Token, from Device_Check) and every uncached request
+		// failed until opcache read the files again: 105 s with
+		// opcache.revalidate_freq=120 (R10). Nothing of this code can run
+		// safely then, so it boots nothing and has the files compiled again.
+		if ( ! class_exists( Upgrade_Guard::class ) ) {
+			self::files_changed_under_us( false );
+			return;
+		}
+		Upgrade_Guard::boot();
 		Edge_Hold_Health::boot();
+		Option_Rows::boot();
 		// v1 services that are NOT yet wrapped as Modules (Admin, Rest_Api,
 		// Cache, Onboarding) are instantiated directly. Minifier is now
 		// instantiated by MinifyModule::boot(); Gzip is purely static.
@@ -517,7 +595,143 @@ class Plugin {
 	public function fire_module_lifecycle(): void {
 		$this->ensure_modules_registered();
 
+		self::prime_options();
 		Module_Registry::boot_all();
+	}
+
+	/**
+	 * Load the options the modules read while booting, in one query.
+	 *
+	 * A module whose settings were never saved has no row, so each first
+	 * get_option() for it is a query of its own. Without a persistent object
+	 * cache that repeats on every request: 35-57 queries, about 10 ms on a
+	 * shop page. wp_prime_option_caches() loads the rows that exist and
+	 * records the missing ones in notoptions with a single query.
+	 */
+	private static function prime_options(): void {
+		if ( ! function_exists( 'wp_prime_option_caches' ) ) {
+			return;
+		}
+		$names = array(
+			Server::OPT_CACHED_TYPE,
+			'xspeed_overridden_constants',
+		);
+		foreach ( array_keys( Module_Registry::all() ) as $slug ) {
+			$names[] = Settings_Manager::OPTION_PREFIX . $slug;
+		}
+		if ( is_admin() ) {
+			// Read on every admin page, and most have no row: with an empty
+			// object cache each was a query of its own. The other cache
+			// plugins' settings are how the conflict notices spot them.
+			$names = array_merge(
+				$names,
+				array(
+					'xspeed_redirect_to_onboarding',
+					'xspeed_score_schema',
+					'xspeed_oc_sync_last_error',
+					'xspeed_oc_sync_attempts',
+					'xspeed_oc_sync_target',
+					'xspeed_oc_installed',
+					'xspeed_oc_takeover',
+					'xspeed_oc_write_refused',
+					'xspeed_oc_generation_drain',
+					'xspeed_oc_namespace_cleanup',
+					'xspeed_hub_scan_notice',
+					'xspeed_migration_imported',
+					'xspeed_cache_off_notice_dismissed',
+					'xspeed_security_edge_pending',
+					'xspeed_mcp_approvals',
+					'xspeed_device_pages',
+					'xspeed_data_version',
+					'xspeed_stats',
+					'xspeed_hit_buffer',
+					'xspeed_preloader_firewall_block',
+					'wp_rocket_settings',
+					'w3tc_config',
+					'w3tc_master_settings',
+					'litespeed.conf',
+					'litespeed.conf.cache',
+					'litespeed-cache-conf',
+					'WpFastestCache',
+					'swift_performance_options',
+				)
+			);
+		}
+		/**
+		 * Filter the options xSpeed loads in one query before its modules boot.
+		 *
+		 * Add the name of any option an add-on reads on every request.
+		 *
+		 * @since 1.5.0
+		 * @param string[] $names Option names.
+		 */
+		$names = (array) apply_filters( 'xspeed_prime_options', $names );
+		$names = array_values( array_unique( array_filter( $names, 'is_string' ) ) );
+		/*
+		 * Leave out what get_option() already answers without a lookup: the
+		 * autoloaded options, and the ones known not to exist. With a
+		 * persistent object cache wp_prime_option_caches() fetches every
+		 * name it is given from the cache first and only then drops these,
+		 * so on a warm page most of that fetch was for nothing (#1028). It
+		 * reads the same two entries itself.
+		 */
+		$alloptions = function_exists( 'wp_load_alloptions' ) ? wp_load_alloptions() : array();
+		// A cache can hand back something other than an array here, such as
+		// a value another Memcached client stored in its own format. Core
+		// copes with that; the typed calls below did not, and every request
+		// failed.
+		if ( ! is_array( $alloptions ) ) {
+			$alloptions = array();
+		}
+		$notoptions = wp_cache_get( 'notoptions', 'options' );
+		$names      = array_values(
+			array_filter(
+				$names,
+				static function ( string $name ) use ( $alloptions, $notoptions ): bool {
+					return ! isset( $alloptions[ $name ] ) && ! ( is_array( $notoptions ) && isset( $notoptions[ $name ] ) );
+				}
+			)
+		);
+		/*
+		 * On a site whose rows of ours are all autoloaded, one of them that
+		 * alloptions lacks has no row, so it needs no lookup (#1028). Admin
+		 * pages still look them up, which is also how a row someone else
+		 * stored without autoload is found and converted.
+		 */
+		// See init(): absent during a rollback, the rows are then fetched as before.
+		$converted = class_exists( Option_Rows::class ) && Option_Rows::converted( $alloptions );
+		$owned     = array();
+		if ( $converted ) {
+			foreach ( $names as $i => $name ) {
+				// A row the marker lists exists though alloptions lacks it:
+				// its autoload was turned off since. Read it (N8).
+				if ( Option_Rows::owns( $name ) && ! Option_Rows::listed( $name, $alloptions ) ) {
+					$owned[] = $name;
+					if ( ! is_admin() ) {
+						unset( $names[ $i ] );
+					}
+				}
+			}
+			$names = array_values( $names );
+		}
+		if ( ! empty( $names ) ) {
+			wp_prime_option_caches( $names );
+		}
+		if ( ! $converted || empty( $owned ) ) {
+			return;
+		}
+		if ( ! is_admin() ) {
+			Option_Rows::mark_absent( $owned );
+			return;
+		}
+		$notoptions = wp_cache_get( 'notoptions', 'options' );
+		$found      = array();
+		foreach ( $owned as $name ) {
+			if ( ! ( is_array( $notoptions ) && isset( $notoptions[ $name ] ) ) ) {
+				$found[] = $name;
+			}
+		}
+		Option_Rows::autoload( $found );
 	}
 
 	/**
@@ -581,67 +795,83 @@ class Plugin {
 	}
 
 	/**
-	 * Register the Free Modules shipped in this plugin. Add new module
-	 * registrations here. Pro plugin hooks the same action separately.
+	 * The Free modules, in the order they register. Add new modules here.
+	 *
+	 * xspeed.php checks that each class can be loaded before the plugin
+	 * boots, from this same list. It used to find the list by reading this
+	 * file and matching its `new` calls on every request (#1028).
 	 */
-	public function register_free_modules(): void {
-		Module_Registry::register( new \XSpeed\Modules\Cache\CacheModule() );
-		Module_Registry::register( new \XSpeed\Modules\Health\HealthModule() );
+	public const FREE_MODULES = array(
+		\XSpeed\Modules\Cache\CacheModule::class,
+		\XSpeed\Modules\Health\HealthModule::class,
 		// Settings — owns no settings itself; it's the CLI/MCP surface over
 		// Settings_Manager. Registering it is what makes `xspeed settings`
 		// exist, which is what keeps the curated get_settings/update_settings
 		// tools in the MCP catalog. (#149/#153)
-		Module_Registry::register( new \XSpeed\Modules\Settings\SettingsModule() );
+		\XSpeed\Modules\Settings\SettingsModule::class,
 		// External performance scores (PSI / GTmetrix) — Free, off by
 		// default. Rendered inside the Health host page's PageSpeed tab, so
 		// it has no sidebar row of its own.
-		Module_Registry::register( new \XSpeed\Modules\Score\ScoreModule() );
-		Module_Registry::register( new \XSpeed\Modules\Preloader\PreloaderModule() );
-		Module_Registry::register( new \XSpeed\Modules\Heartbeat\HeartbeatModule() );
-		Module_Registry::register( new \XSpeed\Modules\Minify\MinifyModule() );
-		Module_Registry::register( new \XSpeed\Modules\Gzip\GzipModule() );
-		Module_Registry::register( new \XSpeed\Modules\Lazy\LazyModule() );
-		Module_Registry::register( new \XSpeed\Modules\Bloat\BloatModule() );
-		Module_Registry::register( new \XSpeed\Modules\Database\DatabaseModule() );
-		Module_Registry::register( new \XSpeed\Modules\Cdn\CdnModule() );
-		Module_Registry::register( new \XSpeed\Modules\Cloudflare\CloudflareModule() );
-		Module_Registry::register( new \XSpeed\Modules\ObjectCache\ObjectCacheModule() );
-		Module_Registry::register( new \XSpeed\Modules\BrowserCache\BrowserCacheModule() );
+		\XSpeed\Modules\Score\ScoreModule::class,
+		\XSpeed\Modules\Preloader\PreloaderModule::class,
+		\XSpeed\Modules\Heartbeat\HeartbeatModule::class,
+		\XSpeed\Modules\Minify\MinifyModule::class,
+		\XSpeed\Modules\Gzip\GzipModule::class,
+		\XSpeed\Modules\Lazy\LazyModule::class,
+		\XSpeed\Modules\Bloat\BloatModule::class,
+		\XSpeed\Modules\Database\DatabaseModule::class,
+		\XSpeed\Modules\Cdn\CdnModule::class,
+		\XSpeed\Modules\Cloudflare\CloudflareModule::class,
+		\XSpeed\Modules\ObjectCache\ObjectCacheModule::class,
+		\XSpeed\Modules\BrowserCache\BrowserCacheModule::class,
 		// Advanced Cache — a Free container row that gathers the Pro
 		// cache-coverage features (404 / search / feed / REST / rules /
 		// maintenance) into one sidebar sub-item (FBS-83633).
-		Module_Registry::register( new \XSpeed\Modules\CacheCoverage\CacheCoverageModule() );
-		Module_Registry::register( new \XSpeed\Modules\Fonts\FontsModule() );
-		Module_Registry::register( new \XSpeed\Modules\LocalAnalytics\LocalAnalyticsModule() );
-		Module_Registry::register( new \XSpeed\Modules\TurboRender\TurboRenderModule() );
-		Module_Registry::register( new \XSpeed\Modules\ResourceHints\ResourceHintsModule() );
-		Module_Registry::register( new \XSpeed\Modules\ThirdPartyAssets\ThirdPartyAssetsModule() );
+		\XSpeed\Modules\CacheCoverage\CacheCoverageModule::class,
+		\XSpeed\Modules\Fonts\FontsModule::class,
+		\XSpeed\Modules\LocalAnalytics\LocalAnalyticsModule::class,
+		\XSpeed\Modules\TurboRender\TurboRenderModule::class,
+		\XSpeed\Modules\ResourceHints\ResourceHintsModule::class,
+		\XSpeed\Modules\ThirdPartyAssets\ThirdPartyAssetsModule::class,
 		// AI Privacy (GDPR off-switch) ships in Free even though every AI
 		// *feature* is Pro — privacy is a right, not a paid tier. FEATURES.md
 		// §AI row 6 mandates it. Without this registration the module was dead
 		// code: no REST/settings surface, the promised off-switch unreachable
 		// (FBS-83633 Bug 1). It carries its own cli_commands() so it satisfies
 		// the CLI/MCP coverage guard once registered.
-		Module_Registry::register( new \XSpeed\Modules\AIPrivacy\AIPrivacyModule() );
+		\XSpeed\Modules\AIPrivacy\AIPrivacyModule::class,
 		// Migration moved Pro → Free: it's an acquisition/onboarding feature
 		// (detect a competing caching plugin, import its settings, switch over),
 		// so it must work without a Pro license. Agency-scale extras (profiles,
 		// bulk multisite, host presets) remain Pro.
-		Module_Registry::register( new \XSpeed\Modules\Migration\MigrationModule() );
+		\XSpeed\Modules\Migration\MigrationModule::class,
 		// Help & Support moved Pro → Free: a ticket link + read-only system
 		// snapshot is onboarding/diagnostics, not a paid value-add, so every
 		// user gets it. The snapshot degrades gracefully without Pro (Pro
 		// version/license fields fall back to defaults via defined()/get_option).
-		Module_Registry::register( new \XSpeed\Modules\Support\SupportModule() );
+		\XSpeed\Modules\Support\SupportModule::class,
 		// The dashboard control for usage-analytics consent. Consent used to
 		// be collectable only in the wizard and withdrawable nowhere, while
 		// the wizard and readme both promised a dashboard switch. (#437)
-		Module_Registry::register( new \XSpeed\Modules\Privacy\PrivacyModule() );
+		\XSpeed\Modules\Privacy\PrivacyModule::class,
+		// `xspeed plugins`: install and manage other plugins for the connected
+		// service. No settings and no panel; remote installs need a grant.
+		\XSpeed\Modules\Plugins\PluginsModule::class,
 		// MCP remote control (AI assistants) — Free. The plugin serves the
 		// MCP protocol at the site's own /xspeed/mcp URL; the only gate is
 		// the per-site connection token an admin mints via Connect. No
 		// license, no hosted infra. See IMPLEMENTATION.md §17.
-		Module_Registry::register( new \XSpeed\Modules\Mcp\McpModule() );
+		\XSpeed\Modules\Mcp\McpModule::class,
+	);
+
+	/**
+	 * Register the Free Modules shipped in this plugin (FREE_MODULES). Pro
+	 * plugin hooks the same action separately.
+	 */
+	public function register_free_modules(): void {
+		foreach ( self::FREE_MODULES as $class ) {
+			Module_Registry::register( new $class() );
+		}
 	}
 
 	/**
@@ -869,6 +1099,11 @@ class Plugin {
 			Minifier::purge_minified();
 		}
 		Gzip::apply( false );
+
+		// Before the modules shut down, while the site token and the Hub
+		// attachment are still readable. Core's silent deactivation during
+		// an update never fires this hook, so an update sends nothing.
+		Modules\Mcp\Mcp_Hub::post_deactivated();
 
 		Module_Registry::deactivate_all();
 

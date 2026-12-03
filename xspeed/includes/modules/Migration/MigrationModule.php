@@ -580,6 +580,13 @@ final class MigrationModule extends Module {
 			wp_send_json_error( array( 'message' => __( 'You do not have permission to migrate settings.', 'xspeed' ) ), 403 );
 		}
 		check_ajax_referer( 'xspeed_migrate_now', 'nonce' );
+		// An import can turn on the page cache and the object cache, which
+		// every site of a network shares, so the network gates must see
+		// this user: before, a site administrator's click here installed
+		// both for the whole network. (#1081)
+		if ( class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Principal' ) ) {
+			\XSpeed\Modules\Mcp\Mcp_Principal::signed_in_begin();
+		}
 
 		$source = isset( $_POST['source'] ) ? sanitize_key( wp_unslash( $_POST['source'] ) ) : '';
 		if ( '' === $source ) {
@@ -920,7 +927,7 @@ final class MigrationModule extends Module {
 		// presented as an exact import. (#224 F2)
 		return rest_ensure_response(
 			array(
-				'patch' => $full['patch'],
+				'patch' => Migration::public_patch( $full['patch'] ),
 				'notes' => $full['notes'],
 			)
 		);
@@ -1406,6 +1413,9 @@ final class MigrationModule extends Module {
 			array(
 				'name'      => 'xspeed migrate',
 				'risk'      => array( '' => 'read', 'status' => 'read', 'preview' => 'read', 'apply' => 'destructive' ),
+				// `apply --deactivate-source` switches another plugin off, so
+				// on multisite an MCP call acts for someone allowed to.
+				'capabilities' => array( self::class, 'cli_capabilities' ),
 				'callback'  => array( $this, 'cli_handler' ),
 				'shortdesc' => 'Import settings from another caching plugin.',
 				'ai_hint'   => 'Import settings from another caching plugin (WP Rocket, W3 Total Cache, LiteSpeed, WP Super Cache). Use when a site is switching to xSpeed and the user does not want to reconfigure by hand.',
@@ -1432,6 +1442,46 @@ final class MigrationModule extends Module {
 		);
 	}
 
+	/**
+	 * What an MCP `migrate apply --deactivate-source` needs on multisite from
+	 * the person it acts for: `activate_plugins`, and `manage_network_plugins`
+	 * when the source is network-active (can_deactivate()'s rule for the
+	 * dashboard). Nothing otherwise.
+	 *
+	 * @param string               $action     The action.
+	 * @param array<int, string>   $positional Positionals after it.
+	 * @param array<string, mixed> $options    Named options.
+	 * @return string[]
+	 */
+	public static function cli_capabilities( string $action, array $positional = array(), array $options = array() ): array {
+		unset( $positional );
+		$off = ! empty( $options['deactivate-source'] ) || ! empty( $options['deactivate_source'] );
+		if ( 'apply' !== $action || ! $off || ! is_multisite() ) {
+			return array();
+		}
+		$file = Migration::plugin_file( is_scalar( $options['source'] ?? null ) ? (string) $options['source'] : '' );
+		if ( '' !== $file && function_exists( 'is_plugin_active_for_network' ) && is_plugin_active_for_network( $file ) ) {
+			return array( 'activate_plugins', 'manage_network_plugins' );
+		}
+		return array( 'activate_plugins' );
+	}
+
+	/**
+	 * Whether the CLI path may deactivate the source: always on the server's
+	 * WP-CLI, and in an MCP call only when its principal holds
+	 * cli_capabilities() (Mcp_Principal). The dispatcher checks this first;
+	 * this is the second check, where the plugin is switched off.
+	 *
+	 * @param string $source Source id.
+	 */
+	private static function mcp_may_deactivate( string $source ): bool {
+		if ( ! class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Tools' ) || ! \XSpeed\Modules\Mcp\Mcp_Tools::in_dispatch() ) {
+			return true;
+		}
+		$caps = self::cli_capabilities( 'apply', array(), array( 'deactivate-source' => true, 'source' => $source ) );
+		return \XSpeed\Modules\Mcp\Mcp_Principal::can( $caps );
+	}
+
 	public function cli_handler( array $args, array $assoc ): void {
 		$action = $args[0] ?? 'status';
 		switch ( $action ) {
@@ -1446,7 +1496,7 @@ final class MigrationModule extends Module {
 				if ( null === $p ) {
 					\WP_CLI::error( 'Source not detected or unknown: ' . $src );
 				}
-				\WP_CLI::log( wp_json_encode( $p, JSON_PRETTY_PRINT ) );
+				\WP_CLI::log( wp_json_encode( Migration::public_patch( $p ), JSON_PRETTY_PRINT ) );
 				return;
 			case 'apply':
 				$src = (string) ( $assoc['source'] ?? '' );
@@ -1495,10 +1545,10 @@ final class MigrationModule extends Module {
 				 * That is the failure mode the troubleshooting docs describe
 				 * as breaking caching for both plugins. (#189)
 				 *
-				 * No capability check here: a WP-CLI caller is root by
-				 * definition and there is no current user to test. The gate
-				 * that matters is on the REST route, which is the one a
-				 * browser can reach.
+				 * A WP-CLI caller is root by definition and there is no
+				 * current user to test. An MCP call reaches this path too, and
+				 * on multisite it acts for a person who may not switch the
+				 * plugin off, so mcp_may_deactivate() asks about them.
 				 */
 				// `applied`, not `ok` — see rest_apply() for why ok:false is a
 				// normal outcome of a successful re-import.
@@ -1520,7 +1570,9 @@ final class MigrationModule extends Module {
 				$still_on = '' !== $file && is_plugin_active( $file );
 
 				$handed_over = false;
-				if ( $want_off && $imported_something && $still_on ) {
+				if ( $want_off && $imported_something && $still_on && ! self::mcp_may_deactivate( $src ) ) {
+					\WP_CLI::warning( sprintf( 'Left %s active: on this network, switching it off needs an administrator allowed to deactivate it.', $src ) );
+				} elseif ( $want_off && $imported_something && $still_on ) {
 					if ( $this->deactivate_source( $src ) ) {
 						\WP_CLI::log( sprintf( 'Deactivated %s.', $src ) );
 						$still_on = false;

@@ -2,6 +2,74 @@
 
 The three most recent releases are listed in readme.txt. Everything since 1.0.0 is below.
 
+= [1.5.0] – 2026-11-30 =
+
+**Manage plugins and licences on your sites from xSpeed Hub, and a faster, safer object cache with TLS, replicas, Sentinel, Cluster and a one-click switch from Object Cache Pro.**
+
+Object Cache:
+- New: Connects to Redis over TLS, with client certificates when the server asks for them.
+- New: Connects to a primary with replicas, to Sentinel or to Cluster. Reads can go to a replica, and on Cluster all of a site's keys stay on one node.
+- New: Switching from Object Cache Pro on the same Redis server takes one click. It backs up the old drop-in, warms the cache, and offers to clear the old keys afterwards, including under a shared prefix. Restoring is all or nothing.
+- New: Site Health checks, a dashboard widget, a Query Monitor panel and a flush log show what the object cache is doing and who cleared it.
+- New: Add-ons can extend the object cache drop-in, tune replica reads and failover, and add their own card to the Object Cache page.
+- Improved: The Object Cache page has one status card with every action. Connection settings open in a side panel and are saved only after the connection test passes. Rarely needed options are folded under More options.
+- Improved: On a single server without TLS, Test connection uses the Redis client the site chose. A failed connection names the reason, and the server for most failures.
+- Improved: Purge All says whose object cache it left alone.
+- Improved: The plugin remembers who owns object-cache.php, so admin pages no longer read the whole file on every load.
+- Improved: Visitor pages do less work. Settings labels are no longer translated on the front end, migrations and checks run only when something changed, and xSpeed's own options load with WordPress's options, so uncached pages make far fewer database queries and cached pages make none.
+- Fixed: A Redis server that stops answering no longer holds pages up. A page waits at most one read timeout, then pages skip Redis until it answers again.
+- Fixed: Writes that Redis refuses, for example when it is full or read-only, are reported instead of being treated as saved.
+- Fixed: Values written while Redis was not answering are retired once it answers again, and a flush that times out leaves its retry marker in place.
+- Fixed: Values keep their type when read back, `incr` and `decr` follow WordPress core, and the CLI refuses a value it would have to round.
+- Fixed: A value Memcached refuses for its size is kept for the rest of the page.
+- Fixed: On Memcached, a server that stops answering holds a page for at most one read timeout instead of up to a minute or more, a late reply is never read as another key's value, transients that last over 30 days are kept, and long keys or keys with spaces are cached.
+- Fixed: On multisite, a purge clears only that site's object cache.
+- Fixed: xSpeed never flushes another plugin's object cache, and never saves W3 Total Cache's or LiteSpeed's settings during a switch.
+- Fixed: An enable or switch that xSpeed refuses saves nothing, and always names the reason and the plugin that owns the drop-in.
+- Fixed: Disabling the object cache keeps every Redis setting your host put in wp-config.php.
+- Fixed: On hosts with a read-only wp-config.php, the saved settings are used.
+- Fixed: `wp xspeed objcache status` no longer says the cache is storing nothing when it is not connected.
+- Fixed: While the object cache is on, a connection change saved through the REST API, WP-CLI or MCP is tested first and refused with the reason when it fails, instead of saving a server the site cannot reach.
+- Fixed: The settings xSpeed wrote to wp-config.php follow a new save, so Enable no longer connects to the old port.
+- Fixed: Disabling the object cache also removes the salt and other lines xSpeed wrote to wp-config.php.
+- Fixed: The object cache key prefix is used as typed instead of HTML-escaped.
+- Fixed: Saved secrets show only as set or not set, never partly.
+- Fixed: The wp-config.php snippet shows a placeholder instead of the saved Redis password in the dashboard, WP-CLI, the REST API and MCP. Import previews no longer show another plugin's Redis password either.
+- Fixed: Test connection and Save refuse a hidden password when the server changes, so the saved password is never sent to a different server. On multisite only a network admin can change the network's object cache connection.
+
+Caching:
+- Improved: The Cache page orders its cards by family and shows On, Off or Locked on its cards. The "on" count includes add-on cards.
+- Improved: Module settings load in one query, and admin pages load the options they need up front.
+- Fixed: A purge says when it could not remove a page or its files, instead of reporting the cache as cleared, and `wp xspeed cache purge-url` ends with an error when a cached copy was kept.
+- Fixed: A cache folder that cannot be listed is reported as not cleared, not as empty.
+- Fixed: A page built just before a CSS/JS purge is no longer cached with links to files the purge removed.
+- Fixed: CSS and JS files that edge-cached pages still link to are kept until those pages expire, and failed bundle repairs are retried.
+- Fixed: On a subdirectory multisite network, purging the main site no longer touches the subsites' cache.
+
+Images & Resource Hints:
+- New: When an add-on supplies measured image loading, the main image's preload and each image's lazy loading follow the measurement.
+
+AI / MCP:
+- New: `wp xspeed plugins` installs, activates, deactivates, updates and removes plugins, also over MCP. Installs come from wordpress.org, or from the WPDeveloper store with a checksum. A remote install or update needs a one-time approval signed by xSpeed Hub; activate, deactivate and remove need that or the owner's approval in wp-admin. Changes run one at a time, and an activation or update that stops the homepage or REST API from answering is switched off again.
+- New: A site gets the key that checks Hub approvals when it connects. A site connected earlier asks the Hub for plugin management by itself, with nothing added to wp-admin, and the Hub owner approves it there. Upgrade permission in the Hub still works too.
+- New: `wp xspeed licences` lists, activates and deactivates the licences of plugins on the site that use the WPDeveloper licensing library 2.4 or later, and `licences set-key` stores a key the Hub already activated.
+- New: Almost every WP-CLI action now has its own MCP tool, so xSpeed Hub can reach them, including object cache settings, the flush log, cache listings and preloader settings.
+- New: Switching from another object cache plugin, and back, also works over MCP and from xSpeed Hub. On multisite, `flush_object_cache` can flush just the site it was called on.
+- Improved: The Hub gets a short notice when xSpeed Cache is deactivated, so it no longer reports the site as down.
+- Fixed: A site admin no longer sees a network admin's connection token, and Rotate gives them one of their own.
+- Fixed: An altered sign-in or connect link is refused, not cleaned up into a valid one.
+- Fixed: A Hub account email that WordPress changed on an older connect is repaired automatically.
+- Fixed: On multisite, only a network admin can flush every site's object cache, turn the object cache or page cache on or off, or change settings that apply to the whole network, from wp-admin, MCP or xSpeed Hub. A site admin's Flush clears only their own site, and the Object Cache card shows as managed by the network admin.
+- Fixed: On multisite, Optimize database touches only the site's own tables: a subsite no longer reaches other sites' tables whose prefix starts the same way, and a main-site admin no longer optimizes the whole network.
+
+Dashboard & Admin UX:
+- New: The Overview has a setup walkthrough video with chapters, also linked from the footer. YouTube loads only when you press play, and hiding help links in white-label hides it.
+- Fixed: Opening a dialog no longer shifts the dashboard down by the height of the admin bar.
+- Fixed: On narrow screens, a setting's control wraps under its label.
+- Fixed: A setting changed just before leaving the screen is saved, a save the server refuses shows the stored value again with its reason, and a number outside its range says which numbers are allowed.
+- Fixed: On tablets and phones the top bar keeps every button inside it, and the navigation drawer keeps keyboard focus inside while it is open.
+- Fixed: A Copy button with nothing to copy is disabled and no longer says Copied.
+
 = [1.4.10] – 2026-11-22 =
 
 **Header dropdowns work again with Turbo Render, and AI assistants can connect when REST is limited to logged-in users.**

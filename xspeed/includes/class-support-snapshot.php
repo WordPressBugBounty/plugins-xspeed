@@ -91,17 +91,13 @@ final class Support_Snapshot {
 	}
 
 	/**
-	 * Show the first 4 + last 4 of the license key with ••• in the
-	 * middle — never log the full key, even in support dumps the
-	 * user copies to ticket systems.
+	 * Whether a license key is saved: "set" or "none". No character of the
+	 * key goes into a snapshot the user pastes into a ticket system. (#1024)
 	 */
 	private static function masked_license_key(): string {
 		$status = get_option( 'xspeed_module_pro_status', array() );
 		$key    = is_array( $status ) ? (string) ( $status['license_key'] ?? '' ) : '';
-		if ( strlen( $key ) <= 8 ) {
-			return '' === $key ? 'none' : str_repeat( '•', strlen( $key ) );
-		}
-		return substr( $key, 0, 4 ) . '••••' . substr( $key, -4 );
+		return '' === $key ? 'none' : 'set';
 	}
 
 	private static function mysql_version(): string {

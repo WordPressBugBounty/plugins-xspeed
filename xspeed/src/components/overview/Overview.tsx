@@ -7,6 +7,9 @@ import { SpeedTestCard } from '../score/SpeedTestCard';
 import { FeatureMap } from './FeatureMap';
 import { ActivityStrip } from './ActivityStrip';
 import { OverviewFooter } from './OverviewFooter';
+import { WalkthroughPlayer, WalkthroughVideo } from './WalkthroughVideo';
+import { useState } from 'react';
+import { useBranding } from '../../hooks/useBranding';
 import type { Settings, Stats, RewriteProbe, ModuleDescriptor } from '../../types';
 
 /**
@@ -35,6 +38,12 @@ export function Overview({
   onNavigate: (slug: string) => void;
   showToast: (msg: string) => void;
 }) {
+  // One player for the card and the footer link, so either opens the same
+  // dialog. Null means closed; a number is the start time in seconds.
+  const [videoStart, setVideoStart] = useState<number | null>(null);
+  // White-label "hide help links" hides the walkthrough with the Docs link.
+  const showVideo = !useBranding().hide_help_links;
+
   return (
     <div className="space-y-6">
       {/* Zone 1 — hero: cache status + optional Hub connect. Purge/Preload are
@@ -72,9 +81,14 @@ export function Overview({
       {/* Zone 4 — curated feature map, grouped like the sidebar. */}
       <FeatureMap modules={modules} onNavigate={onNavigate} />
 
+      {/* Zone 4b — the setup walkthrough (#962). Always shown, with no dismiss,
+          except under white-label "hide help links". */}
+      {showVideo && <WalkthroughVideo onPlay={setVideoStart} />}
+
       {/* Zone 5 — recent activity + docs/support. */}
       <ActivityStrip />
-      <OverviewFooter />
+      <OverviewFooter onWatchGuide={showVideo ? () => setVideoStart(0) : undefined} />
+      {showVideo && <WalkthroughPlayer start={videoStart} onClose={() => setVideoStart(null)} />}
     </div>
   );
 }

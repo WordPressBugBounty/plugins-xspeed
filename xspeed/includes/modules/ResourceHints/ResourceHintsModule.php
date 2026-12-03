@@ -50,7 +50,12 @@ final class ResourceHintsModule extends Module {
 
 	public const SLUG    = 'resource-hints';
 	public const TIER    = self::TIER_FREE;
-	public const VERSION = '1.3.0';
+	public const VERSION = '1.4.0';
+
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'enabled' => true,
+	);
 
 	/** Guards the cache-off buffer so it processes exactly once per request. */
 	private static $buffering = false;
@@ -92,6 +97,13 @@ final class ResourceHintsModule extends Module {
 				'label'       => __( 'Preload the main image', 'xspeed' ),
 				'description' => __( 'Finds the largest image at the top of the page and tells the browser to fetch it first. This usually gives the biggest LCP gain.', 'xspeed' ),
 				'dependsOn'   => array( 'field' => 'enabled' ),
+			),
+			'lcp_measured_loading' => array(
+				'type'        => 'bool',
+				'default'     => false,
+				'label'       => __( 'Use the measured main image', 'xspeed' ),
+				'description' => __( 'When an add-on has measured which image a browser painted as the main image, preload that image instead of guessing, and load it straight away. Only that image changes; other images keep their lazy loading. With Separate mobile cache on, phones and desktops each get their own measured image. A main image chosen for the page wins. Does nothing without measurements.', 'xspeed' ),
+				'dependsOn'   => array( 'field' => 'lcp_preload' ),
 			),
 			'lcp_rank_by_size' => array(
 				'type'        => 'bool',
@@ -192,6 +204,9 @@ final class ResourceHintsModule extends Module {
 			return;
 		}
 
+		if ( $this->plain_fields_empty( array( 'enabled' ) ) ) {
+			return;
+		}
 		$opts = $this->get_settings();
 		if ( empty( $opts['enabled'] ) ) {
 			return;
@@ -276,12 +291,43 @@ final class ResourceHintsModule extends Module {
 			if ( is_array( $lazy ) && ! empty( $lazy['lazy_images'] ) && ! empty( $lazy['excluded_images'] ) && is_array( $lazy['excluded_images'] ) ) {
 				$opts['eager_excluded_images'] = array_values( array_filter( array_map( 'strval', $lazy['excluded_images'] ) ) );
 			}
+			// Measured loading may make another device's hero lazy again,
+			// and only while the Lazy module lazy-loads images. (#822)
+			$opts['lazy_images'] = is_array( $lazy ) && ! empty( $lazy['lazy_images'] );
 		}
 		$opts['page_url'] = self::current_page_url();
 		if ( is_array( $this->lcp_choice ) ) {
 			$opts['lcp_choice'] = $this->lcp_choice;
 		}
+		if ( ! empty( $opts['lcp_measured_loading'] ) && ! empty( $opts['lcp_preload'] ) ) {
+			$opts['device'] = $this->cache_device();
+		}
 		return $opts;
+	}
+
+	/**
+	 * The device copy of the page cache this render is stored in: 'mobile',
+	 * 'tablet' or 'desktop' while Separate mobile cache is on, else ''.
+	 *
+	 * With one copy for every device the request's device is never read:
+	 * a page built for the phone that asked first would be served to
+	 * desktops too. (#822)
+	 */
+	private function cache_device(): string {
+		if ( ! $this->cache_enabled() || ! class_exists( '\XSpeed\Cache' ) ) {
+			return '';
+		}
+		$devices = \XSpeed\Cache::device_list();
+		if ( empty( $devices ) ) {
+			return '';
+		}
+		$suffix = \XSpeed\Cache::device_suffix();
+		foreach ( $devices as $device ) {
+			if ( \XSpeed\Cache_Devices::suffix( $device ) === $suffix ) {
+				return $device;
+			}
+		}
+		return '';
 	}
 
 	/**
@@ -307,6 +353,11 @@ final class ResourceHintsModule extends Module {
 			},
 			'1.3.0' => static function ( array $stored ): array {
 				return $stored + array( 'lcp_rank_by_size' => false );
+			},
+			// Measured loading hints (#822). A later step than 1.3.0, so a site
+			// already at 1.3.0 gets the key too.
+			'1.4.0' => static function ( array $stored ): array {
+				return $stored + array( 'lcp_measured_loading' => false );
 			},
 		);
 	}
@@ -337,6 +388,7 @@ final class ResourceHintsModule extends Module {
 		$port   = isset( $home['port'] ) ? ':' . $home['port'] : '';
 		return '' === $host ? '' : $scheme . '://' . $host . $port . $uri;
 	}
+
 	public function cli_commands(): array {
 		return array(
 			array(
@@ -383,6 +435,7 @@ final class ResourceHintsModule extends Module {
 		\WP_CLI::log( sprintf( '%-20s %s', 'enabled', ! empty( $opts['enabled'] ) ? 'on' : 'off' ) );
 		\WP_CLI::log( sprintf( '%-20s %s', 'lcp_preload', ! empty( $opts['lcp_preload'] ) ? 'on' : 'off' ) );
 		\WP_CLI::log( sprintf( '%-20s %s', 'lcp_rank_by_size', ! empty( $opts['lcp_rank_by_size'] ) ? 'on' : 'off' ) );
+		\WP_CLI::log( sprintf( '%-20s %s', 'lcp_measured_loading', ! empty( $opts['lcp_measured_loading'] ) ? 'on' : 'off' ) );
 		\WP_CLI::log( sprintf( '%-20s %d', 'lcp_image_count', (int) ( $opts['lcp_image_count'] ?? 1 ) ) );
 		\WP_CLI::log( sprintf( '%-20s %d pattern(s)', 'lcp_exclusions', count( (array) ( $opts['lcp_exclusions'] ?? array() ) ) ) );
 		\WP_CLI::log( sprintf( '%-20s %d rule(s)', 'lcp_rules', count( Lcp_Choice::parse_rules( $opts['lcp_rules'] ?? array() ) ) ) );

@@ -40,6 +40,7 @@ namespace XSpeed\Modules\Mcp;
 use XSpeed\Activity_Log;
 use XSpeed\Module;
 use XSpeed\Onboarding;
+use XSpeed\Request_Token;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -199,7 +200,20 @@ class McpModule extends Module {
 	 * @return string[]
 	 */
 	public function preserved_keys(): array {
-		return array( 'site_token', 'connection_token', 'connected', 'connected_at', 'scopes' );
+		// user_id is the token's owner: dropping it left the connection acting
+		// for no one, so a network admin's client lost its network rights and
+		// a site administrator saw the token. (#1081)
+		return array( 'site_token', 'connection_token', 'connected', 'connected_at', 'scopes', 'user_id' );
+	}
+
+	/**
+	 * Only Mcp_Pairing sets the connection: a settings write, such as a
+	 * profile import or `update_settings`, keeps what is stored. (#1081)
+	 *
+	 * @return string[]
+	 */
+	public function stored_only_keys(): array {
+		return $this->preserved_keys();
 	}
 
 	/**
@@ -213,6 +227,11 @@ class McpModule extends Module {
 	public function boot(): void {
 		add_action( 'rest_api_init', array( $this, 'register_rest' ) );
 		add_action( Mcp_Pairing::TOKEN_CHANGED_ACTION, array( Mcp_Hub::class, 'on_token_changed' ) );
+		// "Upgrade permission" from xSpeed Hub: hands the site its grant key.
+		Hub_Permission_Upgrade::register();
+		// The site asks the Hub for plugin management in the background, with
+		// no notice in wp-admin; a person approves it on the Hub (#732).
+		Hub_Plugin_Management_Request::register();
 		// A finished xSpeed Scan is sent to the Hub from a cron event, and
 		// retried once on an admin page load (see Mcp_Hub::queue_scan_notice).
 		add_action( Mcp_Hub::SCAN_NOTICE_HOOK, array( Mcp_Hub::class, 'send_scan_notice' ) );
@@ -222,6 +241,10 @@ class McpModule extends Module {
 		Plugins_Changed::boot();
 		// The owner's Approve / Deny for destructive MCP actions.
 		Mcp_Approvals::boot();
+		// The licence state of each plugin that registered one, for the
+		// `licence` field of `wp xspeed plugins list` (#952, #954). Harmless
+		// where nothing applies the filter yet.
+		add_filter( 'xspeed_plugin_licence_state', array( Licence_Registry::class, 'plugin_licence_state' ), 10, 2 );
 
 		// The only place the body cap can run before WordPress decodes it.
 		// WP_REST_Server::dispatch() fires rest_pre_dispatch, and only after
@@ -279,7 +302,30 @@ class McpModule extends Module {
 		// and fires BEFORE removal, so its handler clears the departing
 		// user's record before recomputing (see Mcp_Hub::handle_user_removed).
 		add_action( 'deleted_user', array( Mcp_Hub::class, 'refresh_site_attached' ) );
-		add_action( 'remove_user_from_blog', array( Mcp_Hub::class, 'handle_user_removed' ) );
+		add_action( 'remove_user_from_blog', array( Mcp_Hub::class, 'handle_user_removed' ), 10, 2 );
+		// A link counts only while its user can manage_options, so losing
+		// that access ends it like deletion does. The role actions cover the
+		// role screens and set_role(); the meta actions cover add_cap() and
+		// remove_cap(), which fire nothing else; profile_update is the
+		// fallback for an edit that changes access some other way.
+		foreach ( array( 'set_user_role', 'add_user_role', 'remove_user_role', 'revoked_super_admin', 'profile_update' ) as $hook ) {
+			add_action( $hook, array( Mcp_Hub::class, 'handle_capability_change' ) );
+		}
+		foreach ( array( 'added_user_meta', 'updated_user_meta', 'deleted_user_meta' ) as $hook ) {
+			add_action( $hook, array( Mcp_Hub::class, 'handle_user_meta_change' ), 10, 3 );
+		}
+	}
+
+	/**
+	 * The attach nonce the Hub sent the browser back with, exactly as sent;
+	 * '' when it is absent or not in the shape mint_attach_nonce() writes.
+	 * Never sanitized into shape first: a nonce in `<b>` tags or with a
+	 * trailing newline is refused, not repaired (#958 QA round 6). A
+	 * malformed one still has its markers stripped from the address.
+	 */
+	public static function hub_return_nonce(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- the value is our own signed HMAC nonce, checked by Mcp_Hub::check_attach_nonce().
+		return Request_Token::field( $_GET, 'xspeed_hub_nonce', Mcp_Hub::ATTACH_NONCE_PATTERN );
 	}
 
 	/**
@@ -289,8 +335,9 @@ class McpModule extends Module {
 	 */
 	public function maybe_handle_hub_return(): void {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- auth is the signed HMAC nonce below, not a WP nonce; this is a read-only routing check.
-		$nonce = isset( $_GET['xspeed_hub_nonce'] ) ? sanitize_text_field( wp_unslash( $_GET['xspeed_hub_nonce'] ) ) : '';
-		$email = isset( $_GET['xspeed_hub_email'] ) ? sanitize_email( wp_unslash( $_GET['xspeed_hub_email'] ) ) : '';
+		$returned = isset( $_GET['xspeed_hub_nonce'] );
+		$nonce    = self::hub_return_nonce();
+		$email    = isset( $_GET['xspeed_hub_email'] ) ? sanitize_email( wp_unslash( $_GET['xspeed_hub_email'] ) ) : '';
 
 		/*
 		 * Trigger on the signed nonce, not on `xspeed_connected`.
@@ -304,7 +351,7 @@ class McpModule extends Module {
 		 * address bar. The nonce is the actual proof of a genuine round trip,
 		 * so it is what this handler keys on. (FBS-84086)
 		 */
-		if ( '' === $nonce && empty( $_GET['xspeed_connected'] ) ) {
+		if ( ! $returned && empty( $_GET['xspeed_connected'] ) ) {
 			return;
 		}
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
@@ -319,7 +366,10 @@ class McpModule extends Module {
 		// callback, and recording the link needs no credential.
 		if ( '' !== $nonce ) {
 			$uid = Mcp_Hub::check_attach_nonce( $nonce );
-			if ( null !== $uid ) {
+			// Only the admin the nonce was minted for, and never over a link
+			// the callback already recorded: the email here rides in the URL,
+			// and Upgrade permission trusts a link's account to bind its flow.
+			if ( null !== $uid && $uid === get_current_user_id() && '' === Mcp_Hub::linked_account( $uid ) ) {
 				Mcp_Hub::mark_attached( $email, $uid ?: null, Mcp_Hub::PROOF_NONCE );
 			}
 		}
@@ -352,9 +402,12 @@ class McpModule extends Module {
 	public function activate(): void {
 		$this->add_rewrite();
 		flush_rewrite_rules( false );
+		// The next request checks the plugin management daily event (#732).
+		Hub_Plugin_Management_Request::recheck_daily();
 	}
 
 	public function deactivate(): void {
+		Hub_Plugin_Management_Request::unschedule();
 		flush_rewrite_rules( false );
 	}
 
@@ -554,7 +607,12 @@ class McpModule extends Module {
 		}
 
 		foreach ( $tables as $rules ) {
-			foreach ( $rules as $pattern => $target ) {
+			// This runs on every request over a table of a few hundred rules.
+			// One preg_grep() finds the patterns is_a_wellknown_rule() can
+			// accept (the same test, backslashes allowed between letters), so
+			// PHP walks a handful of them instead of every rule (#1028).
+			foreach ( preg_grep( self::WELLKNOWN_PATTERN, array_keys( $rules ) ) as $pattern ) {
+				$target = $rules[ $pattern ];
 				if ( ! self::is_a_wellknown_rule( (string) $pattern ) || self::is_our_rule_target( $target ) ) {
 					continue;
 				}
@@ -569,6 +627,12 @@ class McpModule extends Module {
 
 		return false;
 	}
+
+	/**
+	 * Matches every string in which is_a_wellknown_rule() finds
+	 * `well-known` once backslashes are removed, ignoring case.
+	 */
+	private const WELLKNOWN_PATTERN = '/w\\\\*e\\\\*l\\\\*l\\\\*-\\\\*k\\\\*n\\\\*o\\\\*w\\\\*n/i';
 
 	/**
 	 * Whether a rewrite regex was written FOR a .well-known discovery URL,
@@ -874,28 +938,11 @@ class McpModule extends Module {
 		// Pretty attach-callback: /xspeed/mcp/attach. The hub POSTs the signed
 		// nonce; we verify it and return this site's URL + token. Auth is the
 		// nonce itself (admin-minted, HMAC-signed), so no credential needed.
+		// It runs the REST callback itself: a copy of that code once missed
+		// the grant-key rotation, so an attach here kept the old signer
+		// valid and refused the new one (#958 QA round 3).
 		if ( ! empty( $wp->query_vars[ self::ATTACH_QUERY_VAR ] ) ) {
-			$body   = json_decode( (string) file_get_contents( 'php://input' ), true );
-			$body   = is_array( $body ) ? $body : array();
-			$field  = static fn( string $k ): string => isset( $body[ $k ] ) && is_string( $body[ $k ] ) ? $body[ $k ] : '';
-			$result = self::attach_result( $field( 'nonce' ), $field( 'code' ), $field( 'code_verifier' ) );
-			// A Hub-started connect lands the browser on the Hub, not here, so
-			// this call is the only place the per-user link can be recorded.
-			if ( null !== $result && '' !== $field( 'code' ) ) {
-				Mcp_Hub::mark_attached( sanitize_email( $field( 'account_email' ) ), (int) $result['user_id'] ?: null, Mcp_Hub::PROOF_CODE );
-			}
-			header( 'Content-Type: application/json; charset=utf-8' );
-			header( 'Cache-Control: no-store' );
-			if ( null === $result ) {
-				status_header( 403 );
-				echo wp_json_encode( array( 'error' => 'invalid_or_expired_attach_request' ) );
-			} else {
-				// The Hub needs only the credential, as on the REST route.
-				unset( $result['user_id'] );
-				status_header( 200 );
-				echo wp_json_encode( $result );
-			}
-			exit;
+			$this->emit_attach_response( $this->pretty_attach( (string) file_get_contents( 'php://input' ) ) );
 		}
 
 		// Browser-facing OAuth consent page (cookie auth applies here).
@@ -1506,6 +1553,61 @@ class McpModule extends Module {
 	}
 
 	/**
+	 * Answer the pretty /xspeed/mcp/attach alias: the JSON body becomes the
+	 * params of a REST request, and rest_hub_attach_callback() handles it,
+	 * so both entry points record the link and rotate the grant key the
+	 * same way.
+	 *
+	 * @param string $raw_body The POST body as sent.
+	 * @return array{status:int,body:array<string,mixed>}
+	 */
+	public function pretty_attach( string $raw_body ): array {
+		$body    = json_decode( $raw_body, true );
+		$request = new \WP_REST_Request( 'POST', '/' . self::NS . '/mcp/attach' );
+		foreach ( is_array( $body ) ? $body : array() as $key => $value ) {
+			$request->set_param( (string) $key, $value );
+		}
+		$response = $this->rest_hub_attach_callback( $request );
+		if ( is_wp_error( $response ) ) {
+			// The error body the Hub has always read from this alias.
+			return array(
+				'status' => 403,
+				'body'   => array( 'error' => 'invalid_or_expired_attach_request' ),
+			);
+		}
+		$data = $response instanceof \WP_REST_Response ? $response->get_data() : $response;
+		return array(
+			'status' => 200,
+			'body'   => is_array( $data ) ? $data : array(),
+		);
+	}
+
+	/**
+	 * Send pretty_attach()'s answer and end the request.
+	 *
+	 * @param array{status:int,body:array<string,mixed>} $answer What to send.
+	 */
+	private function emit_attach_response( array $answer ): void {
+		header( 'Content-Type: application/json; charset=utf-8' );
+		header( 'Cache-Control: no-store' );
+		status_header( $answer['status'] );
+		echo wp_json_encode( $answer['body'] );
+		exit;
+	}
+
+	/**
+	 * A request param when it is a string, '' otherwise. The pretty alias
+	 * skips the REST schema check, so an array can arrive here.
+	 *
+	 * @param \WP_REST_Request $request The attach request.
+	 * @param string           $key     The param.
+	 */
+	private static function string_param( \WP_REST_Request $request, string $key ): string {
+		$value = $request->get_param( $key );
+		return is_string( $value ) ? $value : '';
+	}
+
+	/**
 	 * Check an attach callback: a nonce (plugin-started) or a code with its
 	 * PKCE verifier (Hub-started, xspeed-hub#307). Null when neither holds.
 	 *
@@ -1531,10 +1633,11 @@ class McpModule extends Module {
 	 * @return \WP_REST_Response|\WP_Error
 	 */
 	public function rest_hub_attach_callback( \WP_REST_Request $request ) {
+		$nonce  = self::string_param( $request, 'nonce' );
 		$result = self::attach_result(
-			(string) $request->get_param( 'nonce' ),
-			(string) $request->get_param( 'code' ),
-			(string) $request->get_param( 'code_verifier' )
+			$nonce,
+			self::string_param( $request, 'code' ),
+			self::string_param( $request, 'code_verifier' )
 		);
 		if ( null === $result ) {
 			return new \WP_Error(
@@ -1548,10 +1651,36 @@ class McpModule extends Module {
 		// "Connected via <email>". The nonce carries the minting admin's user
 		// id (no WP session exists in this server-to-server call), so the state
 		// is recorded PER-USER — each admin sees their own connection.
-		$account_email = sanitize_email( (string) $request->get_param( 'account_email' ) );
+		$account_email = sanitize_email( self::string_param( $request, 'account_email' ) );
 		$user_id       = isset( $result['user_id'] ) ? (int) $result['user_id'] : 0;
-		$proof         = '' !== (string) $request->get_param( 'nonce' ) ? Mcp_Hub::PROOF_NONCE : Mcp_Hub::PROOF_CODE;
+		$proof         = '' !== $nonce ? Mcp_Hub::PROOF_NONCE : Mcp_Hub::PROOF_CODE;
 		Mcp_Hub::mark_attached( $account_email, $user_id ?: null, $proof );
+
+		// The Hub sends a fresh key for signing plugin and licence grants with
+		// every attach. This call is authorised by the admin-minted nonce or
+		// the approved connect code above, which an AI client holding the
+		// connection token cannot produce. The old key goes first: an attach
+		// that brings no usable key must not leave the previous signer valid.
+		// The Hub keeps its copy only when it reads grant_key_stored: true.
+		// The key is never sent back. It is kept only when the link just
+		// recorded counts (a user who can manage options here); otherwise
+		// the next read would delete it, after the Hub had been told it was
+		// stored.
+		Hub_Grant_Key::clear();
+		$grant_key                  = $request->get_param( 'grant_key' );
+		$result['grant_key_stored'] = is_string( $grant_key )
+			&& Mcp_Hub::link_counts( $user_id )
+			&& Hub_Grant_Key::store( $grant_key, $user_id );
+		if ( $result['grant_key_stored'] ) {
+			// The attach brought the key, so a request still waiting on the
+			// Hub has nothing left to ask for (#732).
+			Hub_Plugin_Management_Request::clear();
+		} else {
+			// Attached without a key (an older Hub): the site should ask on
+			// its own, even if no administrator opens wp-admin again (#732).
+			Hub_Plugin_Management_Request::reset_cache();
+			Hub_Plugin_Management_Request::ensure_daily( time() );
+		}
 
 		// The hub only needs the credential; don't leak the internal user id.
 		unset( $result['user_id'] );
@@ -1632,9 +1761,9 @@ class McpModule extends Module {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
 		$source = $is_post ? $_POST : $_GET;
 		// phpcs:enable
-		$params = array();
-		foreach ( array( 'client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'scope', 'state', 'approve', 'deny', '_xspeed_oauth_nonce' ) as $k ) {
-			$params[ $k ] = isset( $source[ $k ] ) ? sanitize_text_field( wp_unslash( $source[ $k ] ) ) : '';
+		$params = self::authorize_params( $source );
+		if ( null === $params ) {
+			$this->emit_oauth_error_page( __( 'This authorization request is not valid. Start connecting again from your AI client.', 'xspeed' ) );
 		}
 
 		// Validate the OAuth params before touching the session.
@@ -1677,6 +1806,37 @@ class McpModule extends Module {
 
 		// GET = render the consent screen.
 		$this->emit_consent_screen( $req );
+	}
+
+	/**
+	 * The authorize request's params, or null when a credential or address
+	 * in it is not exactly as the client sent it in plain form. client_id,
+	 * redirect_uri, the PKCE values, state and the consent nonce are compared
+	 * or handed back byte for byte, so one wrapped in tags, padded or broken
+	 * over lines is refused rather than sanitized into a match (#958 QA
+	 * round 6). scope and the approve/deny flags are not credentials and are
+	 * still sanitized.
+	 *
+	 * @param array<string, mixed> $source $_GET or $_POST.
+	 * @return array<string, string>|null
+	 */
+	public static function authorize_params( array $source ): ?array {
+		$params = array();
+		foreach ( array( 'client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'state', '_xspeed_oauth_nonce' ) as $k ) {
+			if ( ! isset( $source[ $k ] ) ) {
+				$params[ $k ] = '';
+				continue;
+			}
+			$raw = wp_unslash( $source[ $k ] );
+			if ( ! Request_Token::is_plain_text( $raw ) ) {
+				return null;
+			}
+			$params[ $k ] = $raw;
+		}
+		foreach ( array( 'scope', 'approve', 'deny' ) as $k ) {
+			$params[ $k ] = isset( $source[ $k ] ) && is_string( $source[ $k ] ) ? sanitize_text_field( wp_unslash( $source[ $k ] ) ) : '';
+		}
+		return $params;
 	}
 
 	/**
@@ -1950,6 +2110,18 @@ class McpModule extends Module {
 	// -- WP-CLI mirror --
 
 	public function cli_commands(): array {
+		// `xspeed licences …` sits here, beside the other commands the Hub
+		// calls; it has no settings or panel of its own (#954).
+		return array_merge( $this->mcp_cli_commands(), Licence_Commands::specs() );
+	}
+
+	/**
+	 * The `xspeed mcp …` commands, and `xspeed plugins list` when the
+	 * plugins module does not own it.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	private function mcp_cli_commands(): array {
 		$commands = array(
 			array(
 				'name'      => 'xspeed mcp status',
@@ -1957,6 +2129,22 @@ class McpModule extends Module {
 				'callback'  => array( $this, 'cli_status' ),
 				'shortdesc' => 'Show MCP connection status and the paste-in endpoint URL.',
 				'synopsis'  => array(),
+			),
+			array(
+				'name'      => 'xspeed mcp catalog',
+				'risk'      => 'read',
+				'callback'  => array( $this, 'cli_catalog' ),
+				'shortdesc' => 'Print every MCP tool this site offers (name, input schema, risk) and, for every CLI command action, the one tool that runs it.',
+				'ai_hint'   => 'Read the full tool catalog as data: each tool\'s input schema and risk, and which tool runs each CLI action (null for an action no MCP call may run). For checking another tool list against this site, not for choosing a tool.',
+				'synopsis'  => array(
+					array(
+						'type'        => 'assoc',
+						'name'        => 'format',
+						'description' => 'table (default, one line per command action) or json (the whole catalog).',
+						'optional'    => true,
+						'options'     => array( 'table', 'json' ),
+					),
+				),
 			),
 			array(
 				'name'      => 'xspeed mcp activity',
@@ -2003,6 +2191,38 @@ class McpModule extends Module {
 						'type'        => 'flag',
 						'optional'    => true,
 						'description' => 'Make the new token read-only.',
+					),
+				),
+			),
+			array(
+				'name'      => 'xspeed mcp plugin-management status',
+				'risk'      => 'read',
+				'callback'  => array( $this, 'cli_plugin_management_status' ),
+				'shortdesc' => 'Show whether this site has asked xSpeed Hub for plugin management, and the fingerprint of its request key.',
+				'ai_hint'   => 'Read whether the Hub can manage plugins here (on), whether a request is waiting for approval on the Hub (requested), and the fingerprint the Hub shows beside the request. Never prints a key.',
+				'synopsis'  => array(
+					array(
+						'type'        => 'assoc',
+						'name'        => 'format',
+						'description' => 'table (default) or json.',
+						'optional'    => true,
+						'options'     => array( 'table', 'json' ),
+					),
+				),
+			),
+			array(
+				'name'      => 'xspeed mcp plugin-management sync',
+				'risk'      => 'write',
+				'callback'  => array( $this, 'cli_plugin_management_sync' ),
+				'shortdesc' => 'Ask xSpeed Hub for plugin management now, or collect the key an approval sent. At most once a minute.',
+				'ai_hint'   => 'Makes this site send its plugin management request to the Hub, or pick up the key after someone approved it there. It cannot approve anything.',
+				'synopsis'  => array(
+					array(
+						'type'        => 'assoc',
+						'name'        => 'format',
+						'description' => 'table (default) or json.',
+						'optional'    => true,
+						'options'     => array( 'table', 'json' ),
 					),
 				),
 			),
@@ -2090,6 +2310,77 @@ class McpModule extends Module {
 			\WP_CLI::log( sprintf( '%-18s %s', 'scopes', implode( ',', $s['scopes'] ) ) );
 		} else {
 			\WP_CLI::log( sprintf( '%-18s %s', 'mcp_endpoint', Mcp_Pairing::site_endpoint() ) );
+		}
+	}
+
+	/**
+	 * `wp xspeed mcp catalog`. The JSON is Mcp_Tools::parity_catalog(), the
+	 * same shape as tests/Fixtures/mcp-catalog.json.
+	 *
+	 * @param array $args  Positional args (unused).
+	 * @param array $assoc --format=table|json.
+	 */
+	public function cli_catalog( array $args, array $assoc ): void {
+		unset( $args );
+		$catalog = Mcp_Tools::parity_catalog();
+		if ( 'json' === ( $assoc['format'] ?? 'table' ) ) {
+			\WP_CLI::log( (string) wp_json_encode( $catalog, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES ) );
+			return;
+		}
+		foreach ( $catalog['commands'] as $command => $actions ) {
+			foreach ( $actions as $action => $row ) {
+				\WP_CLI::log( sprintf( '%-44s %-12s %s', trim( $command . ' ' . $action ), $row['risk'], null === $row['tool'] ? '-' : $row['tool'] ) );
+			}
+		}
+	}
+
+	/**
+	 * `wp xspeed mcp plugin-management status`. Prints the state and the
+	 * request key's fingerprint; never the private half, nonce or key.
+	 *
+	 * @param array $args  Positional args (unused).
+	 * @param array $assoc --format=table|json.
+	 */
+	public function cli_plugin_management_status( array $args, array $assoc ): void {
+		unset( $args );
+		self::cli_print( Hub_Plugin_Management_Request::status(), $assoc );
+	}
+
+	/**
+	 * `wp xspeed mcp plugin-management sync`. Sends the request now, or picks
+	 * up an approved key.
+	 *
+	 * @param array $args  Positional args (unused).
+	 * @param array $assoc --format=table|json.
+	 */
+	public function cli_plugin_management_sync( array $args, array $assoc ): void {
+		unset( $args );
+		$result = Hub_Plugin_Management_Request::sync_now();
+		self::cli_print(
+			array_merge(
+				array(
+					'ok'     => ! in_array( $result, array( 'refused', 'hub_unreachable', 'hub_error' ), true ),
+					'result' => $result,
+				),
+				Hub_Plugin_Management_Request::status()
+			),
+			$assoc
+		);
+	}
+
+	/**
+	 * One JSON line for --format=json, aligned lines otherwise.
+	 *
+	 * @param array<string,mixed> $row   What to print.
+	 * @param array               $assoc The command's options.
+	 */
+	private static function cli_print( array $row, array $assoc ): void {
+		if ( 'json' === ( $assoc['format'] ?? '' ) ) {
+			\WP_CLI::log( (string) wp_json_encode( $row ) );
+			return;
+		}
+		foreach ( $row as $key => $value ) {
+			\WP_CLI::log( sprintf( '%-18s %s', $key, is_bool( $value ) ? ( $value ? 'yes' : 'no' ) : (string) $value ) );
 		}
 	}
 

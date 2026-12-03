@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Copy, Check } from 'lucide-react';
+import { canCopy, copyText } from '../copyText';
 
 /**
  * Code-block primitive with a copy-to-clipboard button. Used wherever
@@ -26,17 +27,15 @@ export function CopySnippet({
 }) {
   const [copied, setCopied] = useState(false);
 
+  const available = canCopy(content);
+
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopied(true);
-      onCopy?.();
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Older browsers / non-secure contexts may reject the API.
-      // Fall back to a manual selectable pre — user still has the
-      // text in front of them.
-    }
+    // A failed or empty write leaves the label alone; the text (if any) is
+    // still in the selectable pre below.
+    if (!(await copyText(content))) return;
+    setCopied(true);
+    onCopy?.();
+    window.setTimeout(() => setCopied(false), 1800);
   };
 
   const wrapClass =
@@ -51,7 +50,8 @@ export function CopySnippet({
       <button
         type="button"
         onClick={copy}
-        className="absolute top-2 right-2 inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white/90 dark:bg-neutral-800/90 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors"
+        disabled={!available}
+        className="absolute top-2 right-2 inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white/90 dark:bg-neutral-800/90 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white/90 dark:disabled:hover:bg-neutral-800/90"
         aria-label={copied ? 'Snippet copied' : 'Copy snippet'}
       >
         {copied ? <Check size={12} /> : <Copy size={12} />}

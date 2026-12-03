@@ -31,6 +31,18 @@ final class MinifyModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.3.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'minify_css'           => false,
+		'minify_js'            => false,
+		'remove_query_strings' => false,
+		'defer_js'             => false,
+		'delay_js'             => false,
+		'async_css'            => false,
+		'combine_css'          => false,
+		'combine_js'           => false,
+	);
+
 	public function ui_metadata(): array {
 		return array(
 			'label'        => __( 'CSS & JavaScript', 'xspeed' ),
@@ -444,9 +456,12 @@ final class MinifyModule extends Module {
 			// is a network purge (min/ is shared by every blog); with --url
 			// it is that site's assets purge.
 			$network = is_multisite() && ! self::cli_url_given();
-			$count   = $network
-				? Cache::purge_assets( 'cli', true )
-				: Cache::purge_type( 'assets', 'cli' );
+			$complete = false;
+			$count = Cache::purge_assets( 'cli', $network, $complete );
+			if ( ! $complete ) {
+				\WP_CLI::error( __( 'Minify purge incomplete: cached files could not be cleared or the rebuild generation could not be saved. Generated files were kept.', 'xspeed' ) );
+				return;
+			}
 			\WP_CLI::success(
 				sprintf(
 					'Minify cache purged; %d cached page(s) removed%s.',

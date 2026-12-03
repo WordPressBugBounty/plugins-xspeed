@@ -382,7 +382,7 @@ class Settings {
 				continue;
 			}
 
-			update_option( $option, $next, false );
+			update_option( $option, $next, true );
 			$written[ $slug ] = $values;
 		}
 
@@ -440,7 +440,7 @@ class Settings {
 				$next[ $setting ] = $value;
 			}
 			if ( $next !== $stored ) {
-				update_option( $key, $next, false );
+				update_option( $key, $next, true );
 			}
 		}
 	}
@@ -479,7 +479,7 @@ class Settings {
 		$stored = is_array( $stored ) ? $stored : array();
 		$next   = $stored + self::new_install_delay_settings();
 		if ( $next !== $stored ) {
-			update_option( $key, $next, false );
+			update_option( $key, $next, true );
 		}
 	}
 

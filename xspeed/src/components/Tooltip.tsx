@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, type ReactElement, cloneElement } from 'react';
 import { createPortal } from 'react-dom';
+import { LAYER_Z } from './layers';
 
 /**
  * Tooltip for icon-only controls. Replaces the native `title` attribute
@@ -123,7 +124,8 @@ export function Tooltip({
               top: coords.top,
               left: coords.left,
               transform: 'translateY(-50%)',
-              zIndex: 60,
+              // Above a dialog a tooltip's trigger may sit in (§24.66).
+              zIndex: LAYER_Z.floating,
               pointerEvents: 'none',
             }}
             className="whitespace-nowrap rounded-md bg-neutral-900 dark:bg-neutral-800 text-white text-[11px] px-2 py-1 shadow-md border border-neutral-800 dark:border-neutral-700"

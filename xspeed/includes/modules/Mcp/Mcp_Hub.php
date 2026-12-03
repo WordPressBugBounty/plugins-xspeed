@@ -42,8 +42,13 @@ final class Mcp_Hub {
 
 	/** Per-user meta key holding THIS admin's hub connection state. A WP site
 	 * can have many admins, each managing it from their own hub account, so
-	 * the connection is per-user, not site-wide. */
+	 * the connection is per-user, not site-wide. On multisite user meta is
+	 * shared by the network, so the key carries the blog's table prefix
+	 * (link_key()): a link made on one site says nothing about another. */
 	public const USER_META = 'xspeed_hub_link';
+
+	/** Per-blog marker: the network-wide links from before link_key() were sorted out here. */
+	public const LINKS_MIGRATED_OPTION = 'xspeed_hub_links_per_blog';
 
 	/**
 	 * Site-level mirror of "any admin attached" — '1'/'0'. Maintained by
@@ -95,7 +100,7 @@ final class Mcp_Hub {
 	 */
 	public static function state( ?int $user_id = null ): array {
 		$user_id = $user_id ?? get_current_user_id();
-		$stored  = $user_id ? get_user_meta( $user_id, self::USER_META, true ) : array();
+		$stored  = $user_id ? self::read_link( $user_id ) : array();
 
 		// Backward-compat: fall back to the old site-wide option if this user
 		// has no per-user record yet (pre-1.1 attach).
@@ -128,6 +133,12 @@ final class Mcp_Hub {
 	 * hub-link meta — a handful of admins, never the whole user table) and
 	 * writes the mirror, so the scan runs once per site ever.
 	 *
+	 * The answer does not depend on the linked admin still being able to
+	 * manage options. It drives the token push, the scan notices and whether
+	 * xSpeed Scan reports are unlisted, and the Hub still holds a working
+	 * connection after a demotion. Only the grant key needs a capable admin,
+	 * and reading the key checks that itself (#958 review).
+	 *
 	 * @return bool
 	 */
 	public static function site_attached(): bool {
@@ -143,6 +154,247 @@ final class Mcp_Hub {
 	}
 
 	/**
+	 * Whether this user's Hub link counts for the grant key: they carry an
+	 * attached link here and can still manage options here. On multisite
+	 * they must also be a network administrator, because the key signs
+	 * plugin changes every site in the network runs.
+	 *
+	 * @param int $user_id The user.
+	 */
+	public static function link_counts( int $user_id ): bool {
+		if ( $user_id <= 0 ) {
+			return false;
+		}
+		$stored = self::read_link( $user_id );
+		if ( ! is_array( $stored ) || empty( $stored['attached'] ) || ! user_can( $user_id, 'manage_options' ) ) {
+			return false;
+		}
+		return ! is_multisite() || is_super_admin( $user_id );
+	}
+
+	/**
+	 * The user-meta key holding Hub links for a blog: the plain key on a
+	 * single site, the blog-prefixed one on multisite.
+	 *
+	 * @param int $blog_id Blog; 0 for the current one.
+	 */
+	public static function link_key( int $blog_id = 0 ): string {
+		if ( ! is_multisite() ) {
+			return self::USER_META;
+		}
+		global $wpdb;
+		$prefix = is_object( $wpdb ) && method_exists( $wpdb, 'get_blog_prefix' )
+			? (string) $wpdb->get_blog_prefix( $blog_id > 0 ? $blog_id : null )
+			: '';
+		return $prefix . self::USER_META;
+	}
+
+	/**
+	 * The Hub account email this user's own link on this site names; '' when
+	 * they have no attached link here. Unlike state(), the old site-wide
+	 * record does not count: it belongs to no one in particular.
+	 *
+	 * @param int $user_id The user.
+	 */
+	public static function linked_account( int $user_id ): string {
+		if ( $user_id <= 0 ) {
+			return '';
+		}
+		$stored = self::read_link( $user_id );
+		if ( ! is_array( $stored ) || empty( $stored['attached'] ) ) {
+			return '';
+		}
+		return isset( $stored['account_email'] ) ? (string) $stored['account_email'] : '';
+	}
+
+	/**
+	 * One user's Hub link on this site, raw.
+	 *
+	 * @param int $user_id The user.
+	 * @return mixed
+	 */
+	private static function read_link( int $user_id ) {
+		self::migrate_links();
+		return get_user_meta( $user_id, self::link_key(), true );
+	}
+
+	/**
+	 * Delete one user's Hub link on a site.
+	 *
+	 * @param int $user_id The user.
+	 * @param int $blog_id Blog; 0 for the current one.
+	 */
+	private static function delete_link( int $user_id, int $blog_id = 0 ): void {
+		delete_user_meta( $user_id, self::link_key( $blog_id ) );
+	}
+
+	/**
+	 * Move the network-wide links written before link_key() to this site,
+	 * once per site.
+	 *
+	 * The old key did not say which site a link was made on. Only a site
+	 * whose own attached mirror recorded an attach could have had one, so
+	 * the links are copied only there, and only for users who still belong
+	 * to it. Elsewhere they are dropped; the admin connects that site again.
+	 * The old key stays for the other sites still to sort theirs out.
+	 */
+	private static function migrate_links(): void {
+		static $done = array();
+		if ( ! is_multisite() ) {
+			return;
+		}
+		$blog = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+		if ( isset( $done[ $blog ] ) ) {
+			return;
+		}
+		$done[ $blog ] = true;
+		if ( '1' === get_option( self::LINKS_MIGRATED_OPTION, '' ) ) {
+			return;
+		}
+		if ( '1' === get_option( self::SITE_ATTACHED_OPTION, false ) ) {
+			$key   = self::link_key();
+			$users = get_users(
+				array(
+					'meta_key' => self::USER_META, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- scans only the few rows carrying this meta, once per site.
+					'fields'   => 'ids',
+					'blog_id'  => 0,
+				)
+			);
+			foreach ( $users as $user_id ) {
+				$user_id = (int) $user_id;
+				$legacy  = get_user_meta( $user_id, self::USER_META, true );
+				if ( ! is_array( $legacy ) || empty( $legacy['attached'] ) || '' !== get_user_meta( $user_id, $key, true ) ) {
+					continue;
+				}
+				if ( ! is_super_admin( $user_id ) && ! is_user_member_of_blog( $user_id ) ) {
+					continue;
+				}
+				update_user_meta( $user_id, $key, $legacy );
+			}
+		}
+		update_option( self::LINKS_MIGRATED_OPTION, '1', false );
+	}
+
+	/**
+	 * Whether any user carrying the hub-link meta has a link that counts.
+	 * Unlike site_attached(), the old site-wide record does not count: it has
+	 * no user whose access could be checked.
+	 */
+	public static function admin_link_exists(): bool {
+		foreach ( self::linked_user_ids() as $user_id ) {
+			if ( self::link_counts( $user_id ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The Hub accounts this site's administrators linked through an attach
+	 * the site itself checked: the signed nonce came back (PROOF_NONCE) or a
+	 * connect code was redeemed with its verifier (PROOF_CODE). Lowercased
+	 * account emails, at most 20.
+	 *
+	 * A PROOF_HUB link is left out on purpose: it records whatever account
+	 * the Hub matched to this site's token, and anyone holding the token can
+	 * paste it into their own workspace. A link with no proof predates proofs
+	 * and cannot say which. On a network only super admins count, because
+	 * only they can install plugins on any blog, and plugin management is
+	 * what these accounts are trusted with (xspeed-hub#732).
+	 *
+	 * @return string[]
+	 */
+	public static function admin_proven_accounts(): array {
+		return array_keys( self::admin_proven_links() );
+	}
+
+	/**
+	 * The administrator behind the first proven account: the owner a key
+	 * delivered for these accounts is stored under, so on a network it is a
+	 * super admin Hub_Grant_Key::owner_qualifies() accepts. 0 when none.
+	 */
+	public static function admin_proven_owner(): int {
+		$links = self::admin_proven_links();
+		return array() === $links ? 0 : (int) reset( $links );
+	}
+
+	/**
+	 * Proven account email => the administrator who linked it, first link
+	 * per account. See admin_proven_accounts().
+	 *
+	 * @return array<string,int>
+	 */
+	private static function admin_proven_links(): array {
+		$multisite = function_exists( 'is_multisite' ) && is_multisite();
+		$out       = array();
+		foreach ( self::linked_user_ids() as $user_id ) {
+			if ( ! self::link_counts( $user_id ) ) {
+				continue;
+			}
+			if ( $multisite && ! ( function_exists( 'is_super_admin' ) && is_super_admin( $user_id ) ) ) {
+				continue;
+			}
+			$stored = get_user_meta( $user_id, self::USER_META, true );
+			$proof  = is_array( $stored ) && is_string( $stored['proof'] ?? null ) ? $stored['proof'] : '';
+			if ( self::PROOF_NONCE !== $proof && self::PROOF_CODE !== $proof ) {
+				continue;
+			}
+			$email = strtolower( trim( is_string( $stored['account_email'] ?? null ) ? $stored['account_email'] : '' ) );
+			if ( '' === $email || strlen( $email ) > 320 || 1 !== preg_match( '/\A[^@\s]+@[^@\s]+\z/', $email ) ) {
+				continue;
+			}
+			if ( ! isset( $out[ $email ] ) ) {
+				$out[ $email ] = (int) $user_id;
+			}
+			if ( count( $out ) >= 20 ) {
+				break;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Users with an attached Hub link who belong to this site: members of
+	 * the current blog, plus super admins on multisite, who manage every
+	 * blog without being a member of it. get_users() alone lists only
+	 * members, so a super admin's attach of a subsite they had not joined
+	 * read as no link at all and the new key was deleted at once (#958
+	 * review).
+	 *
+	 * @return int[]
+	 */
+	private static function linked_user_ids(): array {
+		// Unbounded over users CARRYING the hub-link meta (the JOIN
+		// restricts to those rows — a handful of admins, not the user
+		// table). Deliberately no 'number' cap: a cap plus WP_User_Query's
+		// user_login ordering is exactly the wrong-answer bug this mirror
+		// replaced.
+		self::migrate_links();
+		$args = array(
+			'meta_key' => self::link_key(), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- scans only the few rows carrying this meta.
+			'fields'   => 'ids',
+		);
+		$multisite = is_multisite();
+		if ( $multisite ) {
+			// Every blog's users; membership is checked below.
+			$args['blog_id'] = 0;
+		}
+		$out = array();
+		foreach ( get_users( $args ) as $user_id ) {
+			$user_id = (int) $user_id;
+			$stored  = get_user_meta( $user_id, self::link_key(), true );
+			if ( ! is_array( $stored ) || empty( $stored['attached'] ) ) {
+				continue;
+			}
+			if ( $multisite && ! is_super_admin( $user_id ) && ! is_user_member_of_blog( $user_id ) ) {
+				continue;
+			}
+			$out[] = $user_id;
+		}
+		return $out;
+	}
+
+	/**
 	 * Recompute the site-level attached mirror from the per-user records and
 	 * persist it. Called by every path that changes attachment state, and
 	 * lazily by site_attached() for pre-mirror installs.
@@ -150,37 +402,64 @@ final class Mcp_Hub {
 	 * @return bool The recomputed answer.
 	 */
 	public static function refresh_site_attached(): bool {
-		$attached = false;
 		$legacy   = get_option( self::OPTION, array() );
-		if ( is_array( $legacy ) && ! empty( $legacy['attached'] ) ) {
-			$attached = true;
-		} else {
-			// Unbounded over users CARRYING the hub-link meta (the JOIN
-			// restricts to those rows — a handful of admins, not the user
-			// table). Deliberately no 'number' cap: a cap plus WP_User_Query's
-			// user_login ordering is exactly the wrong-answer bug this mirror
-			// replaced.
-			$user_ids = get_users(
-				array(
-					'meta_key' => self::USER_META, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- runs only on attach/detach and once for pre-mirror installs; scans only rows carrying this meta.
-					'fields'   => 'ids',
-				)
-			);
-			foreach ( $user_ids as $user_id ) {
-				$stored = get_user_meta( (int) $user_id, self::USER_META, true );
-				if ( is_array( $stored ) && ! empty( $stored['attached'] ) ) {
-					$attached = true;
-					break;
-				}
-			}
-		}
+		$user_ids = self::linked_user_ids();
+		$linked   = array() !== array_filter( $user_ids, array( self::class, 'link_counts' ) );
+		$attached = ( is_array( $legacy ) && ! empty( $legacy['attached'] ) ) || array() !== $user_ids;
 		update_option( self::SITE_ATTACHED_OPTION, $attached ? '1' : '0', false );
 		if ( ! $attached ) {
 			// Every detach path ends here. A change made earlier in this
 			// request must not go out once the site is detached.
 			Plugins_Changed::forget();
 		}
+		// Every path that ends a link (disconnect, user deletion, removal from
+		// a blog, demotion, the Hub saying not attached) lands here. With no
+		// capable admin link left the Hub may no longer approve plugin
+		// changes, so its key goes too. The site still reads attached while a
+		// linked user remains, capable or not, as it did before keys existed.
+		// The old site-wide record also counts as attached, but not for the
+		// key: it names no user whose access could be checked, and keeping the key for it let old grants
+		// work again after a promotion (#958 QA round 4). Promoting the user
+		// back does not bring the key back: only a new attach carries one.
+		if ( ! $linked ) {
+			Hub_Grant_Key::clear();
+		}
 		return $attached;
+	}
+
+	/**
+	 * A user's roles or capabilities changed (set_user_role, add_user_role,
+	 * remove_user_role, revoked_super_admin, profile_update). Recompute
+	 * when that user carries a Hub link, so demoting the last linked admin
+	 * ends the Hub's permission exactly as deleting them does.
+	 *
+	 * @param int|mixed $user_id The user whose access changed.
+	 */
+	public static function handle_capability_change( $user_id ): void {
+		$user_id = (int) $user_id;
+		if ( $user_id <= 0 ) {
+			return;
+		}
+		$stored = self::read_link( $user_id );
+		if ( is_array( $stored ) && ! empty( $stored['attached'] ) ) {
+			self::refresh_site_attached();
+		}
+	}
+
+	/**
+	 * added_, updated_ and deleted_user_meta: WP_User::add_cap(),
+	 * remove_cap() and remove_all_caps() fire no role action; they only
+	 * write the `{prefix}capabilities` meta.
+	 *
+	 * @param mixed  $meta_id  Unused.
+	 * @param int    $user_id  The user.
+	 * @param string $meta_key The meta key written.
+	 */
+	public static function handle_user_meta_change( $meta_id, $user_id, $meta_key ): void {
+		unset( $meta_id );
+		if ( is_string( $meta_key ) && 'capabilities' === substr( $meta_key, -12 ) ) {
+			self::handle_capability_change( $user_id );
+		}
 	}
 
 	/**
@@ -194,10 +473,11 @@ final class Mcp_Hub {
 	 * recompute over whoever remains, so a second attached admin keeps the
 	 * site reading attached.
 	 *
-	 * @param int $user_id The user being removed from the site.
+	 * @param int       $user_id The user being removed from the site.
+	 * @param int|mixed $blog_id The site they leave; core has switched to it.
 	 */
-	public static function handle_user_removed( $user_id ): void {
-		delete_user_meta( (int) $user_id, self::USER_META );
+	public static function handle_user_removed( $user_id, $blog_id = 0 ): void {
+		self::delete_link( (int) $user_id, is_numeric( $blog_id ) ? (int) $blog_id : 0 );
 		self::refresh_site_attached();
 	}
 
@@ -220,7 +500,12 @@ final class Mcp_Hub {
 			'site_url'            => Mcp_Pairing::absolute( home_url( '/' ) ),
 			// Method 1 paste-in credential — the existing per-site token.
 			// Empty until generate_token() (or a per-site Connect) mints one.
-			'site_token'          => Mcp_Pairing::site_token(),
+			// Hidden from a site admin on multisite when it belongs to a
+			// network administrator (Mcp_Pairing::may_hold()).
+			'site_token'          => Mcp_Pairing::token_visible() ? Mcp_Pairing::site_token() : '',
+			// True when that token exists but is withheld, so the panel can say
+			// why instead of offering an empty Copy.
+			'token_hidden'        => ! Mcp_Pairing::token_visible() && '' !== Mcp_Pairing::site_token(),
 			'hub_url'             => self::hub_url(),
 			// Where the user goes to paste the URL + token (Add site form).
 			'add_site_url'        => self::hub_url() . '/sites/add',
@@ -295,6 +580,7 @@ final class Mcp_Hub {
 			// Mint (read-write by default) so the token exists to hand over.
 			Mcp_Pairing::connect( false );
 		}
+		// public_status() leaves the token out for an admin who may not hold it.
 		return self::public_status();
 	}
 
@@ -313,6 +599,12 @@ final class Mcp_Hub {
 
 	/** Nonce validity window (seconds). */
 	private const NONCE_TTL = 600;
+
+	/** Option-name prefix of a spent attach nonce (Request_Token::claim_once()). */
+	private const NONCE_CLAIM_PREFIX = 'xspeed_hubnc_';
+
+	/** An attach nonce as mint_attach_nonce() writes it: time.user.hmac. */
+	public const ATTACH_NONCE_PATTERN = '/\A[0-9]{1,12}\.[0-9]{1,20}\.[a-f0-9]{64}\z/';
 
 	/** Per-site signing secret for attach nonces (derived from WP salts). */
 	private static function nonce_secret(): string {
@@ -439,11 +731,15 @@ final class Mcp_Hub {
 		 * anyone who saw it could call /mcp/attach in that window and get the
 		 * site token. The marker outlives the nonce, so it is never re-usable.
 		 */
-		$spent = 'xspeed_hubn_' . hash( 'sha256', $nonce );
-		if ( false !== get_transient( $spent ) ) {
+		// A marker from before the atomic claim still spends its nonce.
+		if ( false !== get_transient( 'xspeed_hubn_' . hash( 'sha256', $nonce ) ) ) {
 			return null;
 		}
-		set_transient( $spent, 1, 2 * self::NONCE_TTL );
+		// Claimed with one INSERT, so two callbacks racing with the same
+		// nonce cannot both read "unspent" and both get the token.
+		if ( ! \XSpeed\Request_Token::claim_once( self::NONCE_CLAIM_PREFIX, $nonce, 2 * self::NONCE_TTL ) ) {
+			return null;
+		}
 
 		return self::grant_attach_credential( $uid );
 	}
@@ -454,6 +750,9 @@ final class Mcp_Hub {
 	 * use it after the Hub has already spent the nonce on the callback.
 	 */
 	public static function check_attach_nonce( string $nonce ): ?int {
+		if ( 1 !== preg_match( self::ATTACH_NONCE_PATTERN, $nonce ) ) {
+			return null;
+		}
 		$parts = explode( '.', $nonce, 3 );
 		if ( 3 !== count( $parts ) ) {
 			return null;
@@ -493,7 +792,15 @@ final class Mcp_Hub {
 		 * callback is idempotent and never rotates a paired client's secret.
 		 */
 		if ( '' === Mcp_Pairing::site_token() ) {
-			Mcp_Pairing::connect( false );
+			Mcp_Pairing::connect( false, $user_id );
+		} elseif ( ! Mcp_Pairing::may_hold( $user_id ) ) {
+			/*
+			 * On multisite the token belongs to a network administrator and
+			 * acts with their authority. A site admin's attach must not hand
+			 * it to their Hub, so they get a token of their own. That ends
+			 * the old token's clients, as Rotate would.
+			 */
+			Mcp_Pairing::rotate( null, $user_id );
 		}
 
 		/*
@@ -589,16 +896,97 @@ final class Mcp_Hub {
 			$state = self::state( $uid );
 			if ( empty( $state['attached'] ) ) {
 				self::mark_attached( (string) ( $body['account_email'] ?? '' ), $uid, true === $verified ? self::PROOF_HUB : '' );
+			} elseif ( true === $verified && isset( $body['account_emails'] ) && is_array( $body['account_emails'] ) ) {
+				self::heal_account_email( $uid, $state['account_email'], $body['account_emails'] );
 			}
 		} elseif ( $uid ) {
 			// The Hub says NOT attached (e.g. removed on the dashboard) — clear
 			// any stale local "connected" so the badge doesn't lie.
 			$state = self::state( $uid );
 			if ( ! empty( $state['attached'] ) ) {
-				delete_user_meta( $uid, self::USER_META );
+				self::delete_link( $uid );
 				self::refresh_site_attached();
 			}
 		}
+	}
+
+	/**
+	 * Replace a stored Hub account email that WordPress damaged on an older
+	 * connect.
+	 *
+	 * The Hub used to give a second workspace the owner's address with
+	 * `+ws<id>` after the domain. sanitize_email() drops that `+`, so the site
+	 * showed the result as "Connected as" and sent it back to scope a detach.
+	 * The Hub now lists `local+ws<id>@domain`. Only an exact damaged form of
+	 * exactly one listed address is replaced, so a stranger's address can
+	 * never be adopted. The record keeps everything else, including its proof.
+	 *
+	 * @param int          $user_id    The admin whose link is checked.
+	 * @param string       $stored     The email state() returned for them.
+	 * @param array<mixed> $hub_emails The Hub's current addresses for this site.
+	 */
+	private static function heal_account_email( int $user_id, string $stored, array $hub_emails ): void {
+		$healed = self::undamaged_hub_email( $stored, $hub_emails );
+		if ( '' === $healed ) {
+			return;
+		}
+
+		$record = $user_id ? get_user_meta( $user_id, self::USER_META, true ) : array();
+		if ( is_array( $record ) && ! empty( $record ) ) {
+			$record['account_email'] = $healed;
+			update_user_meta( $user_id, self::USER_META, $record );
+			return;
+		}
+
+		// state() fell back to the site-wide record, so that is where the
+		// damaged address lives.
+		$legacy = get_option( self::OPTION, array() );
+		if ( is_array( $legacy ) && ! empty( $legacy['attached'] ) ) {
+			$legacy['account_email'] = $healed;
+			update_option( self::OPTION, $legacy );
+		}
+	}
+
+	/**
+	 * The one Hub address that `$stored` is a damaged copy of, or ''.
+	 *
+	 * For a Hub address `local+ws<id>@domain` the damaged copies are
+	 * `local@domain+ws<id>` (the old address as the Hub sent it) and
+	 * `local@domainws<id>` (what sanitize_email() made of it). Case is ignored.
+	 *
+	 * @param string       $stored     The stored email.
+	 * @param array<mixed> $hub_emails The Hub's current addresses for this site.
+	 * @return string
+	 */
+	private static function undamaged_hub_email( string $stored, array $hub_emails ): string {
+		$stored = strtolower( $stored );
+		if ( '' === $stored ) {
+			return '';
+		}
+
+		$matches = array();
+		foreach ( $hub_emails as $hub_email ) {
+			if ( ! is_string( $hub_email ) ) {
+				continue;
+			}
+			$key = strtolower( $hub_email );
+			if ( $key === $stored ) {
+				return ''; // Already correct.
+			}
+			if ( ! preg_match( '/^(.+)\+ws([^@+]+)@([^@]+)$/', $key, $m ) ) {
+				continue;
+			}
+			$base = $m[1] . '@' . $m[3];
+			if ( $stored === $base . 'ws' . $m[2] || $stored === $base . '+ws' . $m[2] ) {
+				$matches[ $key ] = $hub_email;
+			}
+		}
+		if ( 1 !== count( $matches ) ) {
+			return '';
+		}
+
+		$healed = sanitize_email( (string) reset( $matches ) );
+		return strtolower( $healed ) === (string) key( $matches ) ? $healed : '';
 	}
 
 	/**
@@ -612,11 +1000,11 @@ final class Mcp_Hub {
 	 * @param int $user_id The admin whose link is checked.
 	 */
 	private static function drop_unproven_link( int $user_id ): void {
-		$stored = get_user_meta( $user_id, self::USER_META, true );
+		$stored = self::read_link( $user_id );
 		if ( ! is_array( $stored ) || empty( $stored['attached'] ) || ! empty( $stored['proof'] ) ) {
 			return;
 		}
-		delete_user_meta( $user_id, self::USER_META );
+		self::delete_link( $user_id );
 		self::refresh_site_attached();
 	}
 
@@ -657,12 +1045,15 @@ final class Mcp_Hub {
 		$resp = wp_remote_post(
 			self::hub_url() . '/api/site/token',
 			array(
-				'timeout' => 5,
-				'headers' => array(
+				'timeout'     => 5,
+				// Like every other Hub call: a redirect would carry the
+				// site token to wherever it points. (#1065)
+				'redirection' => 0,
+				'headers'     => array(
 					'Content-Type'        => 'application/json',
 					'X-XSpeed-Site-Token' => $token,
 				),
-				'body'    => wp_json_encode( array( 'site_url' => self::site_url_canonical() ) ),
+				'body'        => wp_json_encode( array( 'site_url' => self::site_url_canonical() ) ),
 			)
 		);
 		return is_wp_error( $resp ) ? 0 : (int) wp_remote_retrieve_response_code( $resp );
@@ -716,8 +1107,11 @@ final class Mcp_Hub {
 	 *                           Callers pass the wizard URL during onboarding so
 	 *                           the user returns mid-flow. Must be a local admin
 	 *                           URL — we never hand the Hub an off-site redirect.
+	 * @param array<string, string> $upgrade `upgrade_state` and `upgrade_return`
+	 *                           from Hub_Permission_Upgrade, passed through
+	 *                           as they came; the Hub checks both.
 	 */
-	public static function attach_url( string $return_url = '' ): string {
+	public static function attach_url( string $return_url = '', array $upgrade = array() ): string {
 		$args = array(
 			'site_url' => self::site_url_canonical(),
 			'nonce'    => self::mint_attach_nonce(),
@@ -733,6 +1127,11 @@ final class Mcp_Hub {
 		// Where to send the user after they approve. Constrained to a local
 		// admin URL so a tampered value can't turn this into an open redirect.
 		$args['return_url'] = self::safe_return_url( $return_url );
+		foreach ( array( 'upgrade_state', 'upgrade_return' ) as $key ) {
+			if ( isset( $upgrade[ $key ] ) && '' !== $upgrade[ $key ] ) {
+				$args[ $key ] = (string) $upgrade[ $key ];
+			}
+		}
 		return self::hub_url() . '/attach?' . http_build_query( $args );
 	}
 
@@ -777,7 +1176,7 @@ final class Mcp_Hub {
 		if ( $user_id ) {
 			update_user_meta(
 				$user_id,
-				self::USER_META,
+				self::link_key(),
 				array(
 					'attached'      => true,
 					'account_email' => sanitize_email( $account_email ),
@@ -852,7 +1251,7 @@ final class Mcp_Hub {
 		}
 
 		if ( $user_id ) {
-			delete_user_meta( $user_id, self::USER_META );
+			self::delete_link( $user_id );
 		}
 
 		/*
@@ -870,6 +1269,7 @@ final class Mcp_Hub {
 		delete_option( self::OPTION );
 
 		// Other admins may still be attached — recompute rather than assume no.
+		// With none left, the recompute also deletes the grant key.
 		self::refresh_site_attached();
 
 		// Bust the reconcile cache so the next status read reflects reality
@@ -1132,6 +1532,33 @@ final class Mcp_Hub {
 	 *
 	 * @param array<int,string> $slugs Plugin slugs. Nothing else goes.
 	 */
+	/** Where the plugin tells the Hub it was deactivated (#986). */
+	public const DEACTIVATED_PATH = '/api/site/deactivated';
+
+	/**
+	 * Tell the Hub this plugin was deactivated (#986).
+	 *
+	 * Without it the Hub learned at its next daily check, got a 404 and listed
+	 * the site as unreachable, the same as a site that is down, and fired the
+	 * outage alert. Only an attached site sends it, without waiting for the
+	 * answer, so a slow or absent Hub never holds up the deactivation. The
+	 * token is kept, so turning the plugin back on needs no new connect.
+	 */
+	public static function post_deactivated(): void {
+		if ( '' === Mcp_Pairing::site_token() || ! self::site_attached() ) {
+			return;
+		}
+		self::hub_request(
+			'POST',
+			self::DEACTIVATED_PATH,
+			array(),
+			array(
+				'timeout'  => Plugins_Changed::ping_timeout(),
+				'blocking' => false,
+			)
+		);
+	}
+
 	public static function post_plugins_changed( array $slugs ): void {
 		if ( array() === $slugs || ! self::site_attached() ) {
 			return;

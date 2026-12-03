@@ -245,7 +245,9 @@ final class Edge_Hold_Health {
 			foreach ( self::SITE_OPTIONS as $name ) {
 				$options[ $name ] = get_option( $name, in_array( $name, array( 'stylesheet', 'template' ), true ) ? null : array() );
 			}
-			$options['active_sitewide_plugins'] = get_site_option( 'active_sitewide_plugins', array() );
+			// WordPress reads network plugins only on a multisite; on a single
+			// site this was a query for a row that does not exist (#1028).
+			$options['active_sitewide_plugins'] = is_multisite() ? get_site_option( 'active_sitewide_plugins', array() ) : array();
 			if ( self::unsafe_option_filters() ) { return null; }
 			foreach ( array( 'xspeed_options', 'xspeed_module_cache', 'xspeed_module_cloudflare', 'active_plugins', 'active_sitewide_plugins' ) as $name ) {
 				if ( ! is_array( $options[ $name ] ) ) { return null; }
@@ -313,7 +315,7 @@ final class Edge_Hold_Health {
 		foreach ( self::NETWORK_OPTIONS as $name ) {
 			foreach ( array( 'pre_site_option_', 'default_site_option_', 'site_option_' ) as $prefix ) { $tags[] = $prefix . $name; }
 		}
-		foreach ( $tags as $tag ) { if ( false !== has_filter( $tag ) ) { return true; } }
+		foreach ( $tags as $tag ) { if ( Option_Rows::has_foreign_filter( $tag ) ) { return true; } }
 		return false;
 	}
 	private static bool $attempted = false;
@@ -497,6 +499,7 @@ final class Edge_Hold_Health {
 	private static bool $observed = false;
 	private static bool $invalidated = false;
 	private static ?string $baseline = null;
+	private static bool $baseline_read = false;
 	private static ?array $snapshot = null;
 	private static ?array $capture = null;
 	private static ?array $decision = null;
@@ -517,7 +520,11 @@ final class Edge_Hold_Health {
 	public static function boot(): void {
 		if ( self::$tearing_down || self::$booted ) { return; }
 		self::$booted = true;
-		self::$baseline = self::read_generation();
+		// No generation read here. It is a query of its own that no object
+		// cache can answer, and only a Cloudflare or Google hold can ever
+		// persist a record: reading it on every request cost every page one
+		// query, warm cache or not (#1028). baseline() reads it once, at the
+		// first decision that can be recorded.
 		add_action( 'shutdown', array( self::class, 'observe' ), PHP_INT_MAX );
 		foreach ( array( 'added_option' => 2, 'updated_option' => 3, 'deleted_option' => 1 ) as $hook => $arity ) { add_action( $hook, array( self::class, 'option_changed' ), 10, $arity ); }
 		add_action( 'add_site_option', static function ( $name, $value, $network ) { self::network_option_changed( $name, (int) $network ); }, 10, 3 );
@@ -534,7 +541,7 @@ final class Edge_Hold_Health {
 		++self::$mark_depth;
 		if ( 1 !== self::$mark_depth || self::$observed ) { return; }
 		self::$snapshot = null; self::$capture = null; self::$decision = null;
-		if ( ! self::$booted || self::$invalidated || null === self::$baseline || ! in_array( php_sapi_name(), array( 'fpm-fcgi', 'apache2handler', 'cli-server' ), true ) ) { return; }
+		if ( ! self::$booted || self::$invalidated || ! in_array( php_sapi_name(), array( 'fpm-fcgi', 'apache2handler', 'cli-server' ), true ) ) { return; }
 		$sent = headers_sent();
 		$sig = self::signature();
 		if ( null !== $sig ) { self::$capture = array( 'config_sig' => $sig, 'blog' => (int) get_current_blog_id(), 'sent_before_resolution' => $sent ); }
@@ -557,6 +564,12 @@ final class Edge_Hold_Health {
 	public static function resolved_hold( array $detected, string $reason, string $context ): void {
 		if ( 1 !== self::$policy_depth || 1 !== self::$mark_depth || null === self::$capture || 'request' !== $context ) { return; }
 		if ( ! isset( $detected['provider'], $detected['source'], $detected['confidence'] ) || ! in_array( $detected['provider'], array_merge( self::PROVIDERS, array( '' ) ), true ) || ! in_array( $detected['source'], array_merge( self::SOURCES, array( 'context' ) ), true ) || ! in_array( $detected['confidence'], array( 'confirmed', 'proxy', 'none' ), true ) ) { return; }
+		// observe() records only these, so any other decision needs no
+		// generation and is dropped here rather than at shutdown.
+		if ( ! in_array( $detected['provider'], array( 'cloudflare', 'google' ), true ) || 'none' === $detected['confidence'] || null === self::baseline() ) {
+			self::$capture = null;
+			return;
+		}
 		self::$decision = array( 'provider' => $detected['provider'], 'source' => $detected['source'], 'confidence' => $detected['confidence'], 'reason' => in_array( $reason, self::REASONS, true ) ? $reason : 'other' );
 	}
 
@@ -570,6 +583,23 @@ final class Edge_Hold_Health {
 			if ( 1 === self::$mark_depth ) { self::$capture = null; self::$decision = null; self::$preserved_control = self::ABSENT; }
 			--self::$mark_depth;
 		}
+	}
+
+	/**
+	 * The generation this request's records carry, read once per request.
+	 *
+	 * Read at the first recordable decision rather than at boot. The window
+	 * between the options this request loaded and this read grows from
+	 * plugin boot to the final mark; a change in that window is the
+	 * "policy loaded before the baseline" limit the plan already accepts,
+	 * and a change to anything the signature covers is still caught by it.
+	 */
+	private static function baseline(): ?string {
+		if ( ! self::$baseline_read ) {
+			self::$baseline_read = true;
+			self::$baseline = self::read_generation();
+		}
+		return self::$baseline;
 	}
 
 	private static function intent( array $headers, string $provider, string $preserved ): ?array {

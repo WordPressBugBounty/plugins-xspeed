@@ -377,15 +377,10 @@ final class Migration {
 		}
 
 
-		// A TLS endpoint imports its host and port, but NOT its transport:
-		// xSpeed has no TLS option in the object-cache schema and
-		// Redis_Client::connect() only ever builds "tcp://{$host}:{$port}".
-		// Keeping the scheme in the host made that failure silent AND
-		// unconditional — `tcp://tls://cache.internal:6380` fails to resolve
-		// the literal host "tls" — so the scheme is stripped and the loss is
-		// announced instead, the same way an unreadable secret is. The import
-		// then connects wherever plain TCP is also open, and says so where it
-		// cannot. (#224)
+		// A Redis TLS endpoint imports whole: the scheme becomes the
+		// Encryption setting (#685). Any other scheme, and TLS on Memcached,
+		// still imports host and port only, and the loss is announced the
+		// same way an unreadable secret is. (#224)
 		if ( 'w3-total-cache' === $source_id ) {
 			foreach ( array( 'redis', 'memcached' ) as $engine ) {
 				$servers = $raw[ 'objectcache.' . $engine . '.servers' ] ?? null;
@@ -398,6 +393,9 @@ final class Migration {
 					continue;
 				}
 				if ( ! preg_match( '#^([a-z][a-z0-9+.-]*)://#i', $first, $m ) ) {
+					continue;
+				}
+				if ( 'redis' === $engine && Redis_Topology::is_tls( '', $first ) ) {
 					continue;
 				}
 				$notes[] = sprintf(
@@ -443,6 +441,35 @@ final class Migration {
 		$full = self::preview_with_notes( $source_id );
 
 		return null === $full ? null : $full['patch'];
+	}
+
+	/**
+	 * A preview patch fit to print: every secret masked the way
+	 * Settings_Manager::get_public() masks it. The plan carries the other
+	 * plugin's Redis password in full, and the preview is a read that REST,
+	 * the CLI and a read-scope MCP call can all print. apply() plans again on
+	 * the server, so nothing needs the real value back. (#1065)
+	 *
+	 * @param array<string,mixed> $patch From preview().
+	 * @return array<string,mixed>
+	 */
+	public static function public_patch( array $patch ): array {
+		foreach ( $patch as $slug => $values ) {
+			if ( ! is_array( $values ) ) {
+				continue;
+			}
+			$module = Module_Registry::get( (string) $slug );
+			$schema = $module ? $module->settings_schema() : array();
+			foreach ( $values as $key => $value ) {
+				$secret = isset( $schema[ $key ] )
+					? Settings_Manager::is_secret_field( (string) $key, (array) $schema[ $key ] )
+					: Settings_Manager::is_secret_key( (string) $key );
+				if ( $secret && is_scalar( $value ) ) {
+					$patch[ $slug ][ $key ] = Settings_Manager::mask_secret_value( (string) $value );
+				}
+			}
+		}
+		return $patch;
 	}
 
 	/**
@@ -1276,6 +1303,9 @@ final class Migration {
 				if ( '' !== $socket ) {
 					$patch['object-cache']['redis_host'] = $socket;
 					$first = '';
+				}
+				if ( ! $is_memcached && Redis_Topology::is_tls( '', $first ) ) {
+					$patch['object-cache']['redis_scheme'] = 'tls';
 				}
 				$first     = (string) preg_replace( '#^[a-z][a-z0-9+.-]*://#i', '', $first );
 				$separator = strrpos( $first, ':' );

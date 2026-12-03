@@ -181,8 +181,7 @@ final class Cache_GC {
 		}
 		// The same delete the sweep does: index.html, its compressed copies
 		// and the deadline marker.
-		self::delete_entry( $file );
-		return true;
+		return self::delete_entry( $file );
 	}
 
 	/**
@@ -219,11 +218,8 @@ final class Cache_GC {
 	/**
 	 * How long a minified asset may sit unused before collection.
 	 *
-	 * Deliberately long. These files are only rewritten when the source
-	 * asset's mtime changes, so a live, still-referenced asset keeps its
-	 * original mtime forever — a short max-age here would delete assets the
-	 * current pages still link to. 30 days means a superseded file is
-	 * collected roughly a month after the update that orphaned it.
+	 * Deliberately long: an edge can keep HTML after its local copy is gone.
+	 * Rendered assets refresh their mtime at most once a day.
 	 *
 	 * Age ALONE is not a liveness test, and this docblock used to claim it
 	 * was safe because "a live one is regenerated (once) a month after it was
@@ -234,16 +230,25 @@ final class Cache_GC {
 	 * `is_referenced()` is the actual guard; this max-age only decides when
 	 * an UNREFERENCED file is collected. (#190)
 	 *
+	 * A static page can outlive its TTL while cron is delayed, then refill
+	 * an edge immediately before retirement. retain_page_assets() refreshes
+	 * only that page's linked outputs before removing the HTML, restarting
+	 * this grace even when the last PHP render was months ago. The maximum
+	 * supported TTL covers old settings and other blogs sharing min/.
+	 *
 	 * A filter returning <= 0 disables the min/ phase rather than deleting
 	 * everything — "no max age" is the safer reading of an unset value.
 	 */
 	public static function asset_max_age(): int {
+		$page_ttl = \XSpeed\Modules\Cache\CacheModule::MAX_EXPIRY_HOURS * HOUR_IN_SECONDS;
+
 		/**
 		 * Filter the max-age (seconds) for minified/combined assets.
 		 *
-		 * @param int $max_age Default 30 days.
+		 * @param int $max_age Default two maximum supported page lifetimes
+		 *                     plus one day (at least 30 days).
 		 */
-		return (int) apply_filters( 'xspeed_gc_asset_max_age', 30 * DAY_IN_SECONDS );
+		return (int) apply_filters( 'xspeed_gc_asset_max_age', max( 30 * DAY_IN_SECONDS, 2 * $page_ttl + DAY_IN_SECONDS ) );
 	}
 
 	/** Candidate files a single run may examine. */
@@ -380,8 +385,9 @@ final class Cache_GC {
 			$max_age = 'min' === $phase ? $asset_ttl : self::page_max_age( $phase, $path, $default_ttl );
 			if ( ! self::is_stale( $path, $now, $max_age ) ) {
 				if ( 'min' !== $phase && self::links_missing_builder_asset( $path ) ) {
-					self::delete_entry( $path );
-					++$removed;
+					if ( self::delete_entry( $path ) ) {
+						++$removed;
+					}
 				}
 				continue;
 			}
@@ -402,12 +408,16 @@ final class Cache_GC {
 			// fact. Without it GC deleted files every cached page pointed at
 			// and left the pages in place, so the site served 200s full of
 			// 404s. (#190)
-			if ( 'min' === $phase && self::is_referenced( $path ) ) {
-				continue;
+			$deleted = 'min' === $phase
+				? Asset_Combiner::with_asset_lock( $path, static function () use ( $path, $now, $max_age ): bool {
+					if ( self::is_referenced( $path ) ) { return false; }
+					clearstatcache( true, $path );
+					return self::is_stale( $path, $now, $max_age ) && self::delete_entry( $path, true );
+				} )
+				: self::delete_entry( $path );
+			if ( $deleted ) {
+				++$removed;
 			}
-
-			self::delete_entry( $path );
-			++$removed;
 		}
 
 		return array( $removed, '' );
@@ -449,7 +459,7 @@ final class Cache_GC {
 				 * out instead of lingering forever. (QA B1 on #166)
 				 *
 				 * Depth alone is not the guard against min/ and rest/: those
-				 * are excluded by name, at either level, because the sweep now
+				 * are excluded at the shared root because the sweep now
 				 * recurses and would otherwise treat their contents as pages.
 				 */
 				if ( '.html' !== substr( $name, -5 ) ) {
@@ -462,12 +472,11 @@ final class Cache_GC {
 				if ( ! $depth1 && ! $depth2 && ! $depth3 ) {
 					return false;
 				}
-				// Walk up to the cache root looking for a reserved directory,
-				// so `min/` and `rest/` are excluded however deep we are.
-				for ( $dir = $parent; strlen( $dir ) > strlen( XSPEED_CACHE_DIR ); $dir = dirname( $dir ) ) {
-					if ( in_array( basename( $dir ), array( 'min', 'rest' ), true ) ) {
-						return false;
-					}
+				// Only root-level min/ and rest/ are shared stores; a subsite may use either name.
+				$relative = ltrim( substr( $path, strlen( XSPEED_CACHE_DIR ) ), '/' );
+				$segments = explode( '/', $relative );
+				if ( in_array( $segments[0], array( 'min', 'rest' ), true ) ) {
+					return false;
 				}
 				return true;
 			case 'static':
@@ -683,6 +692,99 @@ final class Cache_GC {
 		return false;
 	}
 
+	/** Generated asset paths relative to min/, shared by retention and GC. */
+	private static function asset_references( string $html ): array {
+		preg_match_all( '#/cache/xspeed/min/([^"\'\s?>]+\.(?:css|js))#', $html, $matches );
+		return array_unique( $matches[1] );
+	}
+
+	/**
+	 * Protect links before withdrawing locally serveable HTML.
+	 *
+	 * Static rewrites can refill an edge from overdue HTML right up to its
+	 * removal. Start a fresh asset grace here, not at its last PHP render.
+	 * If we cannot read or protect a retirement, leave its HTML as evidence
+	 * for the collector to fail closed on a later request too.
+	 */
+	public static function retain_page_assets( string $path ): bool {
+		if ( '.html' !== substr( $path, -5 ) || ! is_file( $path ) ) {
+			return true;
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- our cached HTML during purge/cron; WP_Filesystem needs admin context.
+		$html = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure refuses retirement.
+		if ( false === $html ) {
+			return false;
+		}
+		$references = self::asset_references( $html );
+		if ( ! $references ) {
+			return true;
+		}
+		$min  = Minifier::min_dir();
+		$root = realpath( $min );
+		if ( false === $root ) {
+			// No assets folder means no linked file to keep. An unsearchable
+			// ancestor cannot prove the folder is absent, so that refuses.
+			return ! file_exists( $min ) && self::directory_path_searchable( dirname( $min ) );
+		}
+		$now = time();
+		foreach ( $references as $rel ) {
+			// Nearly every page links the same files, so a purge of thousands
+			// of pages resolved, locked and touched each one thousands of
+			// times: 5 to 8 s for 3,000 pages, against 0.6 s before #1066.
+			// A file this request touched in the last minute already has a
+			// fresh grace, and the minute is nothing against that grace.
+			// The file's own mtime must still show that touch: a file put
+			// back or replaced since then is touched again. One stat is far
+			// cheaper than the lock and touch it saves.
+			$seen = $root . '/' . $rel;
+			if ( isset( self::$retained[ $seen ] ) && $now - self::$retained[ $seen ] < MINUTE_IN_SECONDS ) {
+				clearstatcache( true, $seen );
+				if ( @filemtime( $seen ) >= self::$retained[ $seen ] ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a missing file is touched (and refused) below.
+					continue;
+				}
+			}
+			$file = realpath( $seen );
+			if ( false === $file ) {
+				// Distinguish a missing output from an inaccessible parent.
+				if ( ! self::directory_path_searchable( dirname( $root . '/' . $rel ) ) ) {
+					return false;
+				}
+				continue;
+			}
+			// Cached markup is not authority to touch files outside min/.
+			if ( 0 !== strpos( $file, $root . DIRECTORY_SEPARATOR ) ) {
+				continue;
+			}
+			if ( ! Asset_Combiner::mark_in_use( $file, true ) ) {
+				return false;
+			}
+			self::$retained[ $seen ] = $now;
+		}
+		return true;
+	}
+
+	/** @var array<string,int> Linked files this request touched, with when. */
+	private static array $retained = array();
+
+	/**
+	 * A failed child stat cannot prove absence under an unsearchable ancestor.
+	 *
+	 * The nearest folder that exists decides. Statting it already searched
+	 * every folder above it, and walking on to / statted folders outside
+	 * open_basedir, which logged a warning for each one on every run and
+	 * every page retirement (#1017).
+	 */
+	private static function directory_path_searchable( string $dir ): bool {
+		while ( ! is_dir( $dir ) ) {
+			$parent = dirname( $dir );
+			if ( $parent === $dir ) {
+				return true;
+			}
+			$dir = $parent;
+		}
+		return is_executable( $dir );
+	}
+
 	/**
 	 * Is this asset linked from any cached page?
 	 *
@@ -701,7 +803,7 @@ final class Cache_GC {
 		// carries — absolute paths differ between the cache dir and the URL.
 		$rel = ltrim( str_replace( $min_root, '', $path ), '/' );
 
-		return isset( self::$referenced[ $rel ] );
+		return isset( self::$referenced['*'] ) || isset( self::$referenced[ $rel ] );
 	}
 
 	/**
@@ -714,24 +816,33 @@ final class Cache_GC {
 
 		foreach ( array( 'flat', 'static' ) as $phase ) {
 			$root = self::phase_root( $phase );
-			if ( null === $root || ! is_dir( $root ) ) {
+			if ( null === $root ) {
 				continue;
 			}
-			foreach ( self::files( $root, 'flat' !== $phase ) as $file ) {
-				if ( '.html' !== substr( $file, -5 ) ) {
+			if ( ! self::directory_path_searchable( $root ) ) {
+				$found['*'] = true;
+				continue;
+			}
+			if ( ! is_dir( $root ) ) {
+				continue;
+			}
+			$complete = true;
+			foreach ( self::files( $root, true, $complete ) as $file ) {
+				if ( ! self::is_candidate( $phase, $file ) ) {
 					continue;
 				}
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reading our own cache file; WP_Filesystem is unavailable in cron context.
-				$html = (string) @file_get_contents( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a concurrent purge can unlink mid-walk; '' is handled.
-				if ( '' === $html ) {
+				$html = @file_get_contents( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- unreadable HTML makes references unknown.
+				if ( false === $html ) {
+					$found['*'] = true;
 					continue;
 				}
-				if ( ! preg_match_all( '#/cache/xspeed/min/([^"\'\s?>]+\.(?:css|js))#', $html, $m ) ) {
-					continue;
-				}
-				foreach ( $m[1] as $rel ) {
+				foreach ( self::asset_references( $html ) as $rel ) {
 					$found[ $rel ] = true;
 				}
+			}
+			if ( ! $complete ) {
+				$found['*'] = true;
 			}
 		}
 
@@ -742,8 +853,19 @@ final class Cache_GC {
 	 * Delete a cache entry and every sibling that only exists because of it,
 	 * so the sweep never creates the orphans it is there to remove.
 	 */
-	private static function delete_entry( string $path ): void {
+	private static function delete_entry( string $path, bool $owned = false ): bool {
+		if ( ! $owned ) { return Asset_Combiner::with_asset_lock( $path, static fn () => self::delete_entry( $path, true ) ); }
+		clearstatcache( true, $path );
+		if ( ! is_file( $path ) ) { return false; }
+		if ( ! self::retain_page_assets( $path ) ) {
+			return false;
+		}
 		wp_delete_file( $path );
+		clearstatcache( true, $path );
+		if ( file_exists( $path ) ) {
+			// The body survived, so its metadata and compressed copies stay with it.
+			return false;
+		}
 		self::delete_siblings( $path );
 
 		// Deleting an asset and invalidating the pages that embed it are ONE
@@ -757,6 +879,8 @@ final class Cache_GC {
 		if ( null !== $min_root && 0 === strpos( $path, $min_root . '/' ) ) {
 			self::purge_pages_referencing( ltrim( str_replace( $min_root, '', $path ), '/' ) );
 		}
+		clearstatcache( true, $path );
+		return ! file_exists( $path );
 	}
 
 	/**
@@ -771,7 +895,7 @@ final class Cache_GC {
 	 * it (#636).
 	 */
 	private static function delete_siblings( string $path ): void {
-		$siblings = array( $path . '.br', $path . '.br.size' );
+		$siblings = array( $path . '.br', $path . '.br.size', $path . '.generation' );
 		if ( '.html' === substr( $path, -5 ) ) {
 			$siblings[] = substr( $path, 0, -5 ) . '.meta';
 		}
@@ -804,8 +928,9 @@ final class Cache_GC {
 			if ( null === $root || ! is_dir( $root ) ) {
 				continue;
 			}
-			foreach ( self::files( $root, 'flat' !== $phase ) as $file ) {
-				if ( '.html' !== substr( $file, -5 ) ) {
+			$complete = true;
+			foreach ( self::files( $root, true, $complete ) as $file ) {
+				if ( ! self::is_candidate( $phase, $file ) ) {
 					continue;
 				}
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- reading our own cache file; WP_Filesystem is unavailable in cron context.
@@ -814,8 +939,7 @@ final class Cache_GC {
 					continue;
 				}
 
-				wp_delete_file( $file );
-				self::delete_siblings( $file );
+				self::delete_entry( $file );
 			}
 		}
 	}
@@ -831,9 +955,14 @@ final class Cache_GC {
 	 * @param bool   $recursive Descend into subdirectories.
 	 * @return \Generator<string>
 	 */
-	private static function files( string $dir, bool $recursive = true ): \Generator {
+	private static function files( string $dir, bool $recursive = true, ?bool &$complete = null ): \Generator {
+		if ( ! is_executable( $dir ) ) {
+			$complete = false;
+			return;
+		}
 		$entries = @scandir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- unreadable directory is not fatal; empty walk is the right answer.
 		if ( false === $entries ) {
+			$complete = false;
 			return;
 		}
 		// Walk in the order the resume cursor compares paths: a directory
@@ -852,7 +981,7 @@ final class Cache_GC {
 			$path = $dir . '/' . $entry;
 			if ( is_dir( $path ) ) {
 				if ( $recursive ) {
-					yield from self::files( $path );
+					yield from self::files( $path, true, $complete );
 				}
 				continue;
 			}

@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check } from 'lucide-react';
+import { LAYER_Z, useLayer } from './layers';
 
 /**
  * Styled single-select dropdown. Replaces the native <select> wherever a
@@ -53,6 +54,8 @@ export function Select({
   disabled = false,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
+  // A layer while open, so a dialog under it leaves Escape and clicks to it.
+  useLayer(open);
   const [activeIndex, setActiveIndex] = useState(0);
   const [position, setPosition] = useState<{
     top: number;
@@ -167,6 +170,8 @@ export function Select({
     if (disabled) return;
     if (e.key === 'Escape') {
       e.preventDefault();
+      // Closes the menu only, not a dialog it sits in.
+      e.stopPropagation();
       setOpen(false);
       triggerRef.current?.focus();
       return;
@@ -253,6 +258,9 @@ export function Select({
             id={listboxId}
             tabIndex={-1}
             onKeyDown={onMenuKey}
+            // Inside a dialog the menu is a portal outside the panel: a press
+            // on it must not reach the dialog's "pressed outside, close".
+            onMouseDown={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
               top: position.top,
@@ -261,7 +269,8 @@ export function Select({
               maxWidth: position.maxWidth,
               maxHeight: position.maxHeight,
               width: 'max-content',
-              zIndex: 60,
+              // Above a Modal or drawer, where a select also lives (§24.66).
+              zIndex: LAYER_Z.floating,
             }}
             className="overflow-y-auto rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg py-1 focus:outline-none"
           >

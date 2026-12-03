@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Copy } from 'lucide-react';
 import { __ } from '../i18n';
+import { canCopy, copyText } from '../copyText';
 
 /**
  * Record card (DESIGN.md §24.54): one DNS record a person has to type in
@@ -106,24 +107,22 @@ export function CopyButton({ value, label = __('Copy') }: { value: string; label
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setState('idle'), next === 'copied' ? 1600 : 4000);
   };
+  const available = canCopy(value);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      settle('copied');
-    } catch {
-      settle('manual');
-    }
+    if (!available) return;
+    settle((await copyText(value)) ? 'copied' : 'manual');
   };
   return (
     <span className="relative inline-flex">
       <button
         type="button"
         onClick={() => void copy()}
+        disabled={!available}
         aria-label={`${label} ${value}`}
         className={`inline-flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-control px-3 text-[12.5px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
           state === 'copied'
             ? 'bg-success text-on-primary'
-            : 'bg-primary-tint text-on-tint hover:bg-primary hover:text-on-primary'
+            : 'bg-primary-tint text-on-tint hover:bg-primary hover:text-on-primary disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary-tint disabled:hover:text-on-tint'
         }`}
       >
         {state === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}

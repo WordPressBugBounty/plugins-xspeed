@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { __ } from '../i18n';
 import { useEscapeWpStackingContext } from '../hooks/useEscapeWpStackingContext';
+import { useLayer } from './layers';
 
 /**
  * Modal — a focused interruption the user has to answer or dismiss.
@@ -51,6 +52,7 @@ export function Modal({
   labelledBy,
   variant = 'center',
   size = 'md',
+  footer,
 }: {
   open: boolean;
   onClose: () => void;
@@ -60,12 +62,60 @@ export function Modal({
   labelledBy?: string;
   /** `center` = the original card. `drawer` = right-hand slide-over. */
   variant?: 'center' | 'drawer';
-  /** Panel width. `md` is the historical `max-w-md` — do not change it. */
-  size?: 'md' | 'lg' | 'xl' | 'workspace';
+  /**
+   * Panel width. `md` is the historical `max-w-md` — do not change it.
+   * `video` sizes the panel to a 16:9 player that fits the viewport height,
+   * with no body padding, so the video runs edge to edge (§24.59).
+   */
+  size?: 'md' | 'lg' | 'xl' | 'workspace' | 'video' | 'sheet';
+  /**
+   * Drawer only: actions pinned under the scrolling body, so Save stays on
+   * screen however long the form is (§24.29).
+   */
+  footer?: React.ReactNode;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const drawer = variant === 'drawer';
+  /*
+   * A drawer slides in and out (§24.29), so it stays mounted for the length
+   * of the slide after `open` goes false. While it slides out it is inert and
+   * hidden from assistive tech: as far as anyone can tell it is closed. The
+   * centred card has no motion and mounts exactly when `open` says.
+   */
+  const [shown, setShown] = useState(open);
+  const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    if (!drawer) return;
+    if (open) {
+      setShown(true);
+      const raf = window.requestAnimationFrame(() => setEntered(true));
+      return () => window.cancelAnimationFrame(raf);
+    }
+    setEntered(false);
+    const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (still) {
+      setShown(false);
+      return;
+    }
+    const t = window.setTimeout(() => setShown(false), SLIDE_MS);
+    return () => window.clearTimeout(t);
+  }, [open, drawer]);
+  const mounted = drawer ? open || shown : open;
+  const closing = drawer && !open && shown;
+  // React 18 has no `inert` prop; set the attribute so nothing in a sliding-out
+  // drawer can take focus or a click.
+  useEffect(() => {
+    const el = dialogRef.current;
+    if (!el) return;
+    if (closing) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+  }, [closing]);
   /** The element focused before we opened, so we can hand focus back. */
   const restoreRef = useRef<HTMLElement | null>(null);
+
+  // A select, info popover or menu opened from inside the dialog is a layer
+  // above it: its Escape and its clicks are not the dialog's. (§24.66)
+  const isTop = useLayer(open);
 
   const close = useCallback(() => {
     if (dismissible) onClose();
@@ -97,13 +147,14 @@ export function Modal({
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (!isTop()) return;
         e.stopPropagation();
         close();
       }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, close]);
+  }, [open, close, isTop]);
 
   // Lock background scroll. Restores the previous value rather than clearing,
   // so we don't stomp on a lock something else set.
@@ -116,10 +167,11 @@ export function Modal({
     };
   }, [open]);
 
-  // Escape WP's stacking context — see the hook for why this is needed.
-  useEscapeWpStackingContext(open);
+  // Escape WP's stacking context — see the hook for why this is needed. Held
+  // through a drawer's slide out, or the admin menu paints over it mid-slide.
+  useEscapeWpStackingContext(mounted);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   /** Keep Tab inside the dialog. */
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -139,10 +191,19 @@ export function Modal({
     }
   };
 
-  const drawer = variant === 'drawer';
   // `md` reproduces the original class exactly, so a caller that passes neither
   // prop renders byte-identically to before this variant existed.
-  const width = { md: 'max-w-md', lg: 'max-w-2xl', xl: 'max-w-4xl', workspace: 'max-w-5xl' }[size];
+  const video = size === 'video';
+  const width = {
+    md: 'max-w-md',
+    lg: 'max-w-2xl',
+    xl: 'max-w-4xl',
+    workspace: 'max-w-5xl',
+    video: 'my-auto shrink-0 overflow-hidden',
+    // A form panel: about 560px, never past 90% of the screen, and the whole
+    // screen below the `sm` breakpoint (640px).
+    sheet: 'max-w-none sm:max-w-[min(560px,90vw)]',
+  }[size];
 
   return createPortal(
     <div
@@ -152,9 +213,16 @@ export function Modal({
           // height. No padding: the drawer meets the viewport edges, where the
           // centred card deliberately keeps a gutter.
           ? 'fixed inset-0 z-[100000] flex items-stretch justify-end pt-[var(--wp-admin--admin-bar--height,32px)]'
-          : 'fixed inset-0 z-[100000] flex items-center justify-center p-4'
+          : video
+            // Top-aligned and scrollable, with the panel centred by my-auto:
+            // on a screen shorter than the 200px-minimum player plus its
+            // header and footer, the person can scroll to Close and the
+            // footer instead of losing them off both edges.
+            ? 'fixed inset-0 z-[100000] flex items-start justify-center overflow-y-auto p-4'
+            : 'fixed inset-0 z-[100000] flex items-center justify-center p-4'
       }
       onMouseDown={(e) => {
+        if (closing || !isTop()) return;
         // Close only when the press STARTS outside the panel, so a drag that
         // began on text inside doesn't dismiss when released on the scrim.
         if (dialogRef.current && !dialogRef.current.contains(e.target as Node)) {
@@ -162,23 +230,37 @@ export function Modal({
         }
       }}
     >
-      <div className="fixed inset-0 bg-black/40" aria-hidden="true" />
+      <div
+        className={
+          drawer
+            // Below the WordPress admin bar, which stays as it was: dimming it
+            // read as the bar having gone. A press on it still closes, since
+            // the transparent wrapper sits over it.
+            ? `fixed inset-x-0 bottom-0 top-[var(--wp-admin--admin-bar--height,32px)] bg-black/40 transition-opacity duration-200 ease-out motion-reduce:transition-none ${entered ? 'opacity-100' : 'opacity-0'}`
+            : 'fixed inset-0 bg-black/40'
+        }
+        aria-hidden="true"
+      />
 
       <div
         ref={dialogRef}
         role="dialog"
+        aria-hidden={closing ? true : undefined}
         aria-modal="true"
         aria-label={labelledBy ? undefined : title}
         aria-labelledby={labelledBy}
         tabIndex={-1}
         onKeyDown={onKeyDown}
+        // The panel is as wide as a 16:9 player whose height leaves room for
+        // the header and footer, so Close stays on screen on short displays.
+        style={video ? { maxWidth: 'min(900px, max(300px, calc((100vh - 180px) * 16 / 9)))' } : undefined}
         className={
           drawer
             // Rounded on the leading edge only — the trailing edge is the
             // viewport. min-h-0 + flex-col is what lets the BODY scroll while
             // the header stays put; without it the whole panel scrolls and the
             // close button leaves the screen on tall content.
-            ? `relative flex h-full w-full ${width} flex-col overflow-hidden rounded-l-card border-l border-y border-line bg-paper shadow-xl focus:outline-none`
+            ? `relative flex h-full w-full ${width} flex-col overflow-hidden rounded-l-card border-l border-y border-line bg-paper shadow-xl focus:outline-none transition-transform duration-200 ease-out motion-reduce:transition-none ${entered ? 'translate-x-0' : 'translate-x-full'}`
             : `relative w-full ${width} rounded-card border border-line bg-paper shadow-xl focus:outline-none`
         }
       >
@@ -186,6 +268,8 @@ export function Modal({
           className={
             drawer
               ? 'flex items-start gap-3 border-b border-line px-5 py-4 shrink-0'
+              : video
+              ? 'flex items-start gap-3 px-5 py-4'
               : 'flex items-start gap-3 px-5 pt-5'
           }
         >
@@ -202,9 +286,12 @@ export function Modal({
           )}
         </div>
 
-        <div className={drawer ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain p-5' : 'px-5 pb-5 pt-3'}>
+        <div className={drawer ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain p-5' : video ? '' : 'px-5 pb-5 pt-3'}>
           {children}
         </div>
+        {drawer && footer ? (
+          <div className="shrink-0 border-t border-line bg-paper px-5 py-3">{footer}</div>
+        ) : null}
       </div>
     </div>,
     // Fall back to body only if the app root is somehow absent — an unstyled
@@ -220,5 +307,8 @@ export function Modal({
  * own Tab order, so including it here would trap focus on an element the user
  * can never reach.
  */
+/** How long a drawer takes to slide, matching `duration-200` above. */
+const SLIDE_MS = 200;
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';

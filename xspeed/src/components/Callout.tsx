@@ -3,6 +3,7 @@ import { Info, AlertTriangle, AlertCircle, CheckCircle2, Copy, Check, ArrowRight
 import type { LucideIcon } from 'lucide-react';
 import { buildDeepLink } from './deepLink';
 import type { NoticeAction } from '../types';
+import { copyText } from '../copyText';
 
 export type CalloutTone = 'info' | 'warn' | 'danger' | 'success';
 
@@ -102,8 +103,7 @@ export function Callout({ tone, title, body, snippet, action }: CalloutProps) {
   const t = TONES[tone];
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    if (!snippet) return;
-    await navigator.clipboard.writeText(snippet);
+    if (!(await copyText(snippet))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };

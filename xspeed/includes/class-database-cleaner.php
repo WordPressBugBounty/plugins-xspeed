@@ -480,7 +480,19 @@ final class Database_Cleaner {
 			return array();
 		}
 		$out = array();
+		// The main site's prefix also matches every other site's tables and
+		// the network's own (users, blogs, sitemeta). Someone who may not
+		// change the whole network gets only the main site's tables. (#1081)
+		$skip = self::network_tables_to_skip( $wpdb, (string) $prefix );
 		foreach ( $tables as $table ) {
+			// `_` in LIKE matches any character, so site 2's `wp_2_%` also
+			// listed sites 20 to 29's tables, and site 2 optimized them (#1057).
+			if ( '' !== (string) $prefix && 0 !== strpos( (string) $table, (string) $prefix ) ) {
+				continue;
+			}
+			if ( null !== $skip && ( isset( $skip[ (string) $table ] ) || 1 === preg_match( '/^' . preg_quote( (string) $prefix, '/' ) . '\\d+_/', (string) $table ) ) ) {
+				continue;
+			}
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Table name comes from SHOW TABLES on our prefix; safe to interpolate. OPTIMIZE TABLE is a maintenance DDL, not cacheable.
 			$ok = $wpdb->query( 'OPTIMIZE TABLE `' . esc_sql( $table ) . '`' );
 			$out[ $table ] = false !== $ok;
@@ -498,6 +510,38 @@ final class Database_Cleaner {
 	}
 
 	/**
+	 * The network tables optimize_tables() leaves alone, keyed by name, or
+	 * null when it may optimize every table its prefix lists: a single site,
+	 * a subsite (its prefix lists only its own), or a caller who may change
+	 * the whole network.
+	 *
+	 * @param object $wpdb   The database.
+	 * @param string $prefix This site's table prefix.
+	 * @return array<string,bool>|null
+	 */
+	private static function network_tables_to_skip( $wpdb, string $prefix ): ?array {
+		if ( ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
+			return null;
+		}
+		$base = isset( $wpdb->base_prefix ) ? (string) $wpdb->base_prefix : $prefix;
+		if ( $prefix !== $base ) {
+			return null;
+		}
+		if ( ! class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Principal' ) || \XSpeed\Modules\Mcp\Mcp_Principal::may_reach_network() ) {
+			return null;
+		}
+		$global = array_merge(
+			isset( $wpdb->global_tables ) && is_array( $wpdb->global_tables ) ? $wpdb->global_tables : array( 'users', 'usermeta' ),
+			isset( $wpdb->ms_global_tables ) && is_array( $wpdb->ms_global_tables ) ? $wpdb->ms_global_tables : array( 'blogs', 'blogmeta', 'signups', 'site', 'sitemeta', 'registration_log' )
+		);
+		$skip = array();
+		foreach ( $global as $name ) {
+			$skip[ $base . $name ] = true;
+		}
+		return $skip;
+	}
+
+		/**
 	 * Register / cancel the cleanup cron schedule. Called from the
 	 * DatabaseModule's settings-change hook.
 	 */

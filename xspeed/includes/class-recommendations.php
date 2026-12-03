@@ -422,6 +422,12 @@ final class Recommendations {
 					array( 'status' => 400 )
 				);
 			}
+			if ( ! Settings_Manager::network_write_allowed( (string) $action['module'] ) ) {
+				return \XSpeed\Modules\Mcp\Mcp_Principal::network_refusal(
+					__( 'this recommendation', 'xspeed' ),
+					__( 'Its settings are written into files every site of the network reads.', 'xspeed' )
+				);
+			}
 			Settings_Manager::update( (string) $action['module'], (array) $action['values'] );
 			return array(
 				'applied'         => $id,

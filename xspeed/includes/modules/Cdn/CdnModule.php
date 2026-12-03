@@ -23,6 +23,11 @@ final class CdnModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'enabled' => false,
+	);
+
 	/**
 	 * Return the memoized CDN decision for this request.
 	 *
@@ -149,6 +154,9 @@ final class CdnModule extends Module {
 		// Rewriting asset hosts under a builder editor sends the editor's own
 		// scripts to the CDN, where the copy can be stale or absent. (#281)
 		if ( \XSpeed\Builder_Editor::is_active() ) {
+			return;
+		}
+		if ( $this->plain_fields_empty( array( 'enabled' ) ) ) {
 			return;
 		}
 		$opts = $this->get_settings();

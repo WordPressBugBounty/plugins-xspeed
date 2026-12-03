@@ -25,7 +25,8 @@
  *     connection_token:string (what the user pastes into their AI client),
  *     connected:       bool,
  *     connected_at:    int (unix ts),
- *     scopes:          string[] (e.g. ['read','write'])
+ *     scopes:          string[] (e.g. ['read','write']),
+ *     user_id:         int (the admin who minted the token; 0 when unknown)
  *   }
  *
  * @package XSpeed
@@ -41,6 +42,13 @@ final class Mcp_Pairing {
 
 	/** Option key holding all MCP pairing state. */
 	public const OPTION = 'xspeed_module_mcp';
+
+	/**
+	 * Every REST call reads the token, and on a site whose module rows are
+	 * all autoloaded a row alloptions lacks reads as missing, so a token
+	 * stored without autoload answered 401 (#1083).
+	 */
+	private const AUTOLOAD = true;
 
 	/**
 	 * Optional hosted broker base URL, for the single-vanity-URL path.
@@ -148,7 +156,7 @@ final class Mcp_Pairing {
 	/**
 	 * Current pairing state, defaults merged.
 	 *
-	 * @return array{site_token:string,connection_token:string,connected:bool,connected_at:int,scopes:string[]}
+	 * @return array{site_token:string,connection_token:string,connected:bool,connected_at:int,scopes:string[],user_id:int}
 	 */
 	public static function state(): array {
 		$stored = get_option( self::OPTION, array() );
@@ -163,7 +171,45 @@ final class Mcp_Pairing {
 			'scopes'           => isset( $stored['scopes'] ) && is_array( $stored['scopes'] )
 				? array_values( array_map( 'strval', $stored['scopes'] ) )
 				: array(),
+			'user_id'          => isset( $stored['user_id'] ) ? (int) $stored['user_id'] : 0,
 		);
+	}
+
+	/**
+	 * The admin who minted the current token: the person a pairing-token
+	 * call acts for (Mcp_Principal). 0 for a token minted from WP-CLI
+	 * without --user, or before the owner was recorded.
+	 */
+	public static function owner_id(): int {
+		return self::state()['user_id'];
+	}
+
+	/**
+	 * Whether this user may be shown or handed the token.
+	 *
+	 * On multisite a token minted by a network administrator acts with that
+	 * administrator's authority (Mcp_Principal), so a site administrator who
+	 * could read it would act as them. They see the connection without the
+	 * token, and Rotate gives them a token of their own. Everywhere else, and
+	 * for a token with no recorded owner, anyone allowed into the panel may
+	 * see it, as before.
+	 *
+	 * @param int $user_id The viewer.
+	 */
+	public static function may_hold( int $user_id ): bool {
+		if ( ! is_multisite() ) {
+			return true;
+		}
+		$owner = self::owner_id();
+		if ( $owner <= 0 || $owner === $user_id ) {
+			return true;
+		}
+		return ! is_super_admin( $owner ) || ( $user_id > 0 && is_super_admin( $user_id ) );
+	}
+
+	/** Whether the current user may read the token in the panel. */
+	public static function token_visible(): bool {
+		return self::may_hold( function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0 );
 	}
 
 	/** The stored site token (secret). Empty string when not connected. */
@@ -188,12 +234,15 @@ final class Mcp_Pairing {
 	 * @return array<string,mixed>
 	 */
 	public static function public_status(): array {
-		$state = self::state();
+		$state   = self::state();
+		$visible = self::token_visible();
 		return array(
 			'connected'         => self::is_connected(),
-			'connection_token'  => $state['connection_token'],
+			'connection_token'  => $visible ? $state['connection_token'] : '',
+			// True when a token exists that this admin may not read (see may_hold()).
+			'token_hidden'      => ! $visible && '' !== $state['site_token'],
 			// The single paste-in URL (token embedded). Convenient fallback.
-			'connect_url'       => self::connect_url(),
+			'connect_url'       => $visible ? self::connect_url() : '',
 			'mcp_endpoint'      => self::site_endpoint(),
 			'mcp_endpoint_rest' => self::site_endpoint_fallback(),
 			'broker_endpoint'   => self::broker_url() . '/mcp',
@@ -203,10 +252,13 @@ final class Mcp_Pairing {
 			// Ready-to-paste connection recipes (header-based — token never in
 			// the URL, so it can't leak into server/proxy logs). Empty when
 			// not connected.
-			'config'            => self::config_snippets(),
+			'config'            => $visible ? self::config_snippets() : array(
+				'cli'  => '',
+				'json' => '',
+			),
 			// A drop-in instruction the user can paste into their AI client so
 			// it knows what it's connected to and how to behave.
-			'ai_prompt'         => self::ai_prompt(),
+			'ai_prompt'         => $visible ? self::ai_prompt() : '',
 			// The tool catalog (name + short description + whether it writes),
 			// so the panel can show the user exactly what the AI can do.
 			'tools'             => self::tools_summary(),
@@ -386,13 +438,21 @@ final class Mcp_Pairing {
 	 *                        re-connect preserves the existing scopes so an
 	 *                        already-paired client's access doesn't silently
 	 *                        change. Use rotate() to change scopes.
+	 * @param int|null $owner The admin a new token belongs to; null for the
+	 *                        current user. A reused token keeps its owner.
 	 * @return array<string,mixed> Public status on success.
 	 */
-	public static function connect( bool $read_only = false ) {
+	public static function connect( bool $read_only = false, ?int $owner = null ) {
 		// Reuse an existing token so re-connecting doesn't break a client
 		// that's already paired; otherwise mint a fresh 32-byte secret.
 		$state    = self::state();
 		$existing = '' !== $state['site_token'];
+		// On a network a token with no owner may already be in a site
+		// administrator's hands: handing it to the admin who connects gave
+		// that holder network rights (R8). Mint a new one instead.
+		if ( $existing && $state['user_id'] <= 0 && function_exists( 'is_multisite' ) && is_multisite() ) {
+			$existing = false;
+		}
 		$token    = $existing ? $state['site_token'] : self::mint_token();
 		// Preserve scopes on re-connect; only a fresh token honors read_only.
 		$scopes = $existing && ! empty( $state['scopes'] )
@@ -409,8 +469,13 @@ final class Mcp_Pairing {
 				'connected'        => true,
 				'connected_at'     => $existing ? $state['connected_at'] : time(),
 				'scopes'           => $scopes,
+				// A reused token keeps its owner. One made before owners were
+				// recorded has none and acts for no one, so the admin who
+				// connects now takes it over: before, Connect left such a
+				// connection refused and only Rotate helped. (#1081)
+				'user_id'          => $existing && $state['user_id'] > 0 ? $state['user_id'] : self::owner_for( $owner ),
 			),
-			false
+			self::AUTOLOAD
 		);
 
 		if ( ! $existing ) {
@@ -429,9 +494,11 @@ final class Mcp_Pairing {
 	 *
 	 * @param bool|null $read_only null = keep current scopes; true/false =
 	 *                             set read-only on/off for the new token.
+	 * @param int|null  $owner     The admin the new token belongs to; null
+	 *                             for the current user.
 	 * @return array<string,mixed> Public status with the fresh token.
 	 */
-	public static function rotate( ?bool $read_only = null ): array {
+	public static function rotate( ?bool $read_only = null, ?int $owner = null ): array {
 		$state  = self::state();
 		$scopes = null === $read_only
 			? ( ! empty( $state['scopes'] ) ? $state['scopes'] : self::DEFAULT_SCOPES )
@@ -446,8 +513,9 @@ final class Mcp_Pairing {
 				'connected'        => true,
 				'connected_at'     => time(),
 				'scopes'           => $scopes,
+				'user_id'          => self::owner_for( $owner ),
 			),
-			false
+			self::AUTOLOAD
 		);
 
 		/** This action is documented in Mcp_Pairing::TOKEN_CHANGED_ACTION. */
@@ -484,8 +552,9 @@ final class Mcp_Pairing {
 				'connected'        => true,
 				'connected_at'     => $state['connected_at'],
 				'scopes'           => self::scopes_for( $read_only ),
+				'user_id'          => $state['user_id'],
 			),
-			false
+			self::AUTOLOAD
 		);
 
 		return self::public_status();
@@ -522,6 +591,18 @@ final class Mcp_Pairing {
 		Mcp_OAuth::revoke_all();
 
 		return self::public_status();
+	}
+
+	/**
+	 * The owner recorded with a new token.
+	 *
+	 * @param int|null $owner Given owner; null for the current user.
+	 */
+	private static function owner_for( ?int $owner ): int {
+		if ( null !== $owner ) {
+			return max( 0, $owner );
+		}
+		return function_exists( 'get_current_user_id' ) ? max( 0, (int) get_current_user_id() ) : 0;
 	}
 
 	/** Mint a 32-byte URL-safe-ish random token (64 hex chars). */

@@ -1021,8 +1021,9 @@ final class Mcp_OAuth {
 
 	/** Whether a redirect_uri is structurally acceptable (http(s) or a custom scheme). */
 	private static function is_valid_redirect_uri( string $uri ): bool {
-		$uri = trim( $uri );
-		if ( '' === $uri ) {
+		// Stored and later matched exactly as sent, so it is checked exactly
+		// as sent: a padded URI is refused, not trimmed for the check only.
+		if ( '' === $uri || trim( $uri ) !== $uri ) {
 			return false;
 		}
 		// Bound the length: without this a single registration could carry

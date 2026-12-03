@@ -22,6 +22,7 @@ import { Boxes, RefreshCw, KeyRound, ExternalLink, CheckCircle2, Power, Sparkles
 import { Callout } from '../Callout';
 import { hubLocalMessage } from '../hubLocal';
 import { CopySnippet } from '../CopySnippet';
+import { HiddenTokenNote } from '../mcp/HiddenTokenNote';
 import { InlineConfirm } from '../InlineConfirm';
 import { api } from '../../api/client';
 import { __ } from '../../i18n';
@@ -38,6 +39,8 @@ interface HubStatus {
   attached_at: number;
   site_url: string;
   site_token: string;
+  /** A token exists that this viewer may not read (a network administrator's, on multisite). */
+  token_hidden?: boolean;
   hub_url: string;
   add_site_url: string;
   /** One-click OAuth-attach redirect (Method 2) — carries a signed nonce. */
@@ -339,12 +342,16 @@ export function HubCard({ active }: HubCardProps) {
                 </div>
                 <CopySnippet content={status?.site_url ?? ''} />
               </div>
-              <div>
-                <div className="text-[11px] font-medium text-muted mb-1">
-                  Token
+              {status?.token_hidden ? (
+                <HiddenTokenNote />
+              ) : (
+                <div>
+                  <div className="text-[11px] font-medium text-muted mb-1">
+                    Token
+                  </div>
+                  <CopySnippet content={status?.site_token ?? ''} tone="blue" />
                 </div>
-                <CopySnippet content={status?.site_token ?? ''} tone="blue" />
-              </div>
+              )}
               <p className="text-[12px] text-muted">
                 Same token as your MCP connection — treat it like a password.
               </p>

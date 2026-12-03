@@ -159,13 +159,21 @@ final class Edge_Mode_Probe {
 	 * Only while a probe is running, and only for its token.
 	 */
 	public static function maybe_answer(): void {
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- an anonymous probe; the token below is the check.
-		$given = isset( $_GET[ self::PARAM ] ) ? sanitize_text_field( wp_unslash( $_GET[ self::PARAM ] ) ) : '';
-		if ( ! self::answers( $given ) ) {
+		if ( ! self::answers( self::given_token() ) ) {
 			return;
 		}
 		self::send_answer();
 		exit;
+	}
+
+	/**
+	 * The probe token in the query string, exactly as sent; '' when absent or
+	 * not a token. Never sanitized into shape first, so a token in tags or
+	 * with padding is no match (#958 QA round 6).
+	 */
+	public static function given_token(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- an anonymous probe; the token is the check.
+		return Request_Token::field( $_GET, self::PARAM, '/\A[A-Za-z0-9]{1,64}\z/' );
 	}
 
 	/**

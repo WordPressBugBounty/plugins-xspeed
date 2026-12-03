@@ -155,7 +155,9 @@ final class Mcp_Server {
 				if ( $is_notification || 0 === strpos( $method, 'notifications/' ) ) {
 					return null;
 				}
-				return self::error( $id, self::METHOD_NOT_FOUND, 'Method not found: ' . $method );
+				// The method is echoed back, so mask a credential flag in it as
+				// every other refusal does (#975).
+				return self::error( $id, self::METHOD_NOT_FOUND, 'Method not found: ' . Mcp_Activity_Log::redact_text( $method ) );
 		}
 	}
 
@@ -236,6 +238,7 @@ final class Mcp_Server {
 
 	private static function authorize( \WP_REST_Request $request ): bool {
 		self::$auth_kind = '';
+		Mcp_Principal::begin( 0 );
 		$presented = self::extract_token( $request );
 		if ( '' === $presented ) {
 			return false;
@@ -251,6 +254,8 @@ final class Mcp_Server {
 			Mcp_Tools::set_read_only_override( null );
 			Mcp_Tools::set_configure_override( null );
 			self::$auth_kind = 'site';
+			// A pairing-token call acts for the admin who minted the token.
+			Mcp_Principal::begin( Mcp_Pairing::owner_id() );
 			return true;
 		}
 
@@ -263,6 +268,8 @@ final class Mcp_Server {
 			Mcp_Tools::set_read_only_override( Mcp_OAuth::scope_is_read_only( $grant['scope'] ) );
 			Mcp_Tools::set_configure_override( Mcp_OAuth::scope_allows_configure( $grant['scope'] ) );
 			self::$auth_kind = 'oauth';
+			// An OAuth call acts for the admin who approved the grant.
+			Mcp_Principal::begin( (int) $grant['user_id'] );
 			return true;
 		}
 

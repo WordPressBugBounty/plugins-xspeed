@@ -15,6 +15,60 @@ class Rest_Api {
 
 	public function __construct() {
 		add_action( 'rest_api_init', array( $this, 'register' ) );
+		// On multisite the network gates must know a site administrator's
+		// dashboard request from work no user asked for. Their click reached
+		// every site, where their MCP connection is refused. (#1081)
+		add_filter( 'rest_request_before_callbacks', array( __CLASS__, 'begin_signed_in' ), 10, 3 );
+		add_filter( 'rest_request_after_callbacks', array( __CLASS__, 'end_signed_in' ), 10, 3 );
+	}
+
+	/** @var \WP_REST_Request[] The xSpeed requests that opened a signed-in scope. */
+	private static $scoped = array();
+
+	/**
+	 * Open the signed-in scope for an xSpeed route a user called.
+	 *
+	 * @param mixed            $response Response so far.
+	 * @param array            $handler  Route handler.
+	 * @param \WP_REST_Request $request  Request.
+	 * @return mixed The response, unchanged.
+	 */
+	public static function begin_signed_in( $response, $handler, $request ) {
+		unset( $handler );
+		if ( $request instanceof \WP_REST_Request && self::is_ours( $request ) && class_exists( '\\XSpeed\\Modules\\Mcp\\Mcp_Principal' ) ) {
+			\XSpeed\Modules\Mcp\Mcp_Principal::signed_in_begin();
+			self::$scoped[] = $request;
+		}
+		return $response;
+	}
+
+	/**
+	 * Close the scope begin_signed_in() opened for this request.
+	 *
+	 * @param mixed            $response Response.
+	 * @param array            $handler  Route handler.
+	 * @param \WP_REST_Request $request  Request.
+	 * @return mixed The response, unchanged.
+	 */
+	public static function end_signed_in( $response, $handler, $request ) {
+		unset( $handler );
+		$at = array_search( $request, self::$scoped, true );
+		if ( false !== $at ) {
+			unset( self::$scoped[ $at ] );
+			\XSpeed\Modules\Mcp\Mcp_Principal::signed_in_end();
+		}
+		return $response;
+	}
+
+	/**
+	 * Whether the request is for one of xSpeed's own routes.
+	 *
+	 * WordPress matches a route without regard to case, so /XSPEED/v1/…
+	 * reaches the same handler; a case-sensitive check left that spelling
+	 * outside the signed-in scope and past every network gate.
+	 */
+	private static function is_ours( \WP_REST_Request $request ): bool {
+		return 0 === stripos( (string) $request->get_route(), '/' . self::NAMESPACE_V1 . '/' );
 	}
 
 	public function register() {
@@ -534,22 +588,28 @@ class Rest_Api {
 		if ( 'all' === $type || 'object' === $type ) {
 			$report = Purge_Runner::run( array( $type ), $cause );
 		} else {
-			$count  = Cache::purge_type( $type, $cause );
-			$report = array(
-				'ok'        => true,
+			$count = Cache::purge_type( $type, $cause );
+			// A page that survived its delete is still served, so the page
+			// purge is a failure however many others went. The assets purge
+			// clears pages too, so the same holds for it.
+			$complete = Cache::purge_type_complete( $type );
+			$report   = array(
+				'ok'        => $complete,
 				'cause'     => $cause,
 				'requested' => array( $type ),
 				'types'     => array(
 					$type => array(
 						'label'   => self::purge_type_label( $type, $types[ $type ] ),
 						'group'   => $type,
-						'status'  => Purge_Runner::CLEARED,
+						'status'  => $complete ? Purge_Runner::CLEARED : Purge_Runner::FAILED,
 						// A handed-off type (Pro's Critical CSS, Unused CSS)
 						// reports 0 because nothing counts for it; a blank
 						// is honest where a zero would read as "was empty".
 						'entries' => in_array( $type, array( 'page', 'assets', 'rest' ), true ) ? $count : null,
 						'bytes'   => null,
-						'reason'  => '',
+						'reason'  => $complete ? '' : ( 'assets' === $type
+							? __( 'The asset purge did not finish. Generated files were kept.', 'xspeed' )
+							: ( 'page' === $type ? __( 'some cached pages could not be removed and may still be served', 'xspeed' ) : __( 'The cache clear did not finish. Retry shortly.', 'xspeed' ) ) ),
 					),
 				),
 			);

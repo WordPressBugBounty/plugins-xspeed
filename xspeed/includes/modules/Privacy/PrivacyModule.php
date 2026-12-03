@@ -35,6 +35,7 @@ defined( 'ABSPATH' ) || exit;
 
 use XSpeed\Module;
 use XSpeed\Plugin;
+use XSpeed\Settings_Manager;
 
 final class PrivacyModule extends Module {
 
@@ -69,7 +70,7 @@ final class PrivacyModule extends Module {
 		// still written (Settings_Manager owns that), but it is never the
 		// source of truth: a site that opted in through the wizard has no
 		// row at all, and would otherwise render as opted out.
-		add_filter( 'xspeed_setting_external_source', array( $this, 'read_consent' ), 10, 3 );
+		Settings_Manager::add_external_source( self::SLUG, array( $this, 'read_consent' ) );
 		add_action( 'xspeed_settings_saved', array( $this, 'apply_consent' ), 10, 2 );
 	}
 

@@ -82,10 +82,33 @@ final class Render_Caches {
 			return $cleared;
 		}
 
-		$files_manager->clear_cache();
+		if ( Purge_Runner::keeps_linked_files() ) {
+			self::reset_elementor_data();
+		} else {
+			$files_manager->clear_cache();
+		}
 		$cleared[] = 'Elementor';
 
 		return $cleared;
+	}
+
+	/**
+	 * What clear_cache() does, minus deleting the CSS files.
+	 *
+	 * Used when cached HTML may still link those files. The data goes, so
+	 * Elementor rebuilds on its next render. The action still fires, because
+	 * Elementor's own listeners expect it from a clear; their atomic and
+	 * design-system CSS can still be deleted under an edge that holds pages.
+	 */
+	private static function reset_elementor_data(): void {
+		foreach ( array( '_elementor_css', '_elementor_element_cache', '_elementor_page_assets' ) as $meta_key ) {
+			delete_post_meta_by_key( $meta_key );
+		}
+		foreach ( array( 'elementor-custom-breakpoints-files', '_elementor_assets_data', '_elementor_global_css' ) as $option ) {
+			delete_option( $option );
+		}
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Elementor's own action, fired for its listeners.
+		do_action( 'elementor/core/files/clear_cache' );
 	}
 
 	/**

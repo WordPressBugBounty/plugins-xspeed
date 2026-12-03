@@ -432,6 +432,9 @@ class Admin {
 				'restUrl'   => esc_url_raw( rest_url( Rest_Api::NAMESPACE_V1 ) ),
 				'nonce'     => wp_create_nonce( 'wp_rest' ),
 				'version'   => XSPEED_VERSION,
+				// For files the bundle shows but does not import, such as the
+				// walkthrough video poster.
+				'assetsUrl' => XSPEED_URL . 'assets/',
 				'branding'  => self::branding(),
 				// Site's UTC offset in seconds — so datetime pickers (e.g. the
 				// Pro prewarm scheduler) align with WP's own post-scheduling,
@@ -729,6 +732,11 @@ class Admin {
 				// Must agree with src/components/sidebarGroups.ts; a unit test
 				// holds the two together.
 				'group'        => $meta['group'] ?? null,
+				// The module whose card this one follows in that group, so a
+				// module that extends another sits beside it rather than at
+				// the end. Read only for modules the group does not already
+				// list (see adoptModuleGroups()).
+				'group_after'  => isset( $meta['group_after'] ) && is_string( $meta['group_after'] ) ? $meta['group_after'] : null,
 				// Short label for the module's own tab when it hosts a tabbed
 				// page (FBS-83633). Only set on host modules.
 				'tab_label'    => $meta['tab_label'] ?? null,

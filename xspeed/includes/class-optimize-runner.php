@@ -720,6 +720,10 @@ final class Optimize_Runner {
 	 */
 	private static function write( string $module, array $values ): ?string {
 		if ( Optimize_Plan::MODULE_GLOBAL !== $module ) {
+			// update() would drop the write without a word (#1057).
+			if ( ! Settings_Manager::network_write_allowed( $module ) ) {
+				return __( 'On a multisite network these settings are written into files every site reads, so changing them needs a network administrator.', 'xspeed' );
+			}
 			Settings_Manager::update( $module, $values );
 			return null;
 		}

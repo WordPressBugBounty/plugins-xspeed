@@ -1,4 +1,4 @@
-import { BookOpen, LifeBuoy, Star } from 'lucide-react';
+import { BookOpen, CirclePlay, LifeBuoy, Star } from 'lucide-react';
 import { __ } from '../../i18n';
 
 /** External resource links for the Overview footer strip. */
@@ -8,9 +8,10 @@ const REVIEW_URL = 'https://wordpress.org/support/plugin/xspeed/reviews/#new-pos
 
 /**
  * Zone 5 (footer slice) — a quiet Docs / Support / Review strip. Sits below the
- * recent-activity list.
+ * recent-activity list. `onWatchGuide` adds the walkthrough link (#962); the
+ * Overview leaves it out when white-label hides help links.
  */
-export function OverviewFooter() {
+export function OverviewFooter({ onWatchGuide }: { onWatchGuide?: () => void }) {
   const linkCls =
     'inline-flex items-center gap-2 text-ink-soft hover:text-ink transition-colors';
 
@@ -23,6 +24,16 @@ export function OverviewFooter() {
         <BookOpen size={14} aria-hidden="true" />
         {__('Documentation')}
       </a>
+      {onWatchGuide && (
+        <button
+          type="button"
+          onClick={onWatchGuide}
+          className="inline-flex items-center gap-2 font-semibold text-on-tint hover:text-ink transition-colors"
+        >
+          <CirclePlay size={14} aria-hidden="true" />
+          {__('Watch setup guide')}
+        </button>
+      )}
       <a href={SUPPORT_URL} target="_blank" rel="noopener noreferrer" className={linkCls}>
         <LifeBuoy size={14} aria-hidden="true" />
         {__('Help and support')}

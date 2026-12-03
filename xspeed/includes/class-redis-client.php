@@ -45,11 +45,30 @@ class Redis_Client {
 	/** @var bool Persistent connection (pconnect-style). */
 	private $persistent;
 
-	public function __construct( string $host = '127.0.0.1', int $port = 6379, float $timeout = 1.0, bool $persistent = false ) {
-		$this->host       = $host;
-		$this->port       = $port;
-		$this->timeout    = $timeout > 0 ? $timeout : 1.0;
-		$this->persistent = $persistent;
+	/** @var float Seconds to wait for a reply once connected. */
+	private $read_timeout;
+
+	/** @var array<string,mixed>|null SSL context options for a TLS connection, null for plain TCP. */
+	private $tls;
+
+	/** @var string Why the last connect() failed, '' when it did not. */
+	private $connect_error = '';
+
+	/** @var string OpenSSL's reason when a TLS stream closed during a command. */
+	private $io_error = '';
+
+	/**
+	 * @param array<string,mixed>|null $tls SSL context options (verify_peer,
+	 *                                      cafile, local_cert ...) to connect
+	 *                                      over TLS, or null for plain TCP.
+	 */
+	public function __construct( string $host = '127.0.0.1', int $port = 6379, float $timeout = 1.0, bool $persistent = false, float $read_timeout = 0.0, ?array $tls = null ) {
+		$this->host         = $host;
+		$this->port         = $port;
+		$this->timeout      = $timeout > 0 ? $timeout : 1.0;
+		$this->persistent   = $persistent;
+		$this->read_timeout = $read_timeout > 0 ? $read_timeout : $this->timeout;
+		$this->tls          = $tls;
 	}
 
 	/**
@@ -83,14 +102,60 @@ class Redis_Client {
 		$errno  = 0;
 		$errstr = '';
 		$path   = self::socket_path( $this->host );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- A raw stream socket is the only way to speak the Redis protocol; WP_Filesystem cannot open TCP sockets. Errors are captured via $errno/$errstr and surfaced as a boolean.
-		$sock = @stream_socket_client(
-			'' !== $path ? "unix://{$path}" : "tcp://{$this->host}:{$this->port}",
-			$errno,
-			$errstr,
-			$this->timeout,
-			$flags
-		);
+		$this->connect_error = '';
+		$this->io_error      = '';
+		if ( null !== $this->tls && '' === $path ) {
+			// PHP's OpenSSL stream does the handshake inside the connect, so
+			// the connect timeout covers it, and a certificate it cannot
+			// verify fails the connect instead of sending a password in the
+			// clear. The host is bracketed for an IPv6 literal.
+			$host = false !== strpos( $this->host, ':' ) ? '[' . $this->host . ']' : $this->host;
+			// OpenSSL says why the handshake failed in an earlier warning
+			// than the one error_get_last() keeps, so collect them while
+			// connecting. The handler only records; nothing is printed.
+			$warnings = array();
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- scoped to this one call and restored below.
+			set_error_handler(
+				static function ( $no, $message ) use ( &$warnings ) {
+					$warnings[] = (string) $message;
+					return true;
+				}
+			);
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- see below; a TLS stream to Redis, same as the TCP one.
+				$sock = stream_socket_client(
+					"tls://{$host}:{$this->port}",
+					$errno,
+					$errstr,
+					$this->timeout,
+					$flags,
+					stream_context_create( array( 'ssl' => $this->tls ) )
+				);
+			} finally {
+				restore_error_handler();
+			}
+			if ( ! $sock ) {
+				$this->connect_error = (string) $errstr;
+				foreach ( $warnings as $message ) {
+					if ( preg_match( '/ssl|certificate|crypto/i', $message ) ) {
+						$this->connect_error = $message;
+						break;
+					}
+				}
+			}
+		} else {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- A raw stream socket is the only way to speak the Redis protocol; WP_Filesystem cannot open TCP sockets. Errors are captured via $errno/$errstr and surfaced as a boolean.
+			$sock = @stream_socket_client(
+				'' !== $path ? "unix://{$path}" : "tcp://{$this->host}:{$this->port}",
+				$errno,
+				$errstr,
+				$this->timeout,
+				$flags
+			);
+			if ( ! $sock ) {
+				$this->connect_error = (string) $errstr;
+			}
+		}
 		if ( ! $sock ) {
 			// The `@` above hides the warning from output/logs, but a failed
 			// connect (e.g. an unreachable/unresolvable host) still leaves a
@@ -105,13 +170,40 @@ class Redis_Client {
 			}
 			return false;
 		}
-		stream_set_timeout( $sock, (int) $this->timeout, (int) ( ( $this->timeout - (int) $this->timeout ) * 1000000 ) );
+		stream_set_timeout( $sock, (int) $this->read_timeout, (int) ( ( $this->read_timeout - (int) $this->read_timeout ) * 1000000 ) );
 		$this->sock = $sock;
 		return true;
 	}
 
 	public function is_connected(): bool {
 		return is_resource( $this->sock );
+	}
+
+	/** Whether this client connects over TLS. */
+	public function is_tls(): bool {
+		return null !== $this->tls;
+	}
+
+	/** Why the last connect() failed, '' when it did not. Stays in this request. */
+	public function connect_error(): string {
+		return $this->connect_error;
+	}
+
+	/** OpenSSL's reason when a TLS stream closed during a command, '' otherwise. Stays in this request. */
+	public function io_error(): string {
+		return $this->io_error;
+	}
+
+	/**
+	 * Run one command this client has no method for, such as SENTINEL,
+	 * CLUSTER SLOTS or ROLE. An error reply reads as false, with
+	 * last_error() holding it.
+	 *
+	 * @param string[] $args Command and arguments.
+	 * @return mixed
+	 */
+	public function raw( array $args ) {
+		return $this->command( array_map( 'strval', array_values( $args ) ) );
 	}
 
 	// --- Commands -----------------------------------------------------------
@@ -148,6 +240,39 @@ class Redis_Client {
 	public function get( string $key ) {
 		$r = $this->command( array( 'GET', $key ) );
 		return null === $r ? false : $r;
+	}
+
+	/** @return int|false Keys in the selected database, or false on failure. */
+	public function dbsize() {
+		$n = $this->command( array( 'DBSIZE' ) );
+		return is_int( $n ) ? $n : false;
+	}
+
+	/**
+	 * One INFO section as field => value, or false on failure.
+	 *
+	 * @param string $section Such as "memory".
+	 * @return array<string,string>|false
+	 */
+	public function info( string $section ) {
+		$raw = $this->command( array( 'INFO', $section ) );
+		if ( ! is_string( $raw ) ) {
+			return false;
+		}
+		$out = array();
+		foreach ( (array) preg_split( '/\r?\n/', $raw ) as $line ) {
+			$pos = strpos( (string) $line, ':' );
+			if ( false !== $pos && '#' !== substr( (string) $line, 0, 1 ) ) {
+				$out[ substr( $line, 0, $pos ) ] = trim( substr( $line, $pos + 1 ) );
+			}
+		}
+		return $out;
+	}
+
+	/** @return string|false CLIENT INFO for this connection, or false on failure. */
+	public function client_info() {
+		$r = $this->command( array( 'CLIENT', 'INFO' ) );
+		return is_string( $r ) ? $r : false;
 	}
 
 	/** @return int|false Whether the key exists, or false on failure. */
@@ -266,7 +391,8 @@ class Redis_Client {
 		if ( ! is_resource( $this->sock ) ) {
 			return false;
 		}
-		$payload = '';
+		$this->last_error = '';
+		$payload          = '';
 		foreach ( $commands as $args ) {
 			$payload .= $this->encode( $args );
 		}
@@ -405,6 +531,15 @@ class Redis_Client {
 	 */
 	private function drop(): bool {
 		$this->last_error = '';
+		// A TLS server that refuses the client certificate closes the stream
+		// at the first command; OpenSSL's reason is only in the warning the
+		// read or write left behind.
+		if ( null !== $this->tls ) {
+			$last = error_get_last();
+			if ( is_array( $last ) && isset( $last['message'] ) && preg_match( '/ssl|certificate|alert|crypto/i', (string) $last['message'] ) ) {
+				$this->io_error = (string) $last['message'];
+			}
+		}
 		if ( is_resource( $this->sock ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose, WordPress.PHP.NoSilencedErrors.Discouraged -- Closing a raw socket that failed mid-reply.
 			@fclose( $this->sock );

@@ -128,11 +128,13 @@ final class Asset_Combiner {
 		$out_file = $dir . '/combined-' . $key . '.css';
 		$out_url  = self::cache_url() . '/combined-' . $key . '.css';
 
-		if ( ! file_exists( $out_file ) ) {
+		$generation = Minifier::purge_stamp();
+		if ( ! file_exists( $out_file ) || Minifier::predates_purge( $out_file ) ) {
 			self::ensure_dir( $dir );
 			$contents = '';
 			foreach ( $bucket as $handle => $info ) {
-				$body      = self::read_local_file( $info['path'] );
+				$body      = self::read_or_null( $info['path'] );
+				if ( null === $body ) { return; }
 				if ( '' === $body ) {
 					continue;
 				}
@@ -164,11 +166,11 @@ final class Asset_Combiner {
 			$contents = self::minify_css_body( $contents );
 
 			// Atomic: a concurrent render sees the whole file or none of it.
-			if ( ! Asset_Manifest::write_atomic( $out_file, $contents ) && ! file_exists( $out_file ) ) {
+			if ( ! self::publish_asset( $out_file, $contents, $generation ) ) {
 				return;
 			}
 		} else {
-			self::mark_in_use( $out_file );
+			if ( ! self::mark_in_use( $out_file ) ) { return; }
 		}
 
 		// Point the FIRST combined handle at the combined file and blank the
@@ -308,21 +310,38 @@ final class Asset_Combiner {
 		$out_file = $dir . '/combined-g' . $group . '-' . $key . '.js';
 		$out_url  = self::cache_url() . '/combined-g' . $group . '-' . $key . '.js';
 
-		if ( ! file_exists( $out_file ) ) {
+		$generation = Minifier::purge_stamp();
+		$replacing = file_exists( $out_file );
+		$written   = false;
+		if ( ! $replacing || Minifier::predates_purge( $out_file, $generation ) ) {
 			self::ensure_dir( $dir );
 			$contents = '';
+			$complete = true;
 			foreach ( $bucket as $handle => $info ) {
-				$body = self::read_local_file( $info['path'] );
+				$body = self::read_or_null( $info['path'] );
+				if ( null === $body ) {
+					// Pages already link this name. A bundle missing a script
+					// is worse for them than the one on disk.
+					$complete = false;
+					break;
+				}
 				if ( '' === $body ) {
 					continue;
 				}
 				$contents .= "/* xspeed: $handle */\n" . $body . "\n;\n";
 			}
-			if ( ! Asset_Manifest::write_atomic( $out_file, $contents ) && ! file_exists( $out_file ) ) {
-				return;
+			if ( $complete ) {
+				$written = self::publish_asset( $out_file, $contents, $generation );
+				if ( ! $written ) {
+					return;
+				}
 			}
-		} else {
-			self::mark_in_use( $out_file );
+		}
+
+		// Anything linked here but not written here needs its mtime refreshed,
+		// or Cache_GC reads a file the page still uses as abandoned.
+		if ( ! $written && ! self::mark_in_use( $out_file ) ) {
+			return;
 		}
 
 		self::attach_to_carrier( $wp_scripts, $bucket, $out_url, $key );
@@ -1008,6 +1027,18 @@ final class Asset_Combiner {
 	}
 
 	/**
+	 * A file's bytes, or null when it could not be read.
+	 *
+	 * read_local_file() answers '' for both a failed read and an empty file,
+	 * and replacing a bundle pages already link has to tell them apart.
+	 */
+	private static function read_or_null( string $path ): ?string {
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- WP_Filesystem unavailable on frontend.
+		$body = @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- the null return is the report.
+		return is_string( $body ) ? $body : null;
+	}
+
+	/**
 	 * Recursively inline `@import url(...)` (and `@import "...";`)
 	 * statements. Cycles detected via depth limit; cross-origin imports
 	 * are left alone.
@@ -1151,17 +1182,145 @@ final class Asset_Combiner {
 	 * never collected whatever its age — because mtime cannot help an asset
 	 * whose page is a static HIT that never runs PHP.
 	 *
-	 * Rate-limited to once a day per file: this runs on every render, and a
+	 * Rate-limited to once a day per file on render. HTML retirement forces a
+	 * refresh so an overdue static page can give its edge copy a fresh grace. A
 	 * touch() per request would be pointless filesystem traffic when the
 	 * threshold is measured in days.
 	 */
-	private static function mark_in_use( string $file ): void {
+	public static function mark_in_use( string $file, bool $force = false ): bool {
+		return self::with_asset_lock( $file, static function () use ( $file, $force ): bool {
 		$now  = time();
+		clearstatcache( true, $file );
 		$mtime = @filemtime( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a racing purge can unlink between the exists check and here; false is handled.
-		if ( false === $mtime || ( $now - $mtime ) < DAY_IN_SECONDS ) {
-			return;
+		if ( false === $mtime ) {
+			return false;
+		}
+		if ( ! $force && ( $now - $mtime ) < DAY_IN_SECONDS ) {
+			return true;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- refreshing our own cache file's mtime; WP_Filesystem has no touch() and is unavailable on the frontend.
-		@touch( $file, $now ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- best-effort liveness hint; a failure is not worth an error on a page render.
+		if ( @touch( $file, $now ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- best-effort liveness hint; a failure is not worth an error on a page render.
+			return true;
+		}
+		// Setting a given time needs the file's owner; "now" needs only write
+		// access. A file another user created (a deploy, WP-CLI as root)
+		// refused the first and stopped every purge that linked it (R14).
+		clearstatcache( true, $file );
+		if ( @touch( $file ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch, WordPress.PHP.NoSilencedErrors.Discouraged -- see above.
+			return true;
+		}
+		// Not writable by PHP: a copy put in its place is ours and new.
+		$copy = $file . '.' . substr( md5( uniqid( '', true ) ), 0, 8 ) . '.tmp';
+		if ( @copy( $file, $copy ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- failure falls through to the refusal.
+			if ( @rename( $copy, $file ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename, WordPress.PHP.NoSilencedErrors.Discouraged -- atomic replace inside our own cache folder.
+				return true;
+			}
+			wp_delete_file( $copy );
+		}
+		return false;
+		} );
+	}
+
+	/** A replacement publication participates in the collector's existing-file lock. */
+	public static function publish_asset( string $file, string $contents, ?string $generation = null ): bool {
+		return self::with_asset_lock( $file, static function () use ( $file, $contents, $generation ): bool {
+			if ( null !== $generation && $generation !== Minifier::purge_stamp() ) { return false; }
+			// A receipt belongs to the bytes published with it, including an empty generation.
+			$receipt = $file . '.generation';
+			if ( is_file( $receipt ) ) { wp_delete_file( $receipt ); clearstatcache( true, $receipt ); if ( file_exists( $receipt ) ) { return false; } }
+			if ( ! Asset_Manifest::write_atomic( $file, $contents ) ) { return false; }
+			return null === $generation || Minifier::record_rebuild( $file, $generation );
+		} );
+	}
+
+	private static array $asset_lock_paths = array();
+
+	/** @var float Seconds one lock may wait inside patiently(); 0 gives up at once. */
+	private static float $patience = 0.0;
+
+	/** @var float Seconds of waiting this request has left, across every purge. */
+	private static float $patience_left = 15.0;
+
+	/**
+	 * Run $action with locks that wait a little for their holder.
+	 *
+	 * A purge used to give up on any page whose lock a visitor held for a
+	 * moment, and on any linked file a visitor was refreshing, so a purge on
+	 * a busy site left old pages served as HIT. Only purges wait: visitors
+	 * and the collector still never wait, so two waiters can only be two
+	 * purges, and their bounded waits end. The request-wide budget keeps a
+	 * purge from holding its request for long when something keeps a lock.
+	 *
+	 * @param callable $action   The work.
+	 * @param float    $per_lock Seconds one lock may wait.
+	 * @return mixed What $action returns.
+	 */
+	public static function patiently( callable $action, float $per_lock = 1.0 ) {
+		$outer          = self::$patience;
+		self::$patience = max( $outer, $per_lock );
+		try {
+			return $action();
+		} finally {
+			self::$patience = $outer;
+		}
+	}
+
+	/**
+	 * Take the lock, waiting up to the current patience for its holder.
+	 *
+	 * @param resource $handle Open lock file.
+	 */
+	private static function acquire( $handle ): bool {
+		if ( flock( $handle, LOCK_EX | LOCK_NB ) ) {
+			return true;
+		}
+		$wait = min( self::$patience, self::$patience_left );
+		if ( $wait <= 0.0 ) {
+			return false;
+		}
+		$start = microtime( true );
+		$until = $start + $wait;
+		$got   = false;
+		do {
+			usleep( 5000 );
+			$got = flock( $handle, LOCK_EX | LOCK_NB );
+		} while ( ! $got && microtime( true ) < $until );
+		self::$patience_left = max( 0.0, self::$patience_left - ( microtime( true ) - $start ) );
+		return $got;
+	}
+
+	/** Serialize asset retirement with collection; failure keeps its cached HTML. */
+	public static function with_asset_lock( string $file, callable $action ): bool {
+		$dir = XSPEED_CACHE_DIR;
+		if ( ! is_dir( $dir ) && ! wp_mkdir_p( $dir ) ) { return false; }
+		$parent = realpath( dirname( $file ) );
+		$identity = ( false === $parent ? dirname( $file ) : $parent ) . '/' . basename( $file );
+		$stripe = substr( hash( 'sha256', $identity ), 0, 2 );
+		if ( isset( self::$asset_lock_paths[ $stripe ] ) ) {
+			if ( isset( self::$asset_lock_paths[ $stripe ][ $identity ] ) ) { return false; }
+			self::$asset_lock_paths[ $stripe ][ $identity ] = true;
+			try { return (bool) $action(); } finally { unset( self::$asset_lock_paths[ $stripe ][ $identity ] ); }
+		}
+		$path = $dir . '/.xspeed-asset-lock-' . $stripe . '.lock';
+		// flock does not write the file. A readable CLI-owned stripe remains usable by PHP.
+		$handle = @fopen( $path, 'rb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- flock needs a local handle; failure refuses the operation.
+		if ( false === $handle && function_exists( 'umask' ) ) {
+			// Empty coordination files must remain readable when a privileged CLI uses umask 077.
+			$mask = umask( 0133 );
+			try { $handle = @fopen( $path, 'c+b' ); } finally { umask( $mask ); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- flock needs a local handle; failure refuses the operation.
+		} elseif ( false === $handle ) {
+			$handle = @fopen( $path, 'c+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- flock needs a local handle; failure refuses the operation.
+			if ( false !== $handle && function_exists( 'chmod' ) ) { @chmod( $path, 0644 ); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- keeps the empty lock file readable to PHP.
+		}
+		if ( false === $handle ) { return false; }
+		try {
+			if ( ! self::acquire( $handle ) ) { return false; }
+			self::$asset_lock_paths[ $stripe ] = array( $identity => true );
+			return (bool) $action();
+		} finally {
+			unset( self::$asset_lock_paths[ $stripe ] );
+			flock( $handle, LOCK_UN );
+			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- releases our asset lock handle.
+		}
 	}
 }

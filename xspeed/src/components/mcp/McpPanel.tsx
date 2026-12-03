@@ -34,10 +34,17 @@ import type { PanelProps } from '../customPanels';
 import { api } from '../../api/client';
 import { McpActivity } from './McpActivity';
 import { HubCard } from '../settings/HubCard';
+import { HiddenTokenNote } from './HiddenTokenNote';
 
 interface McpStatus {
   connected: boolean;
   connection_token: string;
+  /**
+   * A token exists that this viewer may not read: on multisite, a network
+   * administrator's token seen by a site administrator. The credential
+   * fields then arrive empty.
+   */
+  token_hidden?: boolean;
   /** The single paste-in URL (token embedded in the path). Fallback. */
   connect_url: string;
   /** This site's MCP endpoint without the token (header-based). */
@@ -167,6 +174,10 @@ export function McpPanel({ module: _module }: PanelProps) {
   };
 
   const connected = Boolean(status?.connected);
+  // The recipes would be empty strings, so there is nothing to copy; say why
+  // instead of offering a Copy that writes nothing.
+  const tokenHidden = connected && Boolean(status?.token_hidden);
+  const recipesShown = connected && !tokenHidden;
 
   return (
     <div className="space-y-4">
@@ -351,7 +362,9 @@ export function McpPanel({ module: _module }: PanelProps) {
             </div>
           )}
 
-          {tab === 'cli' && connected && (
+          {tokenHidden && tab !== 'oauth' && <HiddenTokenNote />}
+
+          {tab === 'cli' && recipesShown && (
             <div className="space-y-2">
               <div className="text-[12px] text-muted">
                 Run this once in your terminal — it registers xSpeed with Claude Code:
@@ -360,7 +373,7 @@ export function McpPanel({ module: _module }: PanelProps) {
             </div>
           )}
 
-          {tab === 'json' && connected && (
+          {tab === 'json' && recipesShown && (
             <div className="space-y-2">
               <div className="text-[12px] text-muted">
                 Add this to your client&apos;s MCP config (e.g. Claude Desktop&apos;s config file):
@@ -369,7 +382,7 @@ export function McpPanel({ module: _module }: PanelProps) {
             </div>
           )}
 
-          {tab === 'prompt' && connected && (
+          {tab === 'prompt' && recipesShown && (
             <div className="space-y-2">
               <div className="flex items-start gap-2 rounded-md border border-line bg-warning-tint px-3 py-2 text-[12px] text-warning">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0" />
@@ -411,7 +424,7 @@ export function McpPanel({ module: _module }: PanelProps) {
           )}
 
           {/* Password-safety footer for the per-site connect formats. */}
-          {connected && (
+          {recipesShown && (
             <div className="flex items-start gap-2 text-[12px] text-muted pt-1">
               <span className="text-warning shrink-0">•</span>
               <span>

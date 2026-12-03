@@ -35,10 +35,10 @@ class Server {
 		if ( self::UNKNOWN !== $detected ) {
 			// Persist whenever we have a real answer so future CLI /
 			// cron / REST calls (where SERVER_SOFTWARE may be empty)
-			// inherit it. Non-autoloaded — only read when needed.
+			// inherit it. Autoloaded: every request reads it (Option_Rows).
 			$cached = get_option( self::OPT_CACHED_TYPE, null );
 			if ( $cached !== $detected ) {
-				update_option( self::OPT_CACHED_TYPE, $detected, false );
+				update_option( self::OPT_CACHED_TYPE, $detected, true );
 			}
 			$type = $detected;
 		} else {

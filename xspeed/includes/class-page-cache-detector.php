@@ -344,7 +344,7 @@ final class Page_Cache_Detector {
 		}
 
 		$state['hash'] = hash( 'sha256', $contents );
-		$owner         = Cache_Plugin_Catalog::identify_object_dropin( $contents );
+		$owner         = self::object_dropin_owner( $contents, $state['hash'] );
 		if ( null !== $owner ) {
 			$entry           = Cache_Plugin_Catalog::get( $owner );
 			$state['plugin'] = $owner;
@@ -352,6 +352,42 @@ final class Page_Cache_Detector {
 		}
 
 		return $state;
+	}
+
+	/** Transient holding the last object-cache.php identification. */
+	const OBJECT_DROPIN_OWNER_TRANSIENT = 'xspeed_object_dropin_owner';
+
+	/**
+	 * Who owns the object-cache.php with these contents.
+	 *
+	 * Identifying it tokenizes the whole file. Admin pages ask on every
+	 * load, and with xSpeed's own drop-in (over 3,000 lines) that was 3.4%
+	 * of admin time. The answer depends only on the file and the catalog,
+	 * so it is kept until either one changes.
+	 *
+	 * @return string|null Plugin file of the owner, null when unknown.
+	 */
+	private static function object_dropin_owner( string $contents, string $hash ): ?string {
+		try {
+			$id = $hash . ':' . md5( serialize( Cache_Plugin_Catalog::all() ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- fingerprint only, never unserialized.
+		} catch ( \Throwable $e ) {
+			// A filtered catalog entry holding a Closure cannot be serialized.
+			return Cache_Plugin_Catalog::identify_object_dropin( $contents );
+		}
+		$memo = get_transient( self::OBJECT_DROPIN_OWNER_TRANSIENT );
+		if ( is_array( $memo ) && isset( $memo['id'], $memo['owner'] ) && $memo['id'] === $id ) {
+			return '' === $memo['owner'] ? null : (string) $memo['owner'];
+		}
+		$owner = Cache_Plugin_Catalog::identify_object_dropin( $contents );
+		set_transient(
+			self::OBJECT_DROPIN_OWNER_TRANSIENT,
+			array(
+				'id'    => $id,
+				'owner' => (string) $owner,
+			),
+			DAY_IN_SECONDS
+		);
+		return $owner;
 	}
 
 	/**

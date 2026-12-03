@@ -32,6 +32,11 @@ final class ThirdPartyAssetsModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/** See Module::PLAIN_FIELDS. */
+	public const PLAIN_FIELDS = array(
+		'enabled' => false,
+	);
+
 	/** Guards the cache-off buffer so it processes exactly once per request. */
 	private static $buffering = false;
 
@@ -120,6 +125,9 @@ final class ThirdPartyAssetsModule extends Module {
 			|| ( defined( 'REST_REQUEST' ) && REST_REQUEST )
 			|| \XSpeed\Builder_Editor::is_active()
 		) {
+			return;
+		}
+		if ( $this->plain_fields_empty( array( 'enabled' ) ) ) {
 			return;
 		}
 		$opts = $this->get_settings();

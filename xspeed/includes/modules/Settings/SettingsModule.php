@@ -119,7 +119,7 @@ final class SettingsModule extends Module {
 			$patch,
 			array(
 				'mode'        => 'strict',
-				'checks'      => array( 'reachable', 'conflict', 'license', 'blocked', 'constant', 'managed', 'inspect', 'module' ),
+				'checks'      => array( 'reachable', 'conflict', 'license', 'network', 'blocked', 'constant', 'managed', 'inspect', 'module' ),
 				'refuse'      => array( 'unknown', 'invalid' ),
 				'keep_echoes' => true,
 				'write'       => 'module',
@@ -231,6 +231,10 @@ final class SettingsModule extends Module {
 			array(
 				'name'      => 'xspeed settings',
 				'risk'      => array( '' => 'read', 'list' => 'read', 'get' => 'read', 'update' => 'write' ),
+				// Some modules' settings are written into files every site of
+				// a network shares, so on multisite an MCP call needs a
+				// network administrator behind it to change them (#1057).
+				'capabilities' => array( self::class, 'cli_capabilities' ),
 				'callback'  => array( $this, 'cli_handler' ),
 				'shortdesc' => 'List modules, or read/update a module\'s settings (or several modules at once).',
 				'ai_hint'   => 'Read or write any xSpeed module\'s settings directly. To change several modules in one call, leave out the module slug and pass --values as an object of module slug to values; every module is checked first, and nothing is written unless all of them pass.',
@@ -278,6 +282,33 @@ final class SettingsModule extends Module {
 				),
 			),
 		);
+	}
+
+	/**
+	 * What an MCP `settings update` needs on multisite from the person it acts
+	 * for: a network administrator when it writes a module in
+	 * Settings_Manager::network_shared_modules(), alone or in a patch.
+	 *
+	 * @param string               $action     The action.
+	 * @param array<int, string>   $positional Positionals after it: the module slug.
+	 * @param array<string, mixed> $options    Named options.
+	 * @return string[]
+	 */
+	public static function cli_capabilities( string $action, array $positional = array(), array $options = array() ): array {
+		if ( 'update' !== $action || ! is_multisite() ) {
+			return array();
+		}
+		$modules = array();
+		if ( isset( $positional[0] ) && '' !== (string) $positional[0] ) {
+			$modules[] = (string) $positional[0];
+		} else {
+			$values = $options['values'] ?? null;
+			$patch  = is_string( $values ) ? json_decode( $values, true ) : $values;
+			$modules = is_array( $patch ) ? array_map( 'strval', array_keys( $patch ) ) : array();
+		}
+		return array() === array_intersect( $modules, Settings_Manager::network_shared_modules() )
+			? array()
+			: \XSpeed\Modules\Mcp\Mcp_Principal::network_capabilities();
 	}
 
 	/**
@@ -379,8 +410,13 @@ final class SettingsModule extends Module {
 			\WP_CLI::log( (string) wp_json_encode( $settings ) );
 			return;
 		}
+		// A secret prints as "(set)" or "(not set)", as in `objcache status`. (#1024)
+		$registered = Module_Registry::get( $module );
+		$schema     = $registered ? $registered->settings_schema() : array();
 		foreach ( $settings as $key => $value ) {
-			\WP_CLI::log( sprintf( '%-28s %s', $key, self::scalar( $value ) ) );
+			$spec = $schema[ $key ] ?? null;
+			$text = is_array( $spec ) && Settings_Manager::is_secret_field( (string) $key, $spec ) ? Settings_Manager::secret_state( $value ) : self::scalar( $value );
+			\WP_CLI::log( sprintf( '%-28s %s', $key, $text ) );
 		}
 	}
 
@@ -515,9 +551,12 @@ final class SettingsModule extends Module {
 	 * @return array<string,mixed>
 	 */
 	private static function write_policy( bool $patch ): array {
+		// `module` last: a module's own test, such as Object Cache trying a
+		// changed connection while the cache is on, runs only on a write that
+		// passed every other check. (#692)
 		$checks = $patch
-			? array( 'reachable', 'conflict', 'secrets', 'consent', 'constant', 'managed', 'license', 'inspect' )
-			: array( 'secrets', 'consent', 'managed', 'license', 'inspect' );
+			? array( 'reachable', 'conflict', 'secrets', 'consent', 'constant', 'managed', 'license', 'inspect', 'module' )
+			: array( 'secrets', 'consent', 'managed', 'license', 'inspect', 'module' );
 		return array(
 			'mode'        => 'strict',
 			'checks'      => $checks,
@@ -599,6 +638,13 @@ final class SettingsModule extends Module {
 					$module,
 					$unchanged
 				);
+
+			case 'module_refused':
+				$error = $data['error'] ?? null;
+				if ( $error instanceof \WP_Error ) {
+					return $error->get_error_message();
+				}
+				break;
 		}
 
 		$lines = array();

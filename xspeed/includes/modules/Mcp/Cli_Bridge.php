@@ -70,6 +70,21 @@ final class Cli_Bridge {
 					// or a map of action => level. Read by Mcp_Tools; see
 					// Mcp_Tools::RISK_LEVELS.
 					'risk'      => $cmd['risk'] ?? null,
+					// Whether an MCP call needs the `configure` grant, because
+					// the command takes a credential (Mcp_Tools::configure_command()).
+					'configure' => ! empty( $cmd['configure'] ),
+					// Optional callable( string $action, array $positional,
+					// array $options ): bool. True means the call carries a
+					// one-time grant that approves it, so Mcp_Tools skips the
+					// wp-admin approval or the configure scope. The command
+					// must still claim the grant when it runs.
+					'grant_approves' => isset( $cmd['grant_approves'] ) && is_callable( $cmd['grant_approves'] ) ? $cmd['grant_approves'] : null,
+					// Optional callable( string $action, array $positional,
+					// array $options ): string[]. On multisite, what the person
+					// an MCP call acts for must be allowed to do (Mcp_Principal).
+					// Mcp_Tools refuses the call before it runs without them,
+					// and an approval request records them for its approver.
+					'capabilities'   => isset( $cmd['capabilities'] ) && is_callable( $cmd['capabilities'] ) ? $cmd['capabilities'] : null,
 					'module'    => $module->slug(),
 				);
 			}
@@ -124,13 +139,24 @@ final class Cli_Bridge {
 		// trailing words into the leading positional args.
 		list( $name, $extra ) = self::resolve( $input, $commands );
 
+		// A command line can carry a credential (`licences set-key --key=…`),
+		// and a refusal or a command's own output can echo the line or one
+		// word of it back. Nothing the caller sent as a secret leaves here (#975).
+		$secrets = Mcp_Activity_Log::secret_values(
+			array(
+				'command' => $command,
+				'args'    => $args,
+				'options' => $assoc,
+			)
+		);
+
 		if ( '' === $name ) {
 			return new \WP_Error(
 				'xspeed_mcp_unknown_command',
 				sprintf(
 					/* translators: %s: command name. */
 					__( 'Unknown command: %s. Call list_commands to see what is available.', 'xspeed' ),
-					$input
+					Mcp_Activity_Log::redact_text( (string) Mcp_Activity_Log::scrub_values( $input, $secrets ) )
 				),
 				array( 'status' => 404 )
 			);
@@ -138,6 +164,11 @@ final class Cli_Bridge {
 
 		// Trailing words from the command string come before explicit args.
 		$args = array_merge( $extra, array_values( $args ) );
+
+		$refusal = self::capability_refusal( $commands[ $name ], $args, $assoc );
+		if ( null !== $refusal ) {
+			return $refusal;
+		}
 
 		$buffer = new Cli_Output_Buffer();
 		Cli_Shim::bind( $buffer );
@@ -157,16 +188,72 @@ final class Cli_Bridge {
 			Cli_Shim::unbind();
 		}
 
+		// The site's own stored secrets too, whatever printed them. (#1065)
+		$secrets = Mcp_Activity_Log::with_stored_secrets( $secrets );
+
 		$result = array(
 			'command' => $name,
 			'ok'      => $ok,
-			'output'  => $buffer->text(),
-			'lines'   => $buffer->lines(),
+			'output'  => Mcp_Activity_Log::scrub_values( $buffer->text(), $secrets ),
+			'lines'   => Mcp_Activity_Log::scrub_values( $buffer->lines(), $secrets ),
 		);
 		if ( '' !== $error ) {
-			$result['error'] = $error;
+			// "Unknown action: --key=…" style refusals echo a word of the line.
+			$result['error'] = Mcp_Activity_Log::redact_text_in_message( (string) Mcp_Activity_Log::scrub_values( $error, $secrets ) );
 		}
 		return $result;
+	}
+
+	/**
+	 * The refusal for an MCP call whose principal lacks what the command's
+	 * `capabilities` declaration asks for, or null.
+	 *
+	 * Mcp_Tools::invoke() checks the declaration for run_command and the
+	 * generated tools, but a hand-written tool such as flush_object_cache
+	 * reaches its command only through here, so without this check its
+	 * declaration was never read (#1057).
+	 *
+	 * @param array<string,mixed> $spec  The command's entry in commands().
+	 * @param array<int,mixed>    $args  Positionals, action first.
+	 * @param array<string,mixed> $assoc Named options.
+	 */
+	private static function capability_refusal( array $spec, array $args, array $assoc ): ?\WP_Error {
+		if ( ! Mcp_Tools::in_dispatch() || ! is_callable( $spec['capabilities'] ?? null ) ) {
+			return null;
+		}
+		$action = strtolower( trim( (string) ( $args[0] ?? '' ) ) );
+		try {
+			$caps = call_user_func( $spec['capabilities'], $action, array_values( array_map( 'strval', array_slice( $args, 1 ) ) ), $assoc );
+		} catch ( \Throwable $e ) {
+			$caps = array( 'manage_network_plugins' );
+		}
+		$caps = array_values( array_unique( array_map( 'strval', is_array( $caps ) ? $caps : array() ) ) );
+		if ( array() === $caps ) {
+			return null;
+		}
+		return Mcp_Principal::can( $caps, self::grant_accepted( $spec, $action, $args, $assoc ) ) ? null : Mcp_Principal::refusal( $caps );
+	}
+
+	/**
+	 * Whether the call's grant counts its owner as a principal: only when the
+	 * command checks grants (`grant_approves`) and that check accepts this
+	 * one. Any non-empty `grant` used to count, so a made-up value lent the
+	 * grant owner's capabilities to this first check. (#1081)
+	 *
+	 * @param array<string,mixed> $spec   The command's entry in commands().
+	 * @param string              $action The action.
+	 * @param array<int,mixed>    $args   Positionals, action first.
+	 * @param array<string,mixed> $assoc  Named options.
+	 */
+	private static function grant_accepted( array $spec, string $action, array $args, array $assoc ): bool {
+		if ( ! isset( $assoc['grant'] ) || ! is_string( $assoc['grant'] ) || '' === $assoc['grant'] || ! is_callable( $spec['grant_approves'] ?? null ) ) {
+			return false;
+		}
+		try {
+			return true === call_user_func( $spec['grant_approves'], $action, array_values( array_map( 'strval', array_slice( $args, 1 ) ) ), $assoc );
+		} catch ( \Throwable $e ) {
+			return false;
+		}
 	}
 
 	/**
@@ -226,6 +313,22 @@ final class Cli_Bridge {
 		return array(
 			'name'   => $name,
 			'action' => $action,
+		);
+	}
+
+	/**
+	 * The registered command a call reaches and the positional args it gets,
+	 * resolved exactly as run() resolves them.
+	 *
+	 * @param string $command Raw command string, any accepted spelling.
+	 * @param array  $args    Positional args.
+	 * @return array{name:string,args:array} name is '' when unresolved.
+	 */
+	public static function split( string $command, array $args = array() ): array {
+		list( $name, $extra ) = self::resolve( self::normalize( $command ), self::commands() );
+		return array(
+			'name' => $name,
+			'args' => array_merge( $extra, array_values( $args ) ),
 		);
 	}
 

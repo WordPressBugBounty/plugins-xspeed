@@ -5,6 +5,7 @@ import type { Branding } from '../types';
 import { registerStatusItem, type StatusItemComponent } from './statusItems';
 import { registerRailItem, useRailForm, type RailForm, type RailItemComponent } from './railItems';
 import { CfeOfferCard } from './CfeOfferCard';
+import { registerPanelCard, type PanelCardComponent } from './panelCards';
 
 /**
  * Runtime registry for Pro custom panels.
@@ -57,6 +58,8 @@ interface XSpeedProGlobal {
   registerStatusItem: (id: string, component: StatusItemComponent) => void;
   /** A card in the expanded sidebar, above the tier slot (DESIGN.md §24.49). Same id replaces. */
   registerRailItem: (id: string, component: RailItemComponent) => void;
+  /** A card below a Free panel's own content, by the panel's module slug (DESIGN.md §24.60). Same id replaces. */
+  registerPanelCard: (host: string, id: string, component: PanelCardComponent) => void;
   /**
    * The form a rail card should draw in (DESIGN.md §24.49). A card with no
    * icon form returns null for `icon`.
@@ -93,6 +96,7 @@ export function installProPanelRegistry(): void {
     },
     registerStatusItem,
     registerRailItem,
+    registerPanelCard,
     useRailForm,
     CfeOfferCard,
     // Pro calls this after a license activate/deactivate so Free's

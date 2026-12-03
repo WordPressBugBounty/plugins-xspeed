@@ -171,6 +171,9 @@ final class DatabaseModule extends Module {
 			array(
 				'name'      => 'xspeed db',
 				'risk'      => array( 'scan' => 'read', 'clean' => 'destructive', 'optimize' => 'write' ),
+				// From a network's main site `optimize` reaches every table of
+				// the network (#1057).
+				'capabilities' => array( self::class, 'cli_capabilities' ),
 				'callback'  => array( $this, 'cli_handler' ),
 				'shortdesc' => 'Scan or clean WordPress bloat. Use --types=a,b to clean specific categories.',
 				'ai_hint'   => 'Find and remove database bloat (post revisions, spam comments, expired transients, orphaned metadata). Always `scan` first to see what would go; `clean` is destructive and requires confirmation.',
@@ -189,6 +192,26 @@ final class DatabaseModule extends Module {
 				),
 			),
 		);
+	}
+
+	/**
+	 * What an MCP `db` call needs on multisite from the person it acts for.
+	 * `optimize` runs OPTIMIZE TABLE on every table that starts with this
+	 * site's prefix, and the main site's prefix is the start of every other
+	 * site's tables and the network's own, so there it needs a network
+	 * administrator. Another site's prefix covers only its own tables.
+	 *
+	 * @param string               $action     The action.
+	 * @param array<int, string>   $positional Positionals after it.
+	 * @param array<string, mixed> $options    Named options.
+	 * @return string[]
+	 */
+	public static function cli_capabilities( string $action, array $positional = array(), array $options = array() ): array {
+		unset( $positional, $options );
+		if ( 'optimize' !== $action || ! is_multisite() || ! is_main_site() ) {
+			return array();
+		}
+		return \XSpeed\Modules\Mcp\Mcp_Principal::network_capabilities();
 	}
 
 	public function boot(): void {

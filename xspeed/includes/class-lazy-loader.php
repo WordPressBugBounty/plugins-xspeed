@@ -35,6 +35,18 @@ final class Lazy_Loader {
 	private static $image_counter = 0;
 
 	/**
+	 * The `src` and `srcset` of each <img> this request made eager only
+	 * because it was one of the first images: never one that already had
+	 * `loading="eager"`, and never one excluded or opted out. Kept in
+	 * memory, not in the markup, so nothing of it can reach a served page.
+	 * Measured loading reads it to tell this eager apart from an author's.
+	 * (#822)
+	 *
+	 * @var array<string,array{src:string,srcset:string}>
+	 */
+	private static $budget_eager = array();
+
+	/**
 	 * Whether an image on this page already holds fetchpriority="high".
 	 *
 	 * One per page. Every eager image used to get it, so with eager_first_n
@@ -441,6 +453,14 @@ final class Lazy_Loader {
 
 	/** Pure: whether one opening tag hides its contents. */
 	public static function tag_is_hidden( string $tag, string $name ): bool {
+		// Most tags can be ruled out before blanking their values: the style
+		// test needs `display`, and `hidden` in the attribute names needs
+		// `hidden` in the tag or, once a value is blanked out of the middle
+		// of the word, a start of it right before an `=`. A page has
+		// hundreds of tags, so this check runs on each. (#1028)
+		if ( 'details' !== $name && ! preg_match( '#hidden|display|h(?:i(?:d(?:de?)?)?)?=#i', $tag ) ) {
+			return false;
+		}
 		// Attribute names only. Blanking the quoted values first keeps
 		// class="is-hidden" and aria-hidden="true" from reading as `hidden`.
 		$names = (string) preg_replace( '#=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)#', '', $tag );
@@ -534,7 +554,15 @@ final class Lazy_Loader {
 				self::$image_counter++;
 				$is_above_fold = self::$image_counter <= max( 0, (int) ( $opts['eager_first_n'] ?? 1 ) );
 			}
-			$tag = self::set_attr( $tag, 'loading', $is_above_fold ? 'eager' : 'lazy' );
+			$was_eager = 'eager' === strtolower( trim( (string) self::read_attr( $tag, 'loading' ) ) );
+			$tag       = self::set_attr( $tag, 'loading', $is_above_fold ? 'eager' : 'lazy' );
+			if ( $is_above_fold && ! $was_eager ) {
+				$image = array(
+					'src'    => trim( (string) self::read_attr( $tag, 'src' ) ),
+					'srcset' => trim( (string) self::read_attr( $tag, 'srcset' ) ),
+				);
+				self::$budget_eager[ $image['src'] . "\n" . $image['srcset'] ] = $image;
+			}
 			$tag = self::set_attr( $tag, 'decoding', 'async', true );
 			// Only the first eager image gets high priority. The rest of the
 			// eager budget skips lazy loading and no more: more than one
@@ -551,6 +579,16 @@ final class Lazy_Loader {
 		}
 
 		return $tag;
+	}
+
+	/**
+	 * The `src` and `srcset` of each <img> this request made eager only
+	 * because it was one of the first images (see $budget_eager).
+	 *
+	 * @return array<int,array{src:string,srcset:string}>
+	 */
+	public static function budget_eager_images(): array {
+		return array_values( self::$budget_eager );
 	}
 
 	/** Class that holds an element's background back until it nears the viewport. */
@@ -1386,6 +1424,22 @@ JS;
 		return str_replace( 'var AL=0,Q=[],X=[];', $vars, $script );
 	}
 
+	/**
+	 * The decoded value of one attribute, quoted or not, or null when the
+	 * tag does not carry it. Matched as set_attr() matches it.
+	 */
+	private static function read_attr( string $tag, string $name ): ?string {
+		$pattern = '#(?:"[^"]*"|\'[^\']*\')(*SKIP)(*F)|(?<![-\w])' . preg_quote( $name, '#' ) . '\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)#i';
+		if ( ! preg_match( $pattern, $tag, $m ) ) {
+			return null;
+		}
+		$value = $m[1];
+		if ( '' !== $value && ( '"' === $value[0] || "'" === $value[0] ) ) {
+			$value = substr( $value, 1, -1 );
+		}
+		return html_entity_decode( $value, ENT_QUOTES );
+	}
+
 	private static function set_attr( string $tag, string $name, string $value, bool $only_if_missing = false ): string {
 		// Lookbehind, not `\b`: writing `width` onto a tag carrying
 		// `data-width="800"` matched the DATA attribute and rewrote it to the
@@ -2145,6 +2199,7 @@ JS;
 	public static function reset_state(): void {
 		self::$opts           = null;
 		self::$image_counter  = 0;
+		self::$budget_eager   = array();
 		self::$priority_claimed = false;
 		self::$hidden_ranges    = array();
 		self::$in_hidden        = false;

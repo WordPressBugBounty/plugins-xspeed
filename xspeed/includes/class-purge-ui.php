@@ -292,7 +292,7 @@ final class Purge_Ui {
 		}
 
 		$purge = Cache::purge_url_reported( $url, __( 'admin', 'xspeed' ) );
-		self::record_result( $url, $purge['removed'], 1, false, $purge['forwarded'] );
+		self::record_result( $url, $purge['removed'], 1, false, $purge['forwarded'], $purge['kept'] ?? 0 );
 
 		wp_safe_redirect( self::redirect_target( wp_get_referer() ) );
 		exit;
@@ -338,7 +338,7 @@ final class Purge_Ui {
 	 * result, and short-lived because it is only ever meant to survive one
 	 * redirect.
 	 */
-	private static function record_result( string $url, int $count, int $urls = 1, bool $whole_site = false, array $forwarded = array() ): void {
+	private static function record_result( string $url, int $count, int $urls = 1, bool $whole_site = false, array $forwarded = array(), int $kept = 0 ): void {
 		$user_id = get_current_user_id();
 		if ( $user_id <= 0 ) {
 			return;
@@ -351,6 +351,7 @@ final class Purge_Ui {
 				'urls'       => $urls,
 				'whole_site' => $whole_site,
 				'forwarded'  => array_values( array_map( 'strval', $forwarded ) ),
+				'kept'       => $kept,
 			),
 			MINUTE_IN_SECONDS
 		);
@@ -360,7 +361,7 @@ final class Purge_Ui {
 	 * Read the pending result and clear it. Consumed once: whichever surface
 	 * renders first owns it, and a reload afterwards shows nothing.
 	 *
-	 * @return array{url:string,count:int,urls:int,whole_site:bool,forwarded?:string[]}|null
+	 * @return array{url:string,count:int,urls:int,whole_site:bool,forwarded?:string[],kept?:int}|null
 	 */
 	private static function take_result(): ?array {
 		$result = self::peek_result();
@@ -376,7 +377,7 @@ final class Purge_Ui {
 	 * Read the pending result WITHOUT clearing it, so a caller that turns out
 	 * not to be the right place to show it can leave it for the next screen.
 	 *
-	 * @return array{url:string,count:int,urls:int,whole_site:bool,forwarded?:string[]}|null
+	 * @return array{url:string,count:int,urls:int,whole_site:bool,forwarded?:string[],kept?:int}|null
 	 */
 	private static function peek_result(): ?array {
 		$user_id = get_current_user_id();
@@ -394,6 +395,7 @@ final class Purge_Ui {
 			'urls'       => max( 1, (int) ( $result['urls'] ?? 1 ) ),
 			'whole_site' => ! empty( $result['whole_site'] ),
 			'forwarded'  => isset( $result['forwarded'] ) && is_array( $result['forwarded'] ) ? array_values( array_map( 'strval', $result['forwarded'] ) ) : array(),
+			'kept'       => max( 0, (int) ( $result['kept'] ?? 0 ) ),
 		);
 	}
 
@@ -406,26 +408,12 @@ final class Purge_Ui {
 	 * cacheable, and calling that "cleared" sends people looking for a bug
 	 * in the wrong place.
 	 *
-	 * @param array{url:string,count:int,urls:int,whole_site:bool,forwarded?:string[]} $result
+	 * @param array{url:string,count:int,urls:int,whole_site:bool,forwarded?:string[],kept?:int} $result
 	 */
 	private static function message( array $result ): string {
 		$path = (string) wp_parse_url( $result['url'], PHP_URL_PATH );
 		$path = '' === $path ? '/' : $path;
 
-		if ( ! empty( $result['whole_site'] ) ) {
-			return sprintf(
-				/* translators: 1: URL path of the post, 2: number of pages that list it, 3: number of files removed. */
-				_n(
-					'xSpeed: %1$s is listed on %2$d pages, too many to clear one by one, so the whole site cache was cleared (%3$d file).',
-					'xSpeed: %1$s is listed on %2$d pages, too many to clear one by one, so the whole site cache was cleared (%3$d files).',
-					$result['count'],
-					'xspeed'
-				),
-				$path,
-				$result['urls'],
-				$result['count']
-			);
-		}
 
 		// A post purge also clears the pages that list it, so say so — a user
 		// who asked for one page and sees "12 files" should not have to guess
@@ -443,6 +431,29 @@ final class Purge_Ui {
 				$result['urls'] - 1
 			)
 			: $path;
+
+		if ( ! empty( $result['kept'] ) ) {
+			return sprintf(
+				/* translators: %s: what was purged. */
+				__( 'xSpeed: could not clear %s. Its cached copy could not be deleted, or its linked CSS and JS could not be checked, so visitors may still get the old page.', 'xspeed' ),
+				$scope
+			);
+		}
+
+		if ( ! empty( $result['whole_site'] ) ) {
+			return sprintf(
+				/* translators: 1: URL path of the post, 2: number of pages that list it, 3: number of files removed. */
+				_n(
+					'xSpeed: %1$s is listed on %2$d pages, too many to clear one by one, so the whole site cache was cleared (%3$d file).',
+					'xSpeed: %1$s is listed on %2$d pages, too many to clear one by one, so the whole site cache was cleared (%3$d files).',
+					$result['count'],
+					'xspeed'
+				),
+				$path,
+				$result['urls'],
+				$result['count']
+			);
+		}
 
 		$forwarded = self::forwarded_of( $result );
 		if ( $result['count'] < 1 && '' !== $forwarded ) {
@@ -498,6 +509,9 @@ final class Purge_Ui {
 	 * @param array<string,mixed> $result
 	 */
 	private static function cleared_anything( array $result ): bool {
+		if ( ! empty( $result['kept'] ) ) {
+			return false;
+		}
 		return $result['count'] > 0 || '' !== self::forwarded_of( $result );
 	}
 
@@ -545,9 +559,11 @@ final class Purge_Ui {
 			array(
 				'id'    => 'xspeed-purge',
 				'title' => $node->title . ' · ' . (
-					self::cleared_anything( $result )
-						? esc_html__( 'cleared', 'xspeed' )
-						: esc_html__( 'was not cached', 'xspeed' )
+					! empty( $result['kept'] )
+						? esc_html__( 'not cleared', 'xspeed' )
+						: ( self::cleared_anything( $result )
+							? esc_html__( 'cleared', 'xspeed' )
+							: esc_html__( 'was not cached', 'xspeed' ) )
 				),
 				'meta'  => array( 'title' => self::message( $result ) ),
 			)
@@ -639,7 +655,7 @@ final class Purge_Ui {
 	 * would go to each cache in front one at a time: on a 5,000-post blog
 	 * the list was 1,022 URLs, each a blocking request to Nginx Helper.
 	 *
-	 * @return array{count:int,urls:int,whole_site:bool} Files removed, pages named, and whether the whole site went instead.
+	 * @return array{count:int,urls:int,whole_site:bool,kept:int} Files removed, pages named, whole-site fallback and incomplete entries.
 	 */
 	public static function purge_post( \WP_Post $post ): array {
 		// Count only what we actually act on. The set is filterable, so an
@@ -647,6 +663,7 @@ final class Purge_Ui {
 		// reporting it as cleared would inflate the notice.
 		$local = array_values( array_filter( self::post_purge_urls( $post ), array( self::class, 'is_local_url' ) ) );
 		if ( count( $local ) > Affected_Pages::LIMIT ) {
+			$complete = null;
 			$count = Cache::purge_all(
 				__( 'admin', 'xspeed' ),
 				null,
@@ -655,18 +672,24 @@ final class Purge_Ui {
 					'intent'   => 'content',
 					'urls'     => array(),
 					'fallback' => Cache::FALLBACK_LIMIT,
-				)
+				),
+				$complete
 			);
 			return array(
 				'count'      => (int) $count,
 				'urls'       => count( $local ),
 				'whole_site' => true,
+				// The full sweep exposes completion, not an exact retained-file count.
+				'kept'       => $complete ? 0 : 1,
 			);
 		}
+		$kept = 0;
+		$count = array() === $local ? 0 : Cache::purge_urls( $local, __( 'admin', 'xspeed' ), 'content', $kept );
 		return array(
-			'count'      => array() === $local ? 0 : Cache::purge_urls( $local, __( 'admin', 'xspeed' ) ),
+			'count'      => $count,
 			'urls'       => count( $local ),
 			'whole_site' => false,
+			'kept'       => $kept,
 		);
 	}
 
@@ -698,7 +721,7 @@ final class Purge_Ui {
 		);
 		$result = $run['result'];
 
-		self::record_result( self::permalink_of( $post_id ), $result['count'], $result['urls'], $result['whole_site'], $run['forwarded'] );
+		self::record_result( self::permalink_of( $post_id ), $result['count'], $result['urls'], $result['whole_site'], $run['forwarded'], $result['kept'] );
 
 		wp_safe_redirect( self::redirect_target( wp_get_referer() ) );
 		exit;
@@ -711,7 +734,7 @@ final class Purge_Ui {
 	 * built from the request that purged it, and the host on the request
 	 * showing the notice is the same one by construction.
 	 *
-	 * @param array{url:string,count:int,urls:int,whole_site:bool,forwarded?:string[]} $result
+	 * @param array{url:string,count:int,urls:int,whole_site:bool,forwarded?:string[],kept?:int} $result
 	 */
 	private static function result_is_about_this_request( array $result ): bool {
 		$uri = (string) Cache::request_uri(); // Compared, never output or stored; the same spelling current_target() recorded.
