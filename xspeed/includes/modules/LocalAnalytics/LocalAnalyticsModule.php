@@ -173,11 +173,17 @@ final class LocalAnalyticsModule extends Module {
 				if ( is_feed() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || wp_doing_ajax() ) {
 					return;
 				}
+				// A form post or a JSON request is not a page. (#1015)
+				if ( ! \XSpeed\Html_Buffer::may_open() ) {
+					return;
+				}
 				self::$buffering = true;
 				ob_start(
-					function ( $buffer ) {
-						return $this->rewrite_html( $buffer );
-					}
+					\XSpeed\Html_Buffer::guard(
+						function ( $buffer ) {
+							return $this->rewrite_html( $buffer );
+						}
+					)
 				);
 			},
 			9

@@ -76,13 +76,27 @@ final class Mcp_OAuth {
 	private const LOCK_WAIT = 5;
 
 	/**
-	 * Scopes we advertise + honor. `mcp` is the umbrella scope MCP clients
-	 * request (read+write). `configure` is an ADDITIONAL, opt-in scope that a
-	 * client must request explicitly to write credential/secret fields — it is
-	 * NOT implied by `mcp` or `write`, so credential writes stay off by default
-	 * on an ordinary connection. (#116)
+	 * Scopes the discovery metadata lists. `mcp` is the umbrella scope MCP
+	 * clients request (read+write). `configure` is left out: a client that
+	 * requests every listed scope would otherwise ask for credential writes
+	 * without meaning to.
 	 */
-	private const SUPPORTED_SCOPES = array( 'mcp', 'read', 'write', 'configure' );
+	private const ADVERTISED_SCOPES = array( 'mcp', 'read', 'write' );
+
+	/**
+	 * Scopes an /authorize request may name. `configure` is an additional, opt-in
+	 * scope that a client must request by name to write credential and secret fields.
+	 * `mcp` and `write` never imply it, so credential writes stay off on an ordinary connection.
+	 */
+	private const ACCEPTED_SCOPES = array( 'mcp', 'read', 'write', 'configure' );
+
+	/**
+	 * Version of the consent policy the approval form was rendered under.
+	 * Part of the form's nonce action, so a form rendered under an earlier
+	 * policy, with different wording on the screen, cannot approve a grant.
+	 * Bump it whenever what the screen discloses changes.
+	 */
+	private const CONSENT_POLICY_VERSION = 3;
 
 	/**
 	 * Resource bounds for dynamic client registration (RFC 7591).
@@ -227,7 +241,7 @@ final class Mcp_OAuth {
 		return array(
 			'resource'                => self::resource(),
 			'authorization_servers'   => array( $issuer ?? self::issuer() ),
-			'scopes_supported'        => self::SUPPORTED_SCOPES,
+			'scopes_supported'        => self::ADVERTISED_SCOPES,
 			'bearer_methods_supported' => array( 'header' ),
 		);
 	}
@@ -250,7 +264,7 @@ final class Mcp_OAuth {
 			'authorization_endpoint'                => self::authorize_url(),
 			'token_endpoint'                        => self::token_url(),
 			'registration_endpoint'                 => self::register_url(),
-			'scopes_supported'                      => self::SUPPORTED_SCOPES,
+			'scopes_supported'                      => self::ADVERTISED_SCOPES,
 			'response_types_supported'              => array( 'code' ),
 			'grant_types_supported'                 => array( 'authorization_code', 'refresh_token' ),
 			'code_challenge_methods_supported'      => array( 'S256' ),
@@ -442,9 +456,42 @@ final class Mcp_OAuth {
 	}
 
 	/**
+	 * The nonce action for the consent form of one validated request.
+	 *
+	 * Binds the form to the consent policy version and to a digest of what
+	 * the admin was shown: client, redirect_uri, PKCE challenge, normalized
+	 * scope and state, plus whether destructive commands wait for approval,
+	 * which the Write line states. The consent screen and the POST that
+	 * answers it both call this with the output of validate_authorize_request(),
+	 * so a form rendered for another request, under an earlier policy, or
+	 * while approval was set the other way, does not verify.
+	 *
+	 * @param array<string,string> $req Output of validate_authorize_request().
+	 */
+	public static function consent_nonce_action( array $req ): string {
+		$shown = array();
+		foreach ( array( 'client_id', 'redirect_uri', 'code_challenge', 'scope', 'state' ) as $key ) {
+			$shown[ $key ] = isset( $req[ $key ] ) ? (string) $req[ $key ] : '';
+		}
+		$shown['approval'] = Mcp_Approvals::required() ? '1' : '0';
+
+		$canonical = '';
+		foreach ( $shown as $key => $value ) {
+			// Length-prefixed, so no value can borrow a separator from the next.
+			$canonical .= $key . ':' . strlen( $value ) . ':' . $value . ';';
+		}
+		return 'xspeed_oauth_consent_v' . self::CONSENT_POLICY_VERSION . '_' . hash( 'sha256', $canonical );
+	}
+
+	/**
 	 * Issue an authorization code after the admin approves consent. Binds
 	 * the code to the client, redirect_uri, PKCE challenge, granted scope,
 	 * and the approving user. Single-use, 60 s TTL.
+	 *
+	 * Call only after the consent form's nonce verified against
+	 * consent_nonce_action() for this request: the code records that the
+	 * Configure line was shown, and that is true only for a form rendered
+	 * under the current policy for exactly this request.
 	 *
 	 * @param array<string,string> $req  Output of validate_authorize_request().
 	 * @param int                  $user_id Approving admin user id.
@@ -457,12 +504,13 @@ final class Mcp_OAuth {
 			static function () use ( $code, $req, $user_id ) {
 				$state                   = self::state_for_write();
 				$state['codes'][ $code ] = array(
-					'client_id'    => $req['client_id'],
-					'redirect_uri' => $req['redirect_uri'],
-					'challenge'    => $req['code_challenge'],
-					'scope'        => $req['scope'],
-					'user_id'      => $user_id,
-					'expires'      => time() + self::CODE_TTL,
+					'client_id'       => $req['client_id'],
+					'redirect_uri'    => $req['redirect_uri'],
+					'challenge'       => $req['code_challenge'],
+					'scope'           => $req['scope'],
+					'configure_shown' => self::shows_configure( $req['scope'] ),
+					'user_id'         => $user_id,
+					'expires'         => time() + self::CODE_TTL,
 				);
 				// A new code always changes the option, so false here is a refused write.
 				if ( ! self::save( $state ) ) {
@@ -547,7 +595,8 @@ final class Mcp_OAuth {
 		}
 
 		// Each consent starts a new family of tokens. (#912)
-		$response = self::mint_tokens( $state, (string) $entry['client_id'], (string) $entry['scope'], (int) $entry['user_id'], self::new_family() );
+		$shown    = ! empty( $entry['configure_shown'] );
+		$response = self::mint_tokens( $state, (string) $entry['client_id'], self::effective_scope( (string) $entry['scope'], $shown ), (int) $entry['user_id'], self::new_family(), $shown );
 		self::save( $state );
 		return $response;
 	}
@@ -595,7 +644,8 @@ final class Mcp_OAuth {
 			if ( isset( $entry['access_hash'] ) ) {
 				unset( $state['tokens'][ $entry['access_hash'] ] );
 			}
-			$response = self::mint_tokens( $state, (string) $entry['client_id'], (string) $entry['scope'], (int) $entry['user_id'], $family );
+			$shown    = ! empty( $entry['configure_shown'] );
+			$response = self::mint_tokens( $state, (string) $entry['client_id'], self::effective_scope( (string) $entry['scope'], $shown ), (int) $entry['user_id'], $family, $shown );
 
 			$spent   = $state['spent'][ $family ] ?? array();
 			$spent[] = array(
@@ -637,7 +687,8 @@ final class Mcp_OAuth {
 		if ( isset( $replaced['access_hash'] ) ) {
 			unset( $state['tokens'][ $replaced['access_hash'] ] );
 		}
-		$response = self::mint_tokens( $state, (string) $replaced['client_id'], (string) $replaced['scope'], (int) $replaced['user_id'], $family );
+		$shown    = ! empty( $replaced['configure_shown'] );
+		$response = self::mint_tokens( $state, (string) $replaced['client_id'], self::effective_scope( (string) $replaced['scope'], $shown ), (int) $replaced['user_id'], $family, $shown );
 
 		$state['spent'][ $family ][ $index ]['next']    = self::hash( $response['refresh_token'] );
 		$state['spent'][ $family ][ $index ]['retries'] = (int) $record['retries'] + 1;
@@ -650,34 +701,33 @@ final class Mcp_OAuth {
 	 * the RFC 6749 token response with the raw values. The caller saves
 	 * $state, so a rotation and its new pair land in one write. (#912)
 	 *
-	 * @param array<string,mixed> $state     State to add the pair to.
-	 * @param string              $client_id Client id.
-	 * @param string              $scope     Granted scope string.
-	 * @param int                 $user_id   Resource-owner user id.
-	 * @param string              $family    Grant family the pair belongs to.
+	 * @param array<string,mixed> $state State to add the pair to.
+	 * @param string              $scope Already narrowed by effective_scope().
 	 * @return array<string,mixed>
 	 */
-	private static function mint_tokens( array &$state, string $client_id, string $scope, int $user_id, string $family ): array {
+	private static function mint_tokens( array &$state, string $client_id, string $scope, int $user_id, string $family, bool $configure_shown ): array {
 		$access  = bin2hex( random_bytes( 32 ) );
 		$refresh = bin2hex( random_bytes( 32 ) );
 		$ahash   = self::hash( $access );
 		$rhash   = self::hash( $refresh );
 
 		$state['tokens'][ $ahash ]  = array(
-			'client_id' => $client_id,
-			'scope'     => $scope,
-			'user_id'   => $user_id,
-			'expires'   => time() + self::ACCESS_TTL,
-			'refresh'   => $rhash,
-			'family'    => $family,
+			'client_id'       => $client_id,
+			'scope'           => $scope,
+			'configure_shown' => $configure_shown,
+			'user_id'         => $user_id,
+			'expires'         => time() + self::ACCESS_TTL,
+			'refresh'         => $rhash,
+			'family'          => $family,
 		);
 		$state['refresh'][ $rhash ] = array(
-			'access_hash' => $ahash,
-			'client_id'   => $client_id,
-			'scope'       => $scope,
-			'user_id'     => $user_id,
-			'expires'     => time() + self::REFRESH_TTL,
-			'family'      => $family,
+			'access_hash'     => $ahash,
+			'client_id'       => $client_id,
+			'scope'           => $scope,
+			'configure_shown' => $configure_shown,
+			'user_id'         => $user_id,
+			'expires'         => time() + self::REFRESH_TTL,
+			'family'          => $family,
 		);
 
 		return array(
@@ -826,9 +876,26 @@ final class Mcp_OAuth {
 
 		return array(
 			'client_id' => (string) $entry['client_id'],
-			'scope'     => (string) $entry['scope'],
+			'scope'     => self::effective_scope( (string) $entry['scope'], ! empty( $entry['configure_shown'] ) ),
 			'user_id'   => (int) $entry['user_id'],
 		);
+	}
+
+	/**
+	 * The scope a stored grant actually carries.
+	 *
+	 * A stored grant may hold `configure` that the admin never saw on the approval screen.
+	 * Those entries are not rewritten or revoked. Their scope is narrowed here, on every read.
+	 * `configure` is dropped when the approval screen did not show the Configure line, or when
+	 * the grant is read-only (neither `mcp` nor `write`), since there is nothing for it to widen.
+	 * A grant left with nothing is `read`. A scope named twice is listed once.
+	 */
+	public static function effective_scope( string $scope, bool $configure_shown ): string {
+		$parts = array_unique( preg_split( '/\s+/', trim( $scope ), -1, PREG_SPLIT_NO_EMPTY ) ?: array() );
+		if ( ! $configure_shown || self::scope_is_read_only( $scope ) ) {
+			$parts = array_diff( $parts, array( 'configure' ) );
+		}
+		return empty( $parts ) ? 'read' : implode( ' ', $parts );
 	}
 
 	/**
@@ -851,6 +918,44 @@ final class Mcp_OAuth {
 	public static function scope_allows_configure( string $scope ): bool {
 		$parts = preg_split( '/\s+/', trim( $scope ) ) ?: array();
 		return in_array( 'configure', $parts, true );
+	}
+
+	/**
+	 * What a grant scope allows, one line per permission, for the approval screen.
+	 *
+	 * The admin approves exactly these lines, so each one names everything its scope
+	 * unlocks in Mcp_Tools::invoke(). Write reaches `write` and `destructive`
+	 * commands through run_command, so its line says how destructive ones are held back,
+	 * which depends on Mcp_Approvals::required() at consent time. The grant does not keep
+	 * that setting, so consent_nonce_action() binds the form to it. Configure unlocks secret fields,
+	 * fields marked `'configure' => true` (the object cache connection) and commands
+	 * marked `configure` (licence keys). A read-only grant gets no Configure line,
+	 * since it cannot write anything. Bump CONSENT_POLICY_VERSION when a line changes.
+	 *
+	 * @return string[]
+	 */
+	public static function scope_labels( string $scope ): array {
+		if ( self::scope_is_read_only( $scope ) ) {
+			return array( __( 'Read: see cache status, settings and reports.', 'xspeed' ) );
+		}
+		$labels = array(
+			Mcp_Approvals::required()
+				? __( 'Read and change: purge caches, change settings and run xSpeed commands. On this site, destructive commands, such as a database cleanup or switching plugins on or off, currently wait for a person to approve them.', 'xspeed' )
+				: __( 'Read and change: purge caches, change settings and run xSpeed commands, including destructive ones such as a database cleanup or switching plugins on or off. This site currently asks no one to approve them.', 'xspeed' ),
+		);
+		if ( self::shows_configure( $scope ) ) {
+			$labels[] = __( 'Configure: also change API keys and passwords, the object cache connection (server, login, database, key prefix, encryption and certificate checks), and activate licence keys.', 'xspeed' );
+		}
+		return $labels;
+	}
+
+	/**
+	 * Whether the approval screen shows the Configure line for a scope: the
+	 * scope names `configure` and is not read-only. issue_code() records the
+	 * same answer, so the screen and the stored grant cannot disagree.
+	 */
+	private static function shows_configure( string $scope ): bool {
+		return self::scope_allows_configure( $scope ) && ! self::scope_is_read_only( $scope );
 	}
 
 	/** Revoke every OAuth token + client (used by disconnect). */
@@ -1006,17 +1111,26 @@ final class Mcp_OAuth {
 	}
 
 	/**
-	 * Constrain a requested scope to what we support. Defaults to `mcp`
-	 * (read+write umbrella). An explicit `mcp:read` / `read`-only request
-	 * yields a read-only grant.
+	 * Constrain a requested scope to what we accept: `mcp`, `read`, `write`
+	 * and `configure`; anything else is dropped. No scope at all means `mcp`,
+	 * the read & write umbrella, without `configure`. A client that named
+	 * only unsupported scopes (`mcp:read`, `openid`) gets `read`, the least
+	 * we grant, never more than it may have meant. `configure` is kept only
+	 * beside `mcp` or `write`: on its own or with `read` it has nothing to
+	 * widen, so `configure` and `read configure` both become `read`. Only
+	 * `read` without `mcp` or `write` is read-only. A scope named twice is
+	 * kept once.
 	 */
 	private static function normalize_scope( string $requested ): string {
-		$parts = preg_split( '/\s+/', trim( $requested ) ) ?: array();
-		$parts = array_values( array_intersect( $parts, self::SUPPORTED_SCOPES ) );
-		if ( empty( $parts ) ) {
+		$asked = preg_split( '/\s+/', trim( $requested ), -1, PREG_SPLIT_NO_EMPTY ) ?: array();
+		if ( empty( $asked ) ) {
 			return 'mcp';
 		}
-		return implode( ' ', $parts );
+		$parts = array_values( array_unique( array_intersect( $asked, self::ACCEPTED_SCOPES ) ) );
+		if ( ! in_array( 'mcp', $parts, true ) && ! in_array( 'write', $parts, true ) ) {
+			$parts = array_values( array_diff( $parts, array( 'configure' ) ) );
+		}
+		return empty( $parts ) ? 'read' : implode( ' ', $parts );
 	}
 
 	/** Whether a redirect_uri is structurally acceptable (http(s) or a custom scheme). */

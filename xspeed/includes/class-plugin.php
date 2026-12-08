@@ -15,7 +15,13 @@ class Plugin {
 	 * Data-schema version for one-time migrations, independent of the
 	 * plugin version header. Bump when adding a step to maybe_upgrade().
 	 */
-	public const DATA_VERSION = '1.4.9';
+	public const DATA_VERSION = '1.5.1';
+
+	/** Network-wide, like min/ itself: set once the 1.5.1 min/ sweep finished. */
+	private const MIN_CLEARED_1_5_1 = 'xspeed_min_outputs_cleared_1_5_1';
+
+	/** When the 1.5.1 min/ sweep last tried and could not finish, or 0. */
+	private const MIN_ATTEMPT_1_5_1 = 'xspeed_min_outputs_attempt_1_5_1';
 
 	private static $instance = null;
 
@@ -431,18 +437,63 @@ class Plugin {
 						if ( 0 === $last ) {
 							self::mark_security_edge_zones( $network );
 						}
+						// The 1.5.1 min/ sweep rides on this purge, which
+						// retires every page that links those files.
+						$min_complete   = self::clear_minified_outputs();
 						$local_complete = false;
 						Cache::purge_all( 'cached pages rebuilt after update', $network ? '*' : null, array(), $local_complete );
 						if ( ! $local_complete ) {
 							return;
 						}
 						self::set_security_purge_attempt( $network, 0 );
+						if ( $min_complete ) {
+							update_site_option( self::MIN_CLEARED_1_5_1, true );
+						}
 						if ( $network ) {
 							update_site_option( 'xspeed_security_network_purged_1_4_3', true );
 						}
 					}
 					// Keep completed security work separate from optional diagnostic retries.
 					update_option( 'xspeed_data_version', '1.4.3', false );
+					// A min/ file this request could not delete: the 1.5.1
+					// step retries it from 1.4.3 on a later request.
+					if ( ! get_site_option( self::MIN_CLEARED_1_5_1, false ) ) {
+						return;
+					}
+					if ( ! Edge_Hold_Health::initialize() ) { return; }
+					update_option( 'xspeed_data_version', self::DATA_VERSION, false );
+				},
+				99
+			);
+			return;
+		}
+
+		// 1.5.1 — before #1138 a stylesheet with `@import url(../../wp-config.php)`
+		// could copy that file into a public minified output, and a purge
+		// keeps outputs, so a leaked file outlived the fix. Delete everything
+		// under min/ once per network (it is shared), then purge every page
+		// that links those files, at an edge too. A sweep that cannot finish
+		// waits an hour before the next try, as the 1.4.3 purge does.
+		// Another site of the network, or the 1.4.3 purge, may have done it.
+		if ( version_compare( $current, '1.5.1', '<' ) && ! get_site_option( self::MIN_CLEARED_1_5_1, false ) ) {
+			add_action(
+				'init',
+				static function () {
+					if ( ! get_site_option( self::MIN_CLEARED_1_5_1, false ) ) {
+						$last = (int) get_site_option( self::MIN_ATTEMPT_1_5_1, 0 );
+						if ( $last > 0 && ( time() - $last ) < HOUR_IN_SECONDS ) {
+							return;
+						}
+						update_site_option( self::MIN_ATTEMPT_1_5_1, time() );
+						$files_complete = self::clear_minified_outputs();
+						$pages_complete = false;
+						Cache::purge_all( 'minified files rebuilt after update', is_multisite() ? '*' : null, array(), $pages_complete );
+						if ( ! $files_complete || ! $pages_complete ) {
+							return;
+						}
+						update_site_option( self::MIN_CLEARED_1_5_1, true );
+						update_site_option( self::MIN_ATTEMPT_1_5_1, 0 );
+					}
 					if ( ! Edge_Hold_Health::initialize() ) { return; }
 					update_option( 'xspeed_data_version', self::DATA_VERSION, false );
 				},
@@ -453,6 +504,24 @@ class Plugin {
 
 		if ( ! Edge_Hold_Health::initialize() ) { return; }
 		update_option( 'xspeed_data_version', self::DATA_VERSION, false );
+	}
+
+	/**
+	 * Delete every file under min/ for the 1.5.1 step (#1138).
+	 *
+	 * The purge stamp moves first, so a render already under way cannot store
+	 * a page that links a file deleted here. The caller purges the pages.
+	 *
+	 * @return bool Whether the stamp moved and every file went.
+	 */
+	private static function clear_minified_outputs(): bool {
+		if ( ! class_exists( '\\XSpeed\\Minifier' ) ) {
+			return true;
+		}
+		$stamped  = Minifier::open_invalidation( true );
+		$complete = true;
+		Minifier::delete_outputs( $complete );
+		return $stamped && $complete;
 	}
 
 	/**

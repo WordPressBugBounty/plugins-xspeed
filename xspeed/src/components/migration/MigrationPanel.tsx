@@ -138,7 +138,47 @@ function sentence(text: string): string {
 }
 
 function humanizeKey(key: string): string {
-  return FIELD_LABELS[key] ?? key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  return FIELD_LABELS[key] ?? key.replace(/[_-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
+ * What a Save & Share import did, for its notice. A module the server refused
+ * (ok:false, such as Object Cache Boost on a subsite of a network) was written
+ * nowhere, so it never counts as applied: counting every row in `results`
+ * told a subsite admin "applied settings to 2 modules" when both were refused
+ * (xspeed-pro#452).
+ */
+export function profileImportOutcome(results: ApplyResponse['results']): {
+  applied: number;
+  refused: string[];
+  notice: string | null;
+  error: string | null;
+} {
+  const rows = Object.entries(results ?? {});
+  const applied = rows.filter(([, r]) => r.ok && (r.applied ?? []).length > 0).length;
+  const refused = rows
+    .filter(([, r]) => !r.ok)
+    .map(([slug, r]) => `${MODULE_LABELS[slug] ?? humanizeKey(slug)}: ${sentence(r.error || r.message || __('could not be applied'))}`);
+  if (applied === 0) {
+    return {
+      applied,
+      refused,
+      notice: null,
+      error: [__('Nothing was imported. No settings were applied.'), ...refused].join(' '),
+    };
+  }
+  const done = sprintf(
+    applied === 1 ? __('Imported — applied settings to %d module.') : __('Imported — applied settings to %d modules.'),
+    applied
+  );
+  return {
+    applied,
+    refused,
+    notice: done,
+    error: refused.length > 0
+      ? [sprintf(refused.length === 1 ? __('%d module was not imported:') : __('%d modules were not imported:'), refused.length), ...refused].join(' ')
+      : null,
+  };
 }
 // Fields whose value must never be rendered. The apply path already treats
 // secrets as special — Settings_Manager encrypts them at rest — but the
@@ -548,10 +588,13 @@ export function MigrationPanel(_: { module: ModuleDescriptor }) {
         method: 'POST',
         body: JSON.stringify({ profile: importText.trim() }),
       });
-      const n = Object.keys(res.results).length;
-      setShareNotice(`Imported — applied settings to ${n} module${n === 1 ? '' : 's'}.`);
-      setImportPatch(null);
-      setImportText(''); // clear after a successful import (FBS-82401 #5 — avoid accidental double-apply)
+      const outcome = profileImportOutcome(res.results);
+      setShareNotice(outcome.notice);
+      setShareError(outcome.error);
+      if (outcome.applied > 0) {
+        setImportPatch(null);
+        setImportText(''); // clear after a successful import (FBS-82401 #5 — avoid accidental double-apply)
+      }
     } catch (e) {
       setShareError(friendlyImportError(e));
     } finally {
@@ -868,7 +911,7 @@ export function MigrationPanel(_: { module: ModuleDescriptor }) {
             file — re-enter them manually on the destination site after importing.
           </div>
 
-          {shareNotice && !shareError && <div className="mt-3"><Callout tone="success" title="Done" body={shareNotice} /></div>}
+          {shareNotice && <div className="mt-3"><Callout tone="success" title="Done" body={shareNotice} /></div>}
 
           <div className="mt-5">
             <div className="text-[10px] uppercase tracking-wider font-medium text-muted mb-1">

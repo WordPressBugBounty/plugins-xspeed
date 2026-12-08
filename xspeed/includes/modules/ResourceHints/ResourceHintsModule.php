@@ -245,14 +245,20 @@ final class ResourceHintsModule extends Module {
 					if ( self::$buffering ) {
 						return;
 					}
+					// A form post or a JSON request is not a page. (#1015)
+					if ( ! \XSpeed\Html_Buffer::may_open() ) {
+						return;
+					}
 					self::$buffering = true;
 					ob_start(
-						function ( $buffer ) {
-							if ( strlen( (string) $buffer ) < 255 ) {
-								return $buffer;
+						\XSpeed\Html_Buffer::guard(
+							function ( $buffer ) {
+								if ( strlen( (string) $buffer ) < 255 ) {
+									return $buffer;
+								}
+								return Resource_Hints_Processor::process( (string) $buffer, $this->processor_opts() );
 							}
-							return Resource_Hints_Processor::process( (string) $buffer, $this->processor_opts() );
-						}
+						)
 					);
 				},
 				9

@@ -169,7 +169,14 @@ final class Hub_Permission_Upgrade {
 		}
 		if ( '' === $args['account'] || strtolower( $linked ) !== strtolower( $args['account'] ) ) {
 			return array(
-				'message' => __( 'This link was started from a different xSpeed Hub account than the one your account here is connected to. Nothing was changed.', 'xspeed' ),
+				// Name the account this admin is connected to, so a person with two
+				// Hub logins knows which one to use (xspeed-hub#788). Only their own
+				// link is shown; the link's account came from the URL and is not.
+				'message' => sprintf(
+					/* translators: %s: the xSpeed Hub account email this user is connected to. */
+					__( 'This link was started from a different xSpeed Hub account. Your account here is connected to xSpeed Hub as %s. Sign in to xSpeed Hub with that account and upgrade from there, or connect this site to the other account from the xSpeed dashboard. Nothing was changed.', 'xspeed' ),
+					$linked
+				),
 				'status'  => 409,
 				'link'    => self::error_link( $args, 'account_mismatch' ),
 			);

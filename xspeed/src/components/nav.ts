@@ -157,3 +157,14 @@ export function parseRoute(rawHash: string): Route {
   // Unknown legacy slug → land on Overview.
   return { view: 'overview', focus: legacyTarget.focus, suggest: legacyTarget.suggest, legacy: true };
 }
+
+/**
+ * The page name in the top bar for a module route. A slug no module answers
+ * to (a screen of an add-on that is gone, an old bookmark) shows the group's
+ * page, so it takes the group's name: the raw slug was shown as a page name
+ * (xspeed-pro#452).
+ */
+export function moduleCrumbTitle(route: Route, moduleLabel: string | undefined, groupLabel: string, logsLabel: string): string {
+  if (route.module === 'logs') return logsLabel;
+  return moduleLabel ?? groupLabel;
+}

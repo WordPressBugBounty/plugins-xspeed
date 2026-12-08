@@ -1253,11 +1253,20 @@ var hold=function(el,val){
 if(el.tagName!=='VIDEO')return false;
 if(el.getAttribute('data-xspeed-loaded'))return false; // released: let it through
 if(!val)return false;
+// blob: and data: point at bytes the page already holds, and a blob: URL is
+// how a player attaches a MediaSource it feeds itself. Holding one saves no
+// download and stalls the player before the stream opens (#1121).
+if(/^\s*(?:blob|data):/i.test(String(val)))return false;
 if(el.hasAttribute('data-skip-lazy')||el.hasAttribute('data-no-lazy')||excl(el,val))return false;
 // Already on screen: a player is loading it because it is visible (#548).
 if(el.isConnected&&near(el)&&!(AL&&document.readyState!=='complete'&&ap(el)))return false;
 el.setAttribute('data-xspeed-src',String(val));
 el.setAttribute('data-xspeed-adopted','1');
+// Watch it here, from the element we hold. scan() looks it up with
+// document.querySelectorAll, which never sees a <video> inside a player's
+// shadow root, so the source stayed held and the video never played (#1121).
+// An observer keeps a target it was given before the player inserts it.
+watch(el);
 return true;
 };
 if(SD&&SD.set){
@@ -1284,6 +1293,11 @@ if(v.getAttribute('data-xspeed-loaded'))return;
 // takes its source, so check both spellings.
 if(AL&&document.readyState!=='complete'&&ap(v)){if(Q.indexOf(v)<0)Q.push(v);return;}
 v.setAttribute('data-xspeed-loaded','1');
+// A player that pressed play() while the source was held is left with
+// paused=false. Restoring the source runs the media load algorithm, which
+// aborts that play(), and the visitor had to press Play a second time. Read
+// it before anything below resets it, and ask again at the end (#1121).
+var pp=!v.paused;
 var r=0,s=v.getAttribute('data-xspeed-src');
 if(s){v.setAttribute('src',s);v.removeAttribute('data-xspeed-src');r=1;}
 if(v.getAttribute('data-xspeed-defer-sources')){
@@ -1300,6 +1314,7 @@ v.removeAttribute('preload');
 // meanwhile (Elementor's background video) is already fetching it, and
 // load() would abort that request and start it again.
 if(v.load&&(r||!v.getAttribute('src')))v.load();
+if(pp&&r&&v.play){var q=v.play();if(q&&q.catch)q.catch(function(){});}
 }
 // A multi-format <video> carries no src of its own — the <source> children
 // do, and those sit outside the opening tag PHP rewrote. Strip them here,

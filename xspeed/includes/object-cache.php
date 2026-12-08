@@ -676,55 +676,17 @@ if ( ! function_exists( 'xspeed_oc_lost_write_marker' ) ) {
 	}
 }
 
-if ( ! function_exists( 'xspeed_oc_transients_to_database' ) ) {
-	/**
-	 * Store transients in the options table while the backend is not in use.
-	 *
-	 * Core set wp_using_ext_object_cache( true ) when it loaded the drop-in,
-	 * so transients go to the object cache. With no backend they last only
-	 * for the request: the wp-cron lock never holds, so every request starts
-	 * another cron run, and every transient-backed result is rebuilt on every
-	 * view. Handing them to the database is what core does with no drop-in.
-	 *
-	 * Multisite starts the object cache a second time in ms-settings.php,
-	 * and that pass loads core's cache.php, which redeclares wp_cache_*(),
-	 * whenever the flag is false. So on multisite the flag changes on
-	 * ms_loaded, after that pass.
-	 *
-	 * @return void
-	 */
-	function xspeed_oc_transients_to_database() {
-		if ( ! function_exists( 'wp_using_ext_object_cache' ) ) {
-			return;
-		}
-		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'did_action' ) && ! did_action( 'ms_loaded' ) ) {
-			if ( function_exists( 'add_action' ) ) {
-				add_action(
-					'ms_loaded',
-					static function () {
-						wp_using_ext_object_cache( false );
-					},
-					0
-				);
-			}
-			return;
-		}
-		wp_using_ext_object_cache( false );
-	}
-}
-
 // -----------------------------------------------------------------------------
 // WordPress object-cache API surface. Thin wrappers over the global instance.
 // -----------------------------------------------------------------------------
 if ( ! function_exists( 'wp_cache_init' ) ) {
 
 	function wp_cache_init() {
+		// wp_using_ext_object_cache() stays on whatever happens to the
+		// backend: core loads its own cache.php over these functions on any
+		// later wp_start_object_cache() that finds it off. Transients reach
+		// the database through the drop-in instead (db_transient_group()).
 		$GLOBALS['wp_object_cache'] = new XSpeed_Object_Cache();
-		// Whatever the reason (disabled, backoff, connect or login failed),
-		// a cache that persists nothing must not hold transients.
-		if ( ! $GLOBALS['wp_object_cache']->is_persistent() ) {
-			xspeed_oc_transients_to_database();
-		}
 	}
 
 	function wp_cache_add( $key, $data, $group = '', $expire = 0 ) {
@@ -1415,9 +1377,6 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		/** @var bool True once this request has left the lost-write marker. */
 		private $lost_noted = false;
 
-		/** @var bool True once the constructor is done; wp_cache_init() covers failures before that. */
-		private $ready = false;
-
 		/** @var int Cache hits this request. */
 		public $cache_hits = 0;
 
@@ -1559,7 +1518,6 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			if ( $this->persistent && ! empty( $this->ext_start ) ) {
 				$this->ext_run_start();
 			}
-			$this->ready = true;
 		}
 
 		// --- Connection -----------------------------------------------------
@@ -2794,10 +2752,8 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				// instead of trusting the server that just failed.
 				$this->topology_forget();
 			}
-			if ( $this->ready ) {
-				// The rest of this page stores transients in the database too.
-				xspeed_oc_transients_to_database();
-			}
+			// The rest of this page stores transients in the database:
+			// db_transient_group() reads $persistent on every call.
 		}
 
 		/**
@@ -3190,9 +3146,248 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			return $this->persistent && ! isset( $this->non_persistent_groups[ $this->group( $group ) ] );
 		}
 
+		// --- Transients while nothing persists ----------------------------
+
+		/**
+		 * The transient group a call stores in the database, or ''.
+		 *
+		 * While nothing persists (disabled, backoff, connect, login or a
+		 * command failed), a transient kept here would last only for the
+		 * page: the wp-cron lock never holds, so every page starts a cron
+		 * run, and every transient-backed result is rebuilt. With no object
+		 * cache core keeps them in the options table; the `transient` and
+		 * `site-transient` groups do the same here.
+		 *
+		 * wp_using_ext_object_cache() stays on. Turning it off instead (as
+		 * 1.5.0 did) made any later wp_start_object_cache() load core's
+		 * cache.php, which declares wp_cache_init() again: a fatal error.
+		 *
+		 * On a network the options are read only once ms-settings.php has
+		 * set the site and network up, so until ms_loaded the page keeps
+		 * its transients, as it did before.
+		 *
+		 * @param string $group Cache group.
+		 * @return string
+		 */
+		private function db_transient_group( $group ) {
+			if ( $this->persistent || ( 'transient' !== $group && 'site-transient' !== $group ) ) {
+				return '';
+			}
+			if ( ! function_exists( 'get_option' ) || ! function_exists( 'add_option' ) ) {
+				return '';
+			}
+			if ( $this->multisite && ( ! function_exists( 'did_action' ) || ! did_action( 'ms_loaded' ) ) ) {
+				return '';
+			}
+			return $group;
+		}
+
+		/**
+		 * The option names core gives a transient: the value, then its expiry.
+		 *
+		 * @return array{0:string,1:string}
+		 */
+		private static function transient_options( $key, $site ) {
+			return $site
+				? array( '_site_transient_' . $key, '_site_transient_timeout_' . $key )
+				: array( '_transient_' . $key, '_transient_timeout_' . $key );
+		}
+
+		/**
+		 * get_transient() / get_site_transient() as core runs them with no
+		 * object cache: an expired transient is deleted and reads as a miss.
+		 */
+		private function db_transient_get( $key, $group, $force, &$found ) {
+			$site                       = 'site-transient' === $group;
+			list( $option, $timeout_id ) = self::transient_options( $key, $site );
+			if ( $force ) {
+				// Another request may have changed it since this page read it.
+				$this->drop_option_copies( array( $option, $timeout_id ), $site );
+			}
+			$value = null;
+			if ( $site ) {
+				if ( ! in_array( (string) $key, array( 'update_core', 'update_plugins', 'update_themes' ), true ) ) {
+					$timeout = get_site_option( $timeout_id );
+					if ( false !== $timeout && $timeout < time() ) {
+						delete_site_option( $option );
+						delete_site_option( $timeout_id );
+						$value = false;
+					}
+				}
+				if ( null === $value ) {
+					$value = get_site_option( $option );
+				}
+			} else {
+				// Only a transient that is not autoloaded has an expiry.
+				$check = ! ( function_exists( 'wp_installing' ) && wp_installing() );
+				if ( $check && function_exists( 'wp_load_alloptions' ) ) {
+					$alloptions = wp_load_alloptions();
+					$check      = ! isset( $alloptions[ $option ] );
+				}
+				if ( $check ) {
+					$timeout = get_option( $timeout_id );
+					if ( false !== $timeout && $timeout < time() ) {
+						delete_option( $option );
+						delete_option( $timeout_id );
+						$value = false;
+					}
+				}
+				if ( null === $value ) {
+					$value = get_option( $option );
+				}
+			}
+			$found = false !== $value;
+			if ( $found ) {
+				$this->count_hit( $group );
+			} else {
+				$this->count_miss( $group );
+			}
+			return $value;
+		}
+
+		/**
+		 * set_transient() / set_site_transient() as core runs them with no
+		 * object cache: one with an expiry is not autoloaded.
+		 */
+		private function db_transient_set( $key, $data, $group, $expire ) {
+			$site                       = 'site-transient' === $group;
+			list( $option, $timeout_id ) = self::transient_options( $key, $site );
+			$expire                     = (int) $expire;
+			// Redis may still hold the copy from before: it must not come
+			// back once Redis answers again.
+			$this->note_lost_write( $group );
+			if ( $site ) {
+				if ( false === get_site_option( $option ) ) {
+					if ( $expire ) {
+						add_site_option( $timeout_id, time() + $expire );
+					}
+					return (bool) add_site_option( $option, $data );
+				}
+				if ( $expire ) {
+					update_site_option( $timeout_id, time() + $expire );
+				}
+				return update_site_option( $option, $data ) || self::option_holds( $option, $data, true );
+			}
+			if ( false === get_option( $option ) ) {
+				$autoload = true;
+				if ( $expire ) {
+					$autoload = false;
+					add_option( $timeout_id, time() + $expire, '', false );
+				}
+				return (bool) add_option( $option, $data, '', $autoload );
+			}
+			if ( $expire ) {
+				if ( false === get_option( $timeout_id ) ) {
+					// An autoloaded transient that now expires: store it again,
+					// not autoloaded.
+					delete_option( $option );
+					add_option( $timeout_id, time() + $expire, '', false );
+					return (bool) add_option( $option, $data, '', false );
+				}
+				update_option( $timeout_id, time() + $expire );
+			}
+			return update_option( $option, $data ) || self::option_holds( $option, $data, false );
+		}
+
+		/** delete_transient() / delete_site_transient() as core runs them. */
+		private function db_transient_delete( $key, $group ) {
+			$site                       = 'site-transient' === $group;
+			list( $option, $timeout_id ) = self::transient_options( $key, $site );
+			$this->note_lost_write( $group );
+			$deleted = $site ? delete_site_option( $option ) : delete_option( $option );
+			if ( $deleted ) {
+				if ( $site ) {
+					delete_site_option( $timeout_id );
+				} else {
+					delete_option( $timeout_id );
+				}
+			}
+			return (bool) $deleted;
+		}
+
+		/** incr() / decr() on a transient in the database, as add_to_number() counts. */
+		private function db_transient_add_to_number( $key, $by, $group ) {
+			$current = $this->db_transient_get( $key, $group, false, $found );
+			if ( ! $found ) {
+				return false;
+			}
+			$new = ( is_numeric( $current ) ? $current : 0 ) + $by;
+			if ( $new < 0 ) {
+				$new = 0;
+			}
+			$site                       = 'site-transient' === $group;
+			list( $option, $timeout_id ) = self::transient_options( $key, $site );
+			// The expiry stays as it was.
+			$this->note_lost_write( $group );
+			$stored = $site ? update_site_option( $option, $new ) : update_option( $option, $new );
+			return $stored || self::option_holds( $option, $new, $site ) ? $new : false;
+		}
+
+		/**
+		 * Whether an option already holds a value. update_option() returns
+		 * false both when the database refused the write and when nothing
+		 * changed (the same value, or '5' over 5, where MySQL changes no
+		 * row); the cache API reports the second as stored.
+		 *
+		 * @param string $option Option name.
+		 * @param mixed  $data   The value written.
+		 * @param bool   $site   A site option.
+		 * @return bool
+		 */
+		private static function option_holds( $option, $data, $site ) {
+			$stored = $site ? get_site_option( $option ) : get_option( $option );
+			return false !== $stored && self::option_text( $stored ) === self::option_text( $data );
+		}
+
+		/** A value as the options table stores it. */
+		private static function option_text( $value ) {
+			if ( function_exists( 'maybe_serialize' ) ) {
+				$value = maybe_serialize( $value );
+			}
+			return is_array( $value ) || is_object( $value ) ? serialize( $value ) : (string) $value; // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- compared only, never stored.
+		}
+
+		/**
+		 * Drop this page's copies of some options, so the next read goes to
+		 * the database. Site options are their own group on a network.
+		 *
+		 * @param string[] $names Option names.
+		 * @param bool     $site  Site options.
+		 */
+		private function drop_option_copies( array $names, $site ) {
+			if ( $site && $this->multisite ) {
+				$network = function_exists( 'get_current_network_id' ) ? (int) get_current_network_id() : 1;
+				foreach ( $names as $name ) {
+					unset( $this->cache[ $this->full_key( $network . ':' . $name, 'site-options' ) ] );
+				}
+				$this->drop_names_from( $this->full_key( $network . ':notoptions', 'site-options' ), $names );
+				return;
+			}
+			foreach ( $names as $name ) {
+				unset( $this->cache[ $this->full_key( $name, 'options' ) ] );
+			}
+			$this->drop_names_from( $this->full_key( 'notoptions', 'options' ), $names );
+			$this->drop_names_from( $this->full_key( 'alloptions', 'options' ), $names );
+		}
+
+		/** Take some names out of a cached option list (alloptions, notoptions). */
+		private function drop_names_from( $id, array $names ) {
+			if ( isset( $this->cache[ $id ] ) && is_array( $this->cache[ $id ] ) ) {
+				$this->cache[ $id ] = array_diff_key( $this->cache[ $id ], array_flip( $names ) );
+			}
+		}
+
 		// --- Core ops -------------------------------------------------------
 
 		public function add( $key, $data, $group = 'default', $expire = 0 ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				if ( wp_suspend_cache_addition() ) {
+					return false;
+				}
+				$this->db_transient_get( $key, $db, false, $found );
+				return $found ? false : $this->db_transient_set( $key, $data, $db, $expire );
+			}
 			if ( $this->generation_pending ) {
 				$this->take_floor( $key, $data, $group );
 			}
@@ -3272,6 +3467,11 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		}
 
 		public function replace( $key, $data, $group = 'default', $expire = 0 ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				$this->db_transient_get( $key, $db, false, $found );
+				return $found ? $this->db_transient_set( $key, $data, $db, $expire ) : false;
+			}
 			if ( null !== $this->ext_keycheck && $this->ext_key_refused( 'replace', $key, $group, gettype( $data ), $data ) ) {
 				return false;
 			}
@@ -3290,6 +3490,10 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		}
 
 		public function set( $key, $data, $group = 'default', $expire = 0 ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				return $this->db_transient_set( $key, $data, $db, $expire );
+			}
 			if ( $this->generation_pending ) {
 				$this->take_floor( $key, $data, $group );
 			}
@@ -3388,6 +3592,10 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		}
 
 		public function get( $key, $group = 'default', $force = false, &$found = null ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				return $this->db_transient_get( $key, $db, $force, $found );
+			}
 			if ( null !== $this->ext_keycheck && $this->ext_key_refused( 'get', $key, $group, '' ) ) {
 				$found = false;
 				$this->count_miss( $group );
@@ -3511,6 +3719,14 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * (#800)
 		 */
 		public function get_multiple( $keys, $group = 'default', $force = false ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				$out = array();
+				foreach ( (array) $keys as $key ) {
+					$out[ $key ] = $this->db_transient_get( $key, $db, $force, $found );
+				}
+				return $out;
+			}
 			if ( null !== $this->ext_keycheck ) {
 				$refused = $this->ext_keys_refused( 'get', array_flip( array_map( 'strval', (array) $keys ) ), $group, false );
 				if ( ! empty( $refused ) ) {
@@ -3625,6 +3841,14 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * reader gets the previous value.
 		 */
 		public function set_multiple( array $data, $group = 'default', $expire = 0 ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				$out = array();
+				foreach ( $data as $key => $value ) {
+					$out[ $key ] = $this->db_transient_set( $key, $value, $db, $expire );
+				}
+				return $out;
+			}
 			if ( null !== $this->ext_keycheck ) {
 				$refused = $this->ext_keys_refused( 'set', $data, $group, true );
 				if ( ! empty( $refused ) ) {
@@ -3709,6 +3933,13 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * backend, is left alone and reported false, exactly as add() does.
 		 */
 		public function add_multiple( array $data, $group = 'default', $expire = 0 ) {
+			if ( '' !== $this->db_transient_group( $this->group( $group ) ) ) {
+				$out = array();
+				foreach ( $data as $key => $value ) {
+					$out[ $key ] = $this->add( $key, $value, $group, $expire );
+				}
+				return $out;
+			}
 			if ( null !== $this->ext_keycheck && ! wp_suspend_cache_addition() ) {
 				$refused = $this->ext_keys_refused( 'add', $data, $group, true );
 				if ( ! empty( $refused ) ) {
@@ -3805,6 +4036,14 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * Delete several keys, pipelined into one round trip on Redis.
 		 */
 		public function delete_multiple( array $keys, $group = 'default' ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				$out = array();
+				foreach ( $keys as $key ) {
+					$out[ $key ] = $this->db_transient_delete( $key, $db );
+				}
+				return $out;
+			}
 			if ( null !== $this->ext_keycheck ) {
 				$refused = $this->ext_keys_refused( 'delete', array_flip( array_map( 'strval', $keys ) ), $group, false );
 				if ( ! empty( $refused ) ) {
@@ -3863,6 +4102,10 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		}
 
 		public function delete( $key, $group = 'default' ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				return $this->db_transient_delete( $key, $db );
+			}
 			if ( null !== $this->ext_keycheck && $this->ext_key_refused( 'delete', $key, $group, '' ) ) {
 				return false;
 			}
@@ -3910,6 +4153,10 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * @return int|float|false
 		 */
 		private function add_to_number( $key, $by, $group ) {
+			$db = $this->db_transient_group( $this->group( $group ) );
+			if ( '' !== $db ) {
+				return $this->db_transient_add_to_number( $key, $by, $db );
+			}
 			if ( null !== $this->ext_keycheck && $this->ext_key_refused( $by >= 0 ? 'incr' : 'decr', $key, $group, '' ) ) {
 				return false;
 			}

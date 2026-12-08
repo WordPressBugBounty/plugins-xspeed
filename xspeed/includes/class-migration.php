@@ -333,6 +333,10 @@ final class Migration {
 	 */
 	public static function preview_notes( string $source_id, array $raw ): array {
 		$notes = array();
+		$sitemap_reason = 'wp-rocket' === $source_id ? self::wp_rocket_sitemap_skip_reason( $raw ) : '';
+		if ( '' !== $sitemap_reason ) {
+			$notes[] = $sitemap_reason;
+		}
 		if ( 'wp-rocket' === $source_id && ! empty( $raw['defer_all_js'] ) && self::has_nonblank_list_entry( $raw['exclude_defer_js'] ?? array() ) ) {
 			$notes[] = __( "WP Rocket's Defer JS exclusions were not imported, so this import does not turn on Also defer jQuery and inline scripts. If that option is already on, it stays on. Check it against those exclusions.", 'xspeed' );
 		}
@@ -506,11 +510,13 @@ final class Migration {
 	 * per-module write results, same shape as Recommendations::apply.
 	 */
 	public static function apply( string $source_id ): array {
-		$patch = self::preview( $source_id );
-		if ( null === $patch ) {
+		$sources = self::sources();
+		$src     = $sources[ $source_id ] ?? null;
+		$raw     = null === $src ? null : call_user_func( $src['detect'] );
+		if ( ! is_array( $raw ) ) {
 			return array();
 		}
-		$sources      = self::sources();
+		$patch        = call_user_func( $src['plan'], $raw );
 		$source_label = (string) ( $sources[ $source_id ]['label'] ?? $source_id );
 		$results      = array();
 		foreach ( $patch as $slug => $values ) {
@@ -695,6 +701,7 @@ final class Migration {
 				$results[ $slug ] = self::enable_object_cache( $results[ $slug ] );
 			}
 		}
+		$results = self::add_source_skips( $source_id, $raw, $results );
 		// Mark the source imported on the same terms the handover uses.
 		// Gating this on completed_successfully() meant a host without Redis
 		// — where the object cache can never enable — never recorded the
@@ -1049,9 +1056,11 @@ final class Migration {
 				'enabled'  => true,
 				'schedule' => 'daily',
 			);
-			if ( ! empty( $r['sitemap_preload_url'] ) && is_array( $r['sitemap_preload_url'] ) ) {
-				$patch['preloader']['sitemap_urls'] = array_values( array_filter( array_map( 'strval', $r['sitemap_preload_url'] ) ) );
-			}
+		}
+		// The preloader crawls one sitemap.
+		$sitemap = self::wp_rocket_sitemap( $r )['url'];
+		if ( '' !== $sitemap ) {
+			$patch['preloader']['sitemap_url'] = $sitemap;
 		}
 
 		// Bloat — WP Rocket's "Disable Emoji" and "Disable WordPress embeds".
@@ -1077,6 +1086,94 @@ final class Migration {
 		}
 
 		return $patch;
+	}
+
+	/**
+	 * The first WP Rocket sitemap Preloader can fetch, current setting first.
+	 *
+	 * WP Rocket fetches each entry exactly as stored, so a root-relative path
+	 * such as /sitemap.xml works in neither plugin. Preloader reports "A valid
+	 * URL was not provided" and crawls site content instead. Only an absolute
+	 * http(s) address is taken; the first entry passed over is kept so the
+	 * import can say why nothing came across. (#1108)
+	 *
+	 * @param array $r Raw wp_rocket_settings.
+	 * @return array{url:string,unusable:string}
+	 */
+	private static function wp_rocket_sitemap( array $r ): array {
+		$unusable = '';
+		foreach ( array( 'sitemaps', 'sitemap_preload_url' ) as $key ) {
+			if ( ! isset( $r[ $key ] ) || ! is_array( $r[ $key ] ) ) {
+				continue;
+			}
+			foreach ( $r[ $key ] as $sitemap ) {
+				if ( ! is_string( $sitemap ) || '' === trim( $sitemap ) ) {
+					continue;
+				}
+				// esc_url_raw() empties a protocol WordPress does not allow,
+				// such as httpss://, and the entry must still be named.
+				$url = esc_url_raw( $sitemap );
+				// Read the scheme from the entry as stored: esc_url_raw() turns
+				// a bare sitemap.xml into http://sitemap.xml.
+				$scheme = strtolower( (string) wp_parse_url( trim( $sitemap ), PHP_URL_SCHEME ) );
+				if ( '' !== $url && in_array( $scheme, array( 'http', 'https' ), true ) && '' !== (string) wp_parse_url( $url, PHP_URL_HOST ) ) {
+					return array(
+						'url'      => $url,
+						'unusable' => '',
+					);
+				}
+				if ( '' === $unusable ) {
+					$unusable = trim( $sitemap );
+				}
+			}
+		}
+		return array(
+			'url'      => '',
+			'unusable' => $unusable,
+		);
+	}
+
+	/**
+	 * Why a WP Rocket sitemap was not imported, or '' when one was.
+	 *
+	 * @param array $r Raw wp_rocket_settings.
+	 */
+	private static function wp_rocket_sitemap_skip_reason( array $r ): string {
+		$sitemap = self::wp_rocket_sitemap( $r );
+		if ( '' !== $sitemap['url'] || '' === $sitemap['unusable'] ) {
+			return '';
+		}
+		return sprintf(
+			/* translators: %s: sitemap entry as WP Rocket stores it, e.g. /sitemap.xml. */
+			__( 'WP Rocket\'s sitemap %s is not a full web address, so it was not imported. To use it, enter its full address, starting with https://, in Preloader.', 'xspeed' ),
+			$sitemap['unusable']
+		);
+	}
+
+	/**
+	 * Add the settings a source had but the plan could not carry over, so the
+	 * result names each one instead of leaving it out without a word.
+	 *
+	 * @param string $source_id Source plugin id.
+	 * @param array  $raw       Source plugin's own config.
+	 * @param array  $results   Per-module apply results.
+	 * @return array The results, with any skipped rows added.
+	 */
+	private static function add_source_skips( string $source_id, array $raw, array $results ): array {
+		$reason = 'wp-rocket' === $source_id ? self::wp_rocket_sitemap_skip_reason( $raw ) : '';
+		if ( '' === $reason ) {
+			return $results;
+		}
+		// An entry a site cannot fetch is not a failed write, so the row
+		// stays ok, like a value wp-config.php pins.
+		$results['preloader'] = $results['preloader'] ?? array(
+			'ok'       => true,
+			'applied'  => array(),
+			'skipped'  => array(),
+			'adjusted' => array(),
+		);
+		$results['preloader']['skipped'][] = self::skip_row( 'preloader', 'sitemap_url', $reason );
+		return $results;
 	}
 
 	/**

@@ -2141,7 +2141,7 @@ final class Settings_Manager {
 			'xspeed_mcp_configure_required',
 			sprintf(
 				/* translators: 1: setting key, 2: module slug. */
-				__( 'Changing who sets "%1$s" on "%2$s" needs the "configure" scope, which is off by default. Reconnect the MCP client granting the configure scope, or do this from the xSpeed dashboard.', 'xspeed' ),
+				__( 'Changing who sets "%1$s" on "%2$s" needs the "configure" scope, which is off by default. Do this in the xSpeed dashboard or with WP-CLI on the server. An MCP client gets this scope only if it asks for "configure" by name when it connects and an admin approves it.', 'xspeed' ),
 				$key,
 				$slug
 			),
@@ -2404,6 +2404,73 @@ final class Settings_Manager {
 	}
 
 	/**
+	 * Whether a write only switches a module off.
+	 *
+	 * The licence gate keeps paid work closed once the licence ends, but
+	 * switching a Pro module off must stay reachable, or a site whose licence
+	 * lapsed with a module on could not turn it off from the dashboard, REST,
+	 * the CLI or MCP. So a write passes the gate when it sets `enabled` to
+	 * false and changes nothing else: every other key must equal what is in
+	 * effect now, as a panel posting its whole object back sends it. A masked
+	 * secret echo keeps the stored secret, so it changes nothing either.
+	 *
+	 * Only false, 0, "0" and "false" count as off. A module with no `enabled`
+	 * setting has no switch, so nothing it is sent counts.
+	 *
+	 * @param string              $slug   Module slug.
+	 * @param array<string,mixed> $values Proposed values.
+	 */
+	public static function only_switches_off( string $slug, array $values ): bool {
+		if ( ! array_key_exists( 'enabled', $values ) || ! in_array( $values['enabled'], array( false, 0, '0', 'false' ), true ) ) {
+			return false;
+		}
+		$module = Module_Registry::get( $slug );
+		if ( ! $module ) {
+			return false;
+		}
+		$schema = $module->settings_schema();
+		if ( ! isset( $schema['enabled'] ) ) {
+			return false;
+		}
+
+		$current = self::get( $slug );
+		foreach ( $values as $key => $value ) {
+			$key = (string) $key;
+			if ( 'enabled' === $key ) {
+				continue;
+			}
+			$spec = $schema[ $key ] ?? null;
+			if ( ! is_array( $spec ) || ! array_key_exists( $key, $current ) ) {
+				return false;
+			}
+			if ( is_string( $value ) && self::is_secret_field( $key, $spec ) && self::is_masked_secret( $value ) ) {
+				continue;
+			}
+			if ( $value !== $current[ $key ] ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Whether a settings surface may write these values to this module.
+	 *
+	 * is_reachable(), except that a registered module locked for want of a
+	 * licence can still be switched off (only_switches_off()). Every other
+	 * write to it reads as an unknown module, as before.
+	 *
+	 * @param string              $slug   Module slug.
+	 * @param array<string,mixed> $values Proposed values.
+	 */
+	public static function is_reachable_for_write( string $slug, array $values ): bool {
+		if ( self::is_reachable( $slug ) ) {
+			return true;
+		}
+		return isset( Module_Registry::available()[ $slug ] ) && self::only_switches_off( $slug, $values );
+	}
+
+	/**
 	 * Whether a settings surface may read or write this module.
 	 *
 	 * Registration is not enough. Module_Registry::available() only asks
@@ -2489,7 +2556,7 @@ final class Settings_Manager {
 		foreach ( (array) $policy['checks'] as $check ) {
 			switch ( $check ) {
 				case 'reachable':
-					if ( ! self::is_reachable( $slug ) ) {
+					if ( ! self::is_reachable_for_write( $slug, $values ) ) {
 						return array(
 							'code' => 'unknown_module',
 							'data' => array(),
@@ -2549,7 +2616,9 @@ final class Settings_Manager {
 
 				case 'license':
 					$module = $policy['instances'][ $slug ] ?? Module_Registry::get( $slug );
-					if ( $module && $module->is_license_locked() ) {
+					// Switching the module off stays open after the licence
+					// ends; turning it on or changing anything else does not.
+					if ( $module && $module->is_license_locked() && ! self::only_switches_off( $slug, $values ) ) {
 						if ( '' !== (string) $policy['license_log'] ) {
 							Activity_Log::record(
 								'license_write_refused',
@@ -3059,6 +3128,31 @@ final class Settings_Manager {
 	}
 
 	/**
+	 * A URL typed without a scheme, given https:// rather than the http://
+	 * esc_url_raw() would add (#1140). People type `fonts.gstatic.com`; an
+	 * http preconnect or font preload points at an origin the page never
+	 * loads from, so the hint is wasted. `cdn.example.com:8443` was dropped
+	 * outright, because esc_url_raw() read `cdn.example.com` as a scheme.
+	 *
+	 * Only a bare host (optionally with a port or path) changes. Anything
+	 * with a scheme, including an explicit http:// and the unsafe ones
+	 * esc_url_raw() then drops, and a protocol-relative or site path, is
+	 * passed through untouched.
+	 */
+	private static function default_https( string $url ): string {
+		$url = trim( $url );
+		if ( '' === $url || '/' === $url[0] || '#' === $url[0] || '?' === $url[0] ) {
+			return $url;
+		}
+		// `name:` is a scheme unless a digit follows the colon, which makes
+		// it a port (`cdn.example.com:8443`).
+		if ( preg_match( '/^[a-z][a-z0-9+.\-]*:(?!\d)/i', $url ) ) {
+			return $url;
+		}
+		return 'https://' . $url;
+	}
+
+	/**
 	 * Validate one field; returns [ coerced_value, was_valid ]. Distinct
 	 * from coerce() because validate is strict (out-of-range int is
 	 * INVALID) while coerce is forgiving (clamps to range).
@@ -3111,7 +3205,7 @@ final class Settings_Manager {
 						continue;
 					}
 					if ( 'url' === $item_type ) {
-						$u = esc_url_raw( (string) $item );
+						$u = esc_url_raw( self::default_https( (string) $item ) );
 						if ( $u ) {
 							$out[] = $u;
 						}
@@ -3130,7 +3224,7 @@ final class Settings_Manager {
 				if ( '' === trim( (string) $value ) ) {
 					return array( '', true );
 				}
-				$u = esc_url_raw( (string) $value );
+				$u = esc_url_raw( self::default_https( (string) $value ) );
 				if ( ! empty( $spec['endpoint'] ) && ! self::is_endpoint_url( $u ) ) {
 					return array( null, false );
 				}

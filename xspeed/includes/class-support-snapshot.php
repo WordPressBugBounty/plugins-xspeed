@@ -40,7 +40,7 @@ final class Support_Snapshot {
 			'home_url'        => function_exists( 'home_url' ) ? (string) home_url() : '',
 			'memory_limit'    => function_exists( 'wp_convert_hr_to_bytes' ) ? ini_get( 'memory_limit' ) : ini_get( 'memory_limit' ),
 			'active_modules'  => $active,
-			'object_cache'    => function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache(),
+			'object_cache'    => self::object_cache_persists(),
 			'license_key'     => self::masked_license_key(),
 		);
 	}
@@ -88,6 +88,19 @@ final class Support_Snapshot {
 			}
 		}
 		return $active;
+	}
+
+	/**
+	 * Whether a persistent object cache is in use. xSpeed's drop-in keeps
+	 * wp_using_ext_object_cache() on while it has no backend, so the flag
+	 * alone would report a cache that persists nothing.
+	 */
+	private static function object_cache_persists(): bool {
+		if ( ! function_exists( 'wp_using_ext_object_cache' ) || ! wp_using_ext_object_cache() ) {
+			return false;
+		}
+		$cache = $GLOBALS['wp_object_cache'] ?? null;
+		return ! ( $cache instanceof \XSpeed_Object_Cache ) || $cache->is_persistent();
 	}
 
 	/**

@@ -63,6 +63,13 @@ final class Footer_Images {
 			self::$level = -1;
 			return;
 		}
+		// A form post or a JSON request is not a page (#1015). The callback
+		// is not wrapped by the shared guard: finish() finds this buffer by
+		// its callback name, and checks the response type itself.
+		if ( ! Html_Buffer::may_open() ) {
+			self::$level = -1;
+			return;
+		}
 		ob_start( array( __CLASS__, 'passthrough' ) );
 		self::$level = ob_get_level();
 	}
@@ -97,7 +104,14 @@ final class Footer_Images {
 			return;
 		}
 		$html = ob_get_clean();
-		echo self::process( is_string( $html ) ? $html : '' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- already-rendered page markup, only attributes added.
+		$html = is_string( $html ) ? $html : '';
+		// A GET answered as plain text, XML or JSON on a page URL is not a
+		// page, so what the footer printed goes out as printed. (#1015)
+		if ( ! Html_Buffer::response_is_html() ) {
+			echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the response's own output, passed through unchanged.
+			return;
+		}
+		echo self::process( $html ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- already-rendered page markup, only attributes added.
 	}
 
 	/** Forget the buffer state, once per page render. */

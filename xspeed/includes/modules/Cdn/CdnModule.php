@@ -236,13 +236,17 @@ final class CdnModule extends Module {
 					if ( null === $context ) {
 						return;
 					}
+					// The guard leaves a GET answered as plain text, XML or
+					// JSON on a page URL as it was sent. (#1015)
 					$opened = ob_start(
-						static function ( $buffer ) use ( $context ) {
-							if ( strlen( (string) $buffer ) < 255 ) {
-								return $buffer;
+						\XSpeed\Html_Buffer::guard(
+							static function ( $buffer ) use ( $context ) {
+								if ( strlen( (string) $buffer ) < 255 ) {
+									return $buffer;
+								}
+								return Cdn_Rewriter::process_html( (string) $buffer, $context );
 							}
-							return Cdn_Rewriter::process_html( (string) $buffer, $context );
-						}
+						)
 					);
 					if ( $opened ) {
 						self::$buffer_opened  = true;
@@ -304,6 +308,10 @@ final class CdnModule extends Module {
 			? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) )
 			: 'GET';
 		if ( 'GET' !== $method && 'HEAD' !== $method ) {
+			return false;
+		}
+		// A JSON request, or one a site turned every xSpeed buffer off for. (#1015)
+		if ( ! \XSpeed\Html_Buffer::may_open() ) {
 			return false;
 		}
 		if ( function_exists( 'is_preview' ) && is_preview() ) {

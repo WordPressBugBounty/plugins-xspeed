@@ -3,9 +3,8 @@
  * Migration module — one-click settings import from other caching
  * plugins (WP Rocket, W3 Total Cache, WP Super Cache).
  *
- * Tier: Pro per FEATURES.md "Migration" — both rows tagged Pro
- * (cross-plugin importer is a non-trivial value-add; LiteSpeed
- * doesn't have one).
+ * Tier: Free since f4b4c205, FEATURES.md "Migration" rows 2-5.
+ * Saved profiles and Advanced Migration stay Pro.
  *
  * @package XSpeed
  */
@@ -607,7 +606,7 @@ final class MigrationModule extends Module {
 
 		$result = $this->rest_apply( $request );
 		if ( is_wp_error( $result ) ) {
-			wp_send_json_error( array( 'message' => $result->get_error_message() ), 400 );
+			wp_send_json_error( array( 'message' => esc_html( $result->get_error_message() ) ), 400 );
 		}
 
 		$data = $result instanceof \WP_REST_Response ? $result->get_data() : (array) $result;
@@ -638,15 +637,28 @@ final class MigrationModule extends Module {
 			}
 		}
 
-		wp_send_json_success(
-			array(
-				'label'       => (string) ( $data['source_label'] ?? '' ),
-				'deactivated' => ! empty( $data['deactivated'] ),
-				'refused'     => (string) ( $data['refused_message'] ?? '' ),
-				'failed'      => $failed,
-				'outcome'     => (string) ( $data['outcome'] ?? ( empty( $failed ) ? 'complete' : 'partial' ) ),
-				'panel_url'   => admin_url( 'admin.php?page=xspeed' ) . '#migration',
-			)
+		wp_send_json_success( self::notice_payload( $data, $failed ) );
+	}
+
+	/**
+	 * What the notice script receives after an import.
+	 *
+	 * The script writes these with innerHTML, and a reason can quote the
+	 * source plugin's own stored value (a WP Rocket sitemap, say), so every
+	 * text field leaves here as escaped HTML.
+	 *
+	 * @param array<string,mixed> $data   rest_apply() result.
+	 * @param string[]            $failed One line per setting not imported as-is.
+	 * @return array<string,mixed>
+	 */
+	private static function notice_payload( array $data, array $failed ): array {
+		return array(
+			'label'       => esc_html( (string) ( $data['source_label'] ?? '' ) ),
+			'deactivated' => ! empty( $data['deactivated'] ),
+			'refused'     => esc_html( (string) ( $data['refused_message'] ?? '' ) ),
+			'failed'      => array_map( 'esc_html', $failed ),
+			'outcome'     => (string) ( $data['outcome'] ?? ( empty( $failed ) ? 'complete' : 'partial' ) ),
+			'panel_url'   => esc_url( admin_url( 'admin.php?page=xspeed' ) . '#migration' ),
 		);
 	}
 
@@ -958,7 +970,14 @@ final class MigrationModule extends Module {
 		 * now passes deactivate:true explicitly after its confirm, so the
 		 * common path is unchanged for users.
 		 */
-		$deactivate = ! empty( $params['deactivate_source'] );
+		// `! empty()` read the string "false" as yes. A null that was sent is
+		// refused like any other unclear value; only a missing key means no.
+		$deactivate = array_key_exists( 'deactivate_source', $params )
+			? \XSpeed\Modules\Mcp\Cli_Bridge::flag_value( $params['deactivate_source'] )
+			: false;
+		if ( null === $deactivate ) {
+			return new \WP_Error( 'xspeed_mig_invalid_deactivate', __( 'deactivate_source takes true or false.', 'xspeed' ), array( 'status' => 400 ) );
+		}
 
 		// Taken before the import, not at the handover: importing the
 		// source's page-cache switch runs Cache::toggle( true ), which can

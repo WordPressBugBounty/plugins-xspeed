@@ -157,14 +157,20 @@ final class ThirdPartyAssetsModule extends Module {
 				if ( self::$buffering || \XSpeed\Cache::is_buffering() ) {
 					return;
 				}
+				// A form post or a JSON request is not a page. (#1015)
+				if ( ! \XSpeed\Html_Buffer::may_open() ) {
+					return;
+				}
 				self::$buffering = true;
 				ob_start(
-					function ( $buffer ) {
-						if ( strlen( (string) $buffer ) < 255 ) {
-							return $buffer;
+					\XSpeed\Html_Buffer::guard(
+						function ( $buffer ) {
+							if ( strlen( (string) $buffer ) < 255 ) {
+								return $buffer;
+							}
+							return $this->process( (string) $buffer );
 						}
-						return $this->process( (string) $buffer );
-					}
+					)
 				);
 			},
 			9

@@ -108,8 +108,9 @@ final class PreloaderModule extends Module {
 				'advanced'    => true,
 				'dependsOn'   => array( 'field' => 'enabled' ),
 			),
+			// Sitemap paths can contain percent-encoded characters.
 			'sitemap_url' => array(
-				'type'        => 'string',
+				'type'        => 'url',
 				'default'     => '',
 				'label'       => __( 'Sitemap URL (optional)', 'xspeed' ),
 				'description' => __( 'Use a different sitemap than the WordPress one (/wp-sitemap.xml). Leave blank for the default.', 'xspeed' ),

@@ -2,14 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, Loader2 } from 'lucide-react';
 import { __ } from '../i18n';
+import { isUnknownSaveFailure } from './saveFailure';
 
 /**
  * Save state shared across every settings panel. 'saving' shows the
  * spinner toast; 'saved' shows the green check toast (auto-clears
  * after 1.5s in the panel's debounce loop); 'failed' shows a red toast;
- * 'idle' shows nothing.
+ * 'unknown' shows the red toast saying the change may not have been saved
+ * (no answer came and the stored row could not be read, #452); 'idle'
+ * shows nothing.
  */
-export type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
+export type SaveState = 'idle' | 'saving' | 'saved' | 'failed' | 'unknown';
 
 /**
  * Bottom-center save toast. Always rendered via React Portal into
@@ -37,7 +40,7 @@ export function SaveIndicator({ state }: { state: SaveState }) {
   // branch. See the inline comment in the JSX below.
   const lastShown = useRef<SaveState>('saving');
   const everShown = useRef(false);
-  if (state === 'saving' || state === 'saved' || state === 'failed') {
+  if (state === 'saving' || state === 'saved' || state === 'failed' || state === 'unknown') {
     lastShown.current = state;
     everShown.current = true;
   }
@@ -72,7 +75,9 @@ export function SaveIndicator({ state }: { state: SaveState }) {
     (state === 'idle' && lastShown.current === 'saved');
   // Same fade-out rule as isSaved: keep the red toast on screen while it
   // fades rather than reverting to the spinner branch for 150ms.
+  const isUnknown = state === 'unknown' || (state === 'idle' && lastShown.current === 'unknown');
   const isFailed =
+    isUnknown ||
     state === 'failed' ||
     (state === 'idle' && lastShown.current === 'failed');
 
@@ -110,7 +115,11 @@ export function SaveIndicator({ state }: { state: SaveState }) {
         {state === 'idle' && !everShown.current ? null : isFailed ? (
           <>
             <AlertTriangle size={14} className="text-rose-600 dark:text-rose-400" />
-            <span>{__('Save failed — your change was not saved')}</span>
+            <span>
+              {isUnknown
+                ? __('No answer came back — your change may not have been saved')
+                : __('Save failed — your change was not saved')}
+            </span>
           </>
         ) : isSaved ? (
           <>
@@ -211,7 +220,7 @@ export function SaveSpinner({ saving, error }: { saving: boolean; error?: unknow
     if (wasSaving.current) {
       wasSaving.current = false;
       const failed = Boolean(errorRef.current);
-      setState(failed ? 'failed' : 'saved');
+      setState(failed ? (isUnknownSaveFailure(errorRef.current) ? 'unknown' : 'failed') : 'saved');
       if (timer.current) window.clearTimeout(timer.current);
       timer.current = window.setTimeout(
         () => {

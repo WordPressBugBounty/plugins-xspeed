@@ -160,7 +160,11 @@ final class Defer_Inline {
 				if ( class_exists( '\\XSpeed\\Cache' ) && Cache::is_buffering() ) {
 					return;
 				}
-				ob_start( array( __CLASS__, 'filter_buffer' ) );
+				// A form post or a JSON request is not a page. (#1015)
+				if ( ! Html_Buffer::may_open() ) {
+					return;
+				}
+				ob_start( Html_Buffer::guard( array( __CLASS__, 'filter_buffer' ) ) );
 				self::$buffer_level = ob_get_level();
 				add_action( 'shutdown', array( __CLASS__, 'close_buffer' ), 0 );
 			},

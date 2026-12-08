@@ -29,12 +29,12 @@ import { CommandPalette } from './components/CommandPalette';
 import { requestFieldScroll } from './components/scrollToField';
 import { splitFocus } from './components/deepLink';
 import { setSuggestion } from './components/fieldSuggestion';
-import { parseRoute, buildHash, type Route } from './components/nav';
+import { parseRoute, buildHash, moduleCrumbTitle, type Route } from './components/nav';
 import { adoptModuleGroups, groupById, groupIdForSlug } from './components/sidebarGroups';
 import { mergeProModules } from './upsell/mergeProModules';
 import { useTier } from './upsell/useTier';
 import { api } from './api/client';
-import { SAVE_FAILED_EVENT } from './components/inflightSaves';
+import { SAVE_FAILED_EVENT, configureStoredReader, takeLeaveSaves, waitForLeaveSaves } from './components/inflightSaves';
 import { useTheme } from './hooks/useTheme';
 import type { Settings, Stats, ModuleDescriptor } from './types';
 
@@ -53,6 +53,35 @@ export function App() {
     setSettingsOverrides((previous) => refreshSettingsOverrides(fresh, previous));
     setBaseModules(fresh);
   }, []);
+
+  // A save that got no answer is checked against the stored row (#452).
+  useEffect(() => {
+    configureStoredReader((slug) => api.request<Record<string, unknown>>(`/${slug}/`));
+    return () => configureStoredReader(null);
+  }, []);
+
+  // A change sent as the last page went away (a reload) can land after this
+  // page read the settings; once the rows hold it, read the settings again
+  // and open the screen again from them. A change undone just before the
+  // reload is sent again if the older save lands after it (#452).
+  const [panelEpoch, setPanelEpoch] = useState(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const saves = takeLeaveSaves();
+    if (saves.length === 0) return;
+    let live = true;
+    void waitForLeaveSaves(saves, undefined, (slug, patch) => api.updateModuleSettings(slug, patch))
+      .then(() => (live ? api.getModules() : null))
+      .then((fresh) => {
+        if (!live || !fresh) return;
+        refreshModules(fresh);
+        setPanelEpoch((n) => n + 1);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [refreshModules]);
 
   // Refresh descriptors when Pro fires xspeed:tier-changed (license flip) or
   // xspeed:modules-changed (an add-on license or a module's state changed).
@@ -297,7 +326,24 @@ export function App() {
   // so the message shows on this one; it went unnoticed before (R13).
   useEffect(() => {
     const onFailed = (event: Event) => {
-      const label = (event as CustomEvent<{ label?: string }>).detail?.label ?? '';
+      const detail = (event as CustomEvent<{ label?: string; unknown?: boolean }>).detail;
+      const label = detail?.label ?? '';
+      // No answer came and the stored row could not be read: the change may
+      // be stored, so redoing it is the wrong advice (#452).
+      if (detail?.unknown) {
+        showToast(
+          label
+            ? sprintf(
+                /* translators: %s: name of the settings screen, e.g. "CSS & JavaScript". */
+                __('No answer came back for your last change to %s, so it may not have been saved. Reload the page to check.'),
+                label
+              )
+            : __('No answer came back for your last settings change, so it may not have been saved. Reload the page to check.'),
+          10000,
+          true
+        );
+        return;
+      }
       showToast(
         label
           ? sprintf(
@@ -529,8 +575,8 @@ export function App() {
     if (route.view === 'group') return { current: groupById(route.group ?? '')?.label ?? '' };
     // module (or logs)
     const group = groupById(route.group ?? '');
-    const current =
-      route.module === 'logs' ? __('Logs') : activeModule?.label ?? route.module ?? '';
+    const current = moduleCrumbTitle(route, activeModule?.label, group?.label ?? '', __('Logs'));
+    if (route.module !== 'logs' && !activeModule) return { current };
     return {
       backLabel: group?.label,
       onBack: () => navigateGroup(route.group ?? OVERVIEW_SLUG),
@@ -646,6 +692,7 @@ export function App() {
                     </>
                   )}
                   <ModulePanel
+                    key={panelEpoch}
                     module={activeModule}
                     subtab={subtab}
                     onSubtabChange={(st) =>

@@ -2692,7 +2692,7 @@ class Cache {
 		$minify_opts = Settings_Manager::get( 'minify' );
 		$minify      = ! empty( $minify_opts['minify_html'] );
 		if ( $minify ) {
-			$full = Minifier::minify_html( $full );
+			$full = self::minified_or_original( $full );
 		}
 		if ( $minify || ! $finished ) {
 			$full = self::signed( $full );
@@ -4919,6 +4919,24 @@ class Cache {
 	 */
 	private static $accumulated = '';
 
+	/**
+	 * Minify the page, or keep it when minifying lost it.
+	 *
+	 * The floor the rendered page already passes (#723), applied again after
+	 * the minifier: both write paths minify after that check, so a minifier
+	 * that returned '' or a stub (#1090) had its result signed and stored.
+	 *
+	 * @param string $html The page about to be signed and stored.
+	 * @return string
+	 */
+	private static function minified_or_original( string $html ): string {
+		$minified = Minifier::minify_html( $html );
+		if ( ! is_string( $minified ) || strlen( trim( $minified ) ) < 255 ) {
+			return $html;
+		}
+		return $minified;
+	}
+
 	public static function finalize_buffer( $buffer, $phase = PHP_OUTPUT_HANDLER_FINAL ) {
 		self::$accumulated .= $buffer;
 
@@ -5014,7 +5032,7 @@ class Cache {
 		// applies CSS/JS minification.
 		$minify_opts = Settings_Manager::get( 'minify' );
 		if ( ! empty( $minify_opts['minify_html'] ) ) {
-			$full = Minifier::minify_html( $full );
+			$full = self::minified_or_original( $full );
 			if ( $single_chunk ) {
 				$buffer = $full;
 			}

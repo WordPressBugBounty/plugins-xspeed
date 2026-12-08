@@ -346,10 +346,14 @@ final class TurboRenderModule extends Module {
 		if ( class_exists( '\\XSpeed\\Cache' ) && \XSpeed\Cache::is_buffering() ) {
 			return;
 		}
+		// A form post or a JSON request is not a page. (#1015)
+		if ( ! \XSpeed\Html_Buffer::may_open() ) {
+			return;
+		}
 		if ( $this->request_opted_out() ) {
 			return;
 		}
-		ob_start( array( $this, 'filter_buffer' ) );
+		ob_start( \XSpeed\Html_Buffer::guard( array( $this, 'filter_buffer' ) ) );
 		$this->buffer_level = ob_get_level();
 		add_action( 'shutdown', array( $this, 'close_buffer' ), 0 );
 	}

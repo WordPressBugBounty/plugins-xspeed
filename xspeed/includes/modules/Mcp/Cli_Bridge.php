@@ -165,6 +165,11 @@ final class Cli_Bridge {
 		// Trailing words from the command string come before explicit args.
 		$args = array_merge( $extra, array_values( $args ) );
 
+		$assoc = self::normalize_flags( $commands[ $name ]['synopsis'], $assoc );
+		if ( $assoc instanceof \WP_Error ) {
+			return $assoc;
+		}
+
 		$refusal = self::capability_refusal( $commands[ $name ], $args, $assoc );
 		if ( null !== $refusal ) {
 			return $refusal;
@@ -202,6 +207,98 @@ final class Cli_Bridge {
 			$result['error'] = Mcp_Activity_Log::redact_text_in_message( (string) Mcp_Activity_Log::scrub_values( $error, $secrets ) );
 		}
 		return $result;
+	}
+
+	/**
+	 * A flag value as a bool, or null when it is neither on nor off.
+	 *
+	 * WP-CLI hands a command `true` for a bare `--flag`. An MCP call sends
+	 * JSON, so a client can send the string "false", and most commands read
+	 * their flags with `! empty()`, which takes "false" as on. An approved
+	 * `migrate apply` with `deactivate-source: "false"` switched the source
+	 * plugin off.
+	 *
+	 * An empty string is neither: WP-CLI reads `--dry-run=` as a dry run,
+	 * so taking "" as off would turn an unclear `dry-run` into a real run.
+	 *
+	 * @param mixed $value Flag value as received.
+	 */
+	public static function flag_value( $value ): ?bool {
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		if ( 1 === $value || 0 === $value ) {
+			return 1 === $value;
+		}
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		$value = strtolower( trim( $value ) );
+		if ( in_array( $value, array( '1', 'true', 'yes', 'on' ), true ) ) {
+			return true;
+		}
+		if ( in_array( $value, array( '0', 'false', 'no', 'off' ), true ) ) {
+			return false;
+		}
+		return null;
+	}
+
+	/**
+	 * $assoc with each flag the synopsis declares turned into a bool, or a
+	 * refusal for the first flag whose value is neither on nor off. A value
+	 * such as "maybe" is refused rather than guessed, because the person who
+	 * approved the call read it as something.
+	 *
+	 * The underscore spelling of a flag is covered too: commands accept it
+	 * (`deactivate_source`, `with_deps`) for callers that send JSON keys.
+	 * A call that sends both spellings with different values is refused:
+	 * some commands read one spelling first and some the other, and the
+	 * approver may have read only one of them.
+	 *
+	 * @param array               $synopsis The command's synopsis.
+	 * @param array<string,mixed> $assoc    Named options.
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	public static function normalize_flags( array $synopsis, array $assoc ) {
+		foreach ( $synopsis as $arg ) {
+			if ( ! is_array( $arg ) || 'flag' !== ( $arg['type'] ?? '' ) || ! isset( $arg['name'] ) ) {
+				continue;
+			}
+			$name = (string) $arg['name'];
+			$seen = null;
+			foreach ( array_unique( array( $name, str_replace( '-', '_', $name ) ) ) as $key ) {
+				if ( ! array_key_exists( $key, $assoc ) ) {
+					continue;
+				}
+				$flag = self::flag_value( $assoc[ $key ] );
+				if ( null === $flag ) {
+					return new \WP_Error(
+						'xspeed_mcp_invalid_flag',
+						sprintf(
+							/* translators: %s: option name. */
+							__( 'The "%s" option takes true or false.', 'xspeed' ),
+							$key
+						),
+						array( 'status' => 400 )
+					);
+				}
+				if ( null !== $seen && $seen !== $flag ) {
+					return new \WP_Error(
+						'xspeed_mcp_invalid_flag',
+						sprintf(
+							/* translators: 1: option name with a hyphen. 2: the same option with an underscore. */
+							__( '"%1$s" and "%2$s" are the same option and this call gives them different values. Send one of them.', 'xspeed' ),
+							$name,
+							$key
+						),
+						array( 'status' => 400 )
+					);
+				}
+				$seen          = $flag;
+				$assoc[ $key ] = $flag;
+			}
+		}
+		return $assoc;
 	}
 
 	/**

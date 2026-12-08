@@ -442,9 +442,14 @@ final class SettingsModule extends Module {
 		// available(), not get(): a Pro module on an unlicensed site must be
 		// as unreachable here as it is everywhere else, and must read as
 		// "unknown" rather than "locked" so probing cannot enumerate the Pro
-		// slug list. (QA M2)
+		// slug list. (QA M2) The one exception is a write that only switches
+		// a licence-locked module off, which stays open after the licence
+		// ends (Settings_Manager::only_switches_off()).
 		if ( ! self::module_reachable( $module ) ) {
-			\WP_CLI::error( self::refusal_message( $module, 'unknown_module', array() ) );
+			$off = isset( $assoc['values'] ) ? json_decode( (string) $assoc['values'], true ) : null;
+			if ( ! is_array( $off ) || ! Settings_Manager::is_reachable_for_write( $module, $off ) ) {
+				\WP_CLI::error( self::refusal_message( $module, 'unknown_module', array() ) );
+			}
 		}
 		if ( ! isset( $assoc['values'] ) || '' === $assoc['values'] ) {
 			\WP_CLI::error( 'A --values=<json> object is required, e.g. --values=\'{"enabled":true}\'.' );

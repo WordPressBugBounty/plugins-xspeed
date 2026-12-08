@@ -1755,6 +1755,10 @@ class McpModule extends Module {
 	 * (HTML page or redirect) and exits.
 	 */
 	public function handle_authorize_page(): void {
+		// Every response below is private to this admin and may carry an authorization code,
+		// so mark it private before anything else.
+		self::send_no_store();
+
 		$is_post = isset( $_SERVER['REQUEST_METHOD'] ) && 'POST' === strtoupper( (string) wp_unslash( $_SERVER['REQUEST_METHOD'] ) );
 		// Params come from GET on the consent link and POST on the form submit.
 		// Nonce is verified below before any POST value is acted on.
@@ -1789,10 +1793,11 @@ class McpModule extends Module {
 			);
 		}
 
-		// POST = consent form submitted.
+		// The nonce is bound to the consent policy version (Mcp_OAuth::consent_nonce_action()).
+		// A form that does not match gets the current consent screen again, never a grant.
 		if ( $is_post ) {
-			if ( ! wp_verify_nonce( $params['_xspeed_oauth_nonce'], 'xspeed_oauth_consent' ) ) {
-				$this->emit_oauth_error_page( __( 'Security check failed. Please try connecting again.', 'xspeed' ) );
+			if ( ! wp_verify_nonce( $params['_xspeed_oauth_nonce'], Mcp_OAuth::consent_nonce_action( $req ) ) ) {
+				$this->emit_consent_screen( $req );
 			}
 			if ( '' === $params['approve'] ) {
 				$this->redirect_error( $req['redirect_uri'], 'access_denied', 'The user denied the request.', $req['state'] );
@@ -1977,10 +1982,30 @@ class McpModule extends Module {
 		return home_url( $uri );
 	}
 
-	/** Send an anonymous visitor to wp-login, returning to this authorize URL. */
+	/**
+	 * Send an anonymous visitor to wp-login, returning to this authorize URL.
+	 * Never cache it: a cached redirect sends the admin back to wp-login after sign-in,
+	 * and the client never gets its code.
+	 */
 	private function redirect_to_login(): void {
+		self::send_no_store();
 		wp_safe_redirect( wp_login_url( $this->current_authorize_url() ) );
 		exit;
+	}
+
+	/**
+	 * Keep an /authorize response out of every cache.
+	 *
+	 * nocache_headers() alone is not enough: before WordPress 6.3 it sends no `no-store`,
+	 * and some hosts add `max-age=3600` to responses without Cache-Control. So this also
+	 * sends an explicit `no-store` and defines DONOTCACHEPAGE.
+	 */
+	private static function send_no_store(): void {
+		nocache_headers();
+		header( 'Cache-Control: no-store, no-cache, must-revalidate, max-age=0, private' );
+		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+			define( 'DONOTCACHEPAGE', true );
+		}
 	}
 
 	/** 302 back to the client with the authorization code (+ state). */
@@ -1991,6 +2016,8 @@ class McpModule extends Module {
 		}
 		// Not wp_safe_redirect: redirect_uri is a client-registered off-site
 		// callback, already validated against the client's registered set.
+		// The URL carries the code, so no cache may keep it.
+		self::send_no_store();
 		wp_redirect( add_query_arg( $args, $redirect_uri ) ); // phpcs:ignore WordPress.Security.SafeRedirect -- validated OAuth redirect_uri.
 		exit;
 	}
@@ -2004,6 +2031,7 @@ class McpModule extends Module {
 		if ( '' !== $state ) {
 			$args['state'] = $state;
 		}
+		self::send_no_store();
 		wp_redirect( add_query_arg( array_map( 'rawurlencode', $args ), $redirect_uri ) ); // phpcs:ignore WordPress.Security.SafeRedirect -- validated OAuth redirect_uri.
 		exit;
 	}
@@ -2016,13 +2044,10 @@ class McpModule extends Module {
 	 * @param array<string,string> $req Validated authorize params.
 	 */
 	private function emit_consent_screen( array $req ): void {
-		$read_only  = Mcp_OAuth::scope_is_read_only( $req['scope'] );
-		$access     = $read_only
-			? __( 'Read-only — inspect cache status and settings.', 'xspeed' )
-			: __( 'Read & write — purge caches, toggle caching, and change settings.', 'xspeed' );
+		$access     = Mcp_OAuth::scope_labels( $req['scope'] );
 		$client     = '' !== $req['client_name'] ? $req['client_name'] : __( 'An AI agent', 'xspeed' );
 		$action_url = Mcp_OAuth::authorize_url();
-		$nonce      = wp_create_nonce( 'xspeed_oauth_consent' );
+		$nonce      = wp_create_nonce( Mcp_OAuth::consent_nonce_action( $req ) );
 		$user       = wp_get_current_user();
 
 		// Preserve every OAuth param so the POST re-validates identically.
@@ -2052,7 +2077,9 @@ class McpModule extends Module {
 		echo '<p class="sub">' . esc_html( sprintf( __( '%s wants to manage the cache on this site.', 'xspeed' ), $client ) ) . '</p>';
 		echo '<div class="row"><span>' . esc_html__( 'Site', 'xspeed' ) . '</span><span>' . esc_html( wp_parse_url( home_url(), PHP_URL_HOST ) ) . '</span></div>';
 		echo '<div class="row"><span>' . esc_html__( 'Signed in as', 'xspeed' ) . '</span><span>' . esc_html( $user->user_login ) . '</span></div>';
-		echo '<div class="row"><span>' . esc_html__( 'Access', 'xspeed' ) . '</span><span>' . esc_html( $access ) . '</span></div>';
+		foreach ( $access as $i => $line ) {
+			echo '<div class="row"><span>' . ( 0 === $i ? esc_html__( 'Access', 'xspeed' ) : '' ) . '</span><span>' . esc_html( $line ) . '</span></div>';
+		}
 		echo '<form method="post" action="' . esc_url( $action_url ) . '">';
 		echo $hidden; // phpcs:ignore WordPress.Security.EscapeOutput -- built from esc_attr() above.
 		echo '<input type="hidden" name="_xspeed_oauth_nonce" value="' . esc_attr( $nonce ) . '" />';

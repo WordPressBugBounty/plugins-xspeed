@@ -107,6 +107,10 @@ final class Object_Cache_Probe {
 		$raw        = null;
 		$persistent = false;
 		$ours       = $cache instanceof \XSpeed_Object_Cache;
+		if ( $ours && method_exists( $cache, 'is_persistent' ) && ! $cache->is_persistent() ) {
+			// The drop-in keeps the flag on while it has no backend.
+			return self::none( 'no_persistent_cache' );
+		}
 		try {
 			if ( $ours && method_exists( $cache, 'redis_client_info' ) ) {
 				// xSpeed's drop-in opens a fresh connection for this request,

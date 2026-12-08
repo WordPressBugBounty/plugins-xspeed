@@ -1001,7 +1001,9 @@ abstract class Module {
 	 * @return array|null Current public settings when refused, else null.
 	 */
 	private function license_write_refusal( array $input ): ?array {
-		if ( ! $this->is_license_locked() ) {
+		// Switching the module off is the one write that stays open: a
+		// module left on when the licence ended must still be turned off.
+		if ( ! $this->is_license_locked() || Settings_Manager::only_switches_off( static::SLUG, $input ) ) {
 			return null;
 		}
 

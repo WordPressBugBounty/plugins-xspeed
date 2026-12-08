@@ -98,7 +98,10 @@ class Minifier {
 			add_action(
 				'template_redirect',
 				static function () {
-					ob_start( array( Minify_Filters::class, 'restore_preload_hints' ) );
+					// A form post or a JSON request is not a page. (#1015)
+					if ( Html_Buffer::may_open() ) {
+						ob_start( Html_Buffer::guard( array( Minify_Filters::class, 'restore_preload_hints' ) ) );
+					}
 				},
 				9
 			);
@@ -162,7 +165,9 @@ class Minifier {
 			add_action(
 				'template_redirect',
 				static function () {
-					ob_start( array( Delay_Compat::class, 'buffer' ) );
+					if ( Html_Buffer::may_open() ) {
+						ob_start( Html_Buffer::guard( array( Delay_Compat::class, 'buffer' ) ) );
+					}
 				},
 				9
 			);
@@ -304,26 +309,22 @@ class Minifier {
 		if ( '' !== self::skip_reason() ) {
 			return $html;
 		}
+		if ( ! is_string( $html ) || '' === $html ) {
+			return $html;
+		}
+
+		// Every pass below can fail on a large page. PCRE returns null when a
+		// pattern runs into pcre.backtrack_limit, and the next call turned that
+		// null into ''. A 1.35 MB page with about 1 MB of inline Kadence CSS
+		// came out as an empty document, which was signed, cached and served
+		// as a 200 until purge (#1090). Any failure returns the input.
+		$input = $html;
 
 		$placeholders = array();
-		$pattern      = '#<(pre|textarea|script|style)\b[^>]*>.*?</\1>#is';
-		$html         = preg_replace_callback(
-			$pattern,
-			function ( $m ) use ( &$placeholders ) {
-				$key = '__XSPEED_PH_' . count( $placeholders ) . '__';
-				// The placeholder pass exists to protect content whose
-				// whitespace is significant (<pre>, <textarea>) and to keep
-				// the tag-boundary regex off script bodies. <style> and
-				// <script> were grouped in with them, so protection became a
-				// permanent exemption: on builder sites where most CSS is
-				// inline, a page with minify ON shipped fully indented. Minify
-				// the BODY here, before it's stashed, so the outer passes
-				// still never see it. (#2)
-				$placeholders[ $key ] = self::minify_inline_block( $m[0], strtolower( $m[1] ) );
-				return $key;
-			},
-			$html
-		);
+		$html         = self::stash_blocks( $html, $placeholders );
+		if ( null === $html ) {
+			return $input;
+		}
 
 		// Keep conditional comments, including the two markers of the
 		// downlevel-revealed form (`<!-->` and `<!--<![endif]-->`). Thrive
@@ -332,7 +333,13 @@ class Minifier {
 		// page. (#758) `<!--->` is a complete, empty comment too, so it is
 		// never taken as the start of one.
 		$html = preg_replace( '/<!--(?!\[if|-?>|<!\[endif).*?-->/s', '', $html );
+		if ( null === $html ) {
+			return $input;
+		}
 		$html = preg_replace( '/\s+/', ' ', $html );
+		if ( null === $html ) {
+			return $input;
+		}
 
 		/*
 		 * Collapse whitespace BETWEEN TAGS — but never where it is visible.
@@ -362,6 +369,9 @@ class Minifier {
 			},
 			$html
 		);
+		if ( null === $html ) {
+			return $input;
+		}
 		$html = trim( $html );
 
 		foreach ( $placeholders as $key => $original ) {
@@ -369,6 +379,66 @@ class Minifier {
 		}
 
 		return $html;
+	}
+
+	/**
+	 * Swap each <pre>, <textarea>, <script> and <style> element for a
+	 * placeholder, minifying script and style bodies on the way.
+	 *
+	 * The placeholder pass exists to protect content whose whitespace is
+	 * significant (<pre>, <textarea>) and to keep the tag-boundary regex off
+	 * script bodies. <style> and <script> were grouped in with them, so
+	 * protection became a permanent exemption: on builder sites where most CSS
+	 * is inline, a page with minify ON shipped fully indented. Their BODY is
+	 * minified here, before it's stashed, so the outer passes still never see
+	 * it. (#2)
+	 *
+	 * A scan, not one `<(tag)…>.*?</\1>` regex: the lazy `.*?` steps through
+	 * every byte of the element, and a 1 MB inline stylesheet ran past
+	 * pcre.backtrack_limit (#1090). Only the opening tag is matched by a
+	 * pattern; the closing tag is found with stripos(). As with the regex, the
+	 * closing tag is `</tag>` exactly, and an opening tag with none after it
+	 * is left in place.
+	 *
+	 * @param string               $html         The page.
+	 * @param array<string,string> $placeholders Filled with key => element.
+	 * @return string|null The page with placeholders, or null when a pattern failed.
+	 */
+	private static function stash_blocks( string $html, array &$placeholders ): ?string {
+		$out    = '';
+		$offset = 0;
+		$length = strlen( $html );
+
+		while ( $offset < $length ) {
+			$found = preg_match( '#<(pre|textarea|script|style)\b[^>]*>#i', $html, $m, PREG_OFFSET_CAPTURE, $offset );
+			if ( false === $found ) {
+				return null;
+			}
+			if ( 0 === $found ) {
+				break;
+			}
+
+			$start    = $m[0][1];
+			$tag      = strtolower( $m[1][0] );
+			$body_at  = $start + strlen( $m[0][0] );
+			$close    = '</' . $tag . '>';
+			$close_at = stripos( $html, $close, $body_at );
+			if ( false === $close_at ) {
+				// No closing tag: the regex moved on past this opening tag.
+				$out   .= substr( $html, $offset, $body_at - $offset );
+				$offset = $body_at;
+				continue;
+			}
+
+			$end                  = $close_at + strlen( $close );
+			$key                  = '__XSPEED_PH_' . count( $placeholders ) . '__';
+			$placeholders[ $key ] = self::minify_inline_block( substr( $html, $start, $end - $start ), $tag );
+
+			$out   .= substr( $html, $offset, $start - $offset ) . $key;
+			$offset = $end;
+		}
+
+		return $out . substr( $html, $offset );
 	}
 
 	public static function rewrite_style( $src, $handle ) {
@@ -619,29 +689,83 @@ class Minifier {
 				// cache/xspeed/min/<key>.css keeps its original
 				// url(../webfonts/…), which then resolves against the cache
 				// dir and 404s (missing FontAwesome/eicons/WooCommerce fonts).
-				$minifier = new \MatthiasMullie\Minify\CSS( $source_path );
-				$minified = (string) $minifier->execute( self::min_dir() . '/rebase.css' );
+				// from_file() reads this stylesheet but not what it imports
+				// or url()s, so a ../ path in the sheet stays a reference (#1138).
+				$minified = (string) Css_Minifier::from_file( $source_path )->execute( self::min_dir() . '/rebase.css' );
 				if ( '' === $minified ) {
 					return null;
 				}
 				return self::swap_font_display() ? Font_Display::force_swap( $minified ) : $minified;
 			}
 
-			$minifier = new \MatthiasMullie\Minify\JS( $source_path );
-			$minified = (string) $minifier->minify();
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- WP_Filesystem requires admin context; minification runs on frontend page renders. Source already validated as readable by the caller.
+			$source = file_get_contents( $source_path );
+			if ( false === $source ) {
+				return null;
+			}
+			// A script that finds its other files from its own URL must stay
+			// at that URL; null keeps the original, recorded so it is not
+			// read again until it changes. (#1089)
+			if ( self::script_reads_own_location( $source ) ) {
+				return null;
+			}
+
+			$minified = (string) Js_Minifier::from_file( $source_path )->minify();
 
 			// Sanity check: paren/brace/bracket/backtick balance must be preserved.
 			// matthiasmullie/minify can silently truncate mid-template-literal on
 			// complex modern JS — bail rather than ship a broken file.
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- WP_Filesystem requires admin context; minification runs on frontend page renders. Source already validated as readable by the caller.
-			$source = file_get_contents( $source_path );
-			if ( false === $source || '' === $minified || ! self::balanced( $source, $minified ) ) {
+			if ( '' === $minified || ! self::balanced( $source, $minified ) ) {
 				return null;
 			}
 			return $minified;
 		} catch ( \Throwable $e ) {
 			return null;
 		}
+	}
+
+	/**
+	 * Does this script work out where its other files are from its own URL?
+	 *
+	 * A webpack 5 build with an automatic publicPath reads the running
+	 * script's `currentScript.src` and loads its chunks next to it. Moved to
+	 * cache/xspeed/min/ by Minify JS or Combine JS, it asked for those chunks
+	 * there instead. BetterShield's 2FA setup requested min/qrcode.js, got
+	 * HTML back, and showed no QR code. (#1089)
+	 *
+	 * Matched on the runtime, not on a plugin: webpack's own fallback error,
+	 * a read of `currentScript…src`, or `import.meta.url`.
+	 */
+	public static function script_reads_own_location( string $code ): bool {
+		if ( false !== strpos( $code, 'Automatic publicPath is not supported' ) || false !== strpos( $code, 'import.meta.url' ) ) {
+			return true;
+		}
+		return 1 === preg_match( '/\bcurrentScript\b[^;]{0,80}?\.src\b/', $code );
+	}
+
+	/**
+	 * script_reads_own_location() for a file, cached on disk.
+	 *
+	 * Combine JS asks this for every local script on an uncached render. The
+	 * answer is kept in an Asset_Manifest entry that is validated by stat()
+	 * alone, so a file is read again only when it changes.
+	 *
+	 * @param string $path Absolute path of a local script.
+	 */
+	public static function file_reads_own_location( string $path ): bool {
+		$answer = Asset_Manifest::key_for(
+			'js-location',
+			$path,
+			static function (): array {
+				return array();
+			},
+			static function ( string $source ): ?string {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- WP_Filesystem requires admin context; this runs on frontend page renders. Caller resolved the path to a readable local script.
+				$code = file_get_contents( $source );
+				return ( is_string( $code ) && self::script_reads_own_location( $code ) ) ? 'yes' : null;
+			}
+		);
+		return 'yes' === $answer;
 	}
 
 	/**
@@ -740,11 +864,11 @@ class Minifier {
 		}
 
 		try {
-			$minifier = 'style' === $tag
-				? new \MatthiasMullie\Minify\CSS()
-				: new \MatthiasMullie\Minify\JS();
-			$minifier->add( $body );
-			$minified = $minifier->minify();
+			// An inline body is page content: from_text() never reads a file
+			// it names, nor the body itself as a path (#1138).
+			$minified = 'style' === $tag
+				? Css_Minifier::from_text( $body )->minify()
+				: Js_Minifier::from_text( $body )->minify();
 		} catch ( \Throwable $e ) {
 			return $block;
 		}
@@ -954,6 +1078,27 @@ class Minifier {
 		$removed = self::rmtree_files( $dir, $complete );
 		$stamped = self::bump_purge_stamp();
 		$complete = $complete && $stamped;
+		return $removed;
+	}
+
+	/**
+	 * Delete every file under min/: outputs, combined files and manifests.
+	 *
+	 * Only for the one-time 1.5.1 upgrade step. Before #1138 a stylesheet
+	 * could pull a server file such as wp-config.php into a minified output,
+	 * and purge_minified() keeps outputs, so a leaked file stayed public after
+	 * the fix. The caller must also purge every page that links these files.
+	 *
+	 * @param bool|null $complete Receives whether every file was removed.
+	 * @return int Files removed.
+	 */
+	public static function delete_outputs( ?bool &$complete = null ): int {
+		$complete = true;
+		$dir      = rtrim( self::min_dir(), '/' );
+		$removed  = self::rmtree_files( $dir, $complete );
+		if ( is_dir( $dir ) ) {
+			Cache::write_silence( $dir );
+		}
 		return $removed;
 	}
 

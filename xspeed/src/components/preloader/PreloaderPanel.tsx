@@ -6,7 +6,8 @@ import { Callout } from '../Callout';
 import { SaveSpinner } from '../SaveIndicator';
 import { api } from '../../api/client';
 import { reconcileSaved } from '../reconcileSaved';
-import { changedFields, seedSettings, trackSave, useInflightAnswers, useSaveOnLeave } from '../inflightSaves';
+import { patchFor, seedSettings, sendInOrder, trackSave, useInflightAnswers, useSaveOnLeave } from '../inflightSaves';
+import { saveFailureMessage } from '../saveFailure';
 import { useVisibleFields } from '../fieldVisibility';
 import type { SchemaField, PreloaderState } from '../../types';
 import type { PanelProps } from '../customPanels';
@@ -85,7 +86,7 @@ export function PreloaderPanel({ module, onSaved }: PanelProps) {
     }
     const serialized = JSON.stringify(settings);
     pendingSave.current = null;
-    if (serialized === lastApplied.current) return;
+    if (serialized === lastApplied.current && Object.keys(patchFor(module.slug, settings, lastApplied.current)).length === 0) return;
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     pendingSave.current = settings;
     debounceRef.current = window.setTimeout(async () => {
@@ -103,15 +104,15 @@ export function PreloaderPanel({ module, onSaved }: PanelProps) {
       const sent = settings;
       try {
         // Only what changed since the last save (R13); reconciled against the whole row.
-        const patch = changedFields(sent, lastApplied.current);
-        const saved = await trackSave(module.slug, patch, saveOwner, api.updateModuleSettings<Record<string, unknown>>(module.slug, patch));
+        const patch = patchFor(module.slug, sent, lastApplied.current);
+        const saved = await trackSave(module.slug, patch, saveOwner, sendInOrder(module.slug, () => api.updateModuleSettings<Record<string, unknown>>(module.slug, patch)));
         const { next, dirty } = reconcileSaved(sent, saved, settingsRef.current);
         setSettings(next);
         lastApplied.current = dirty ? '' : JSON.stringify(next);
         onSaved?.(next);
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Save failed');
-        setSaveError(e instanceof Error ? e.message : 'Save failed');
+        setError(saveFailureMessage(e));
+        setSaveError(saveFailureMessage(e));
       } finally {
         setSaving(false);
       }

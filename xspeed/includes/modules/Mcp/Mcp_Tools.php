@@ -115,8 +115,11 @@ final class Mcp_Tools {
 		}
 		/**
 		 * Allow MCP connections to write credential (secret) fields. Off by
-		 * default; see docs/MCP-SERVER.md. Applies to pairing-token connections
-		 * and any OAuth grant lacking the `configure` scope.
+		 * default; see docs/MCP-SERVER.md. Only calls with no OAuth scope reach
+		 * it, such as the pairing token and the broker route.
+		 * Mcp_Server::authorize() sets the override from every OAuth token's
+		 * scope, so no filter can give an OAuth client more than the admin
+		 * approved on the consent screen.
 		 *
 		 * @param bool $allow Whether credential writes over MCP are permitted.
 		 */
@@ -910,15 +913,16 @@ final class Mcp_Tools {
 			if ( 'positional' !== ( $arg['type'] ?? 'positional' ) && isset( $arg['mcp_name'] ) && is_string( $arg['mcp_name'] ) && '' !== $arg['mcp_name'] ) {
 				$arg_name = $arg['mcp_name'];
 			}
-			$prop = array(
-				'type'        => 'string',
+			$is_optional = ! empty( $arg['optional'] );
+			$is_flag     = isset( $arg['type'] ) && 'flag' === $arg['type'];
+			$prop        = array(
+				// Cli_Bridge::normalize_flags() still accepts "true" and "false".
+				'type'        => $is_flag ? 'boolean' : 'string',
 				'description' => isset( $arg['description'] ) ? (string) $arg['description'] : '',
 			);
 			if ( isset( $arg['options'] ) && is_array( $arg['options'] ) && ! empty( $arg['options'] ) ) {
 				$prop['enum'] = array_values( array_map( 'strval', $arg['options'] ) );
 			}
-			$is_optional = ! empty( $arg['optional'] );
-			$is_flag     = isset( $arg['type'] ) && 'flag' === $arg['type'];
 			if ( null !== $actions && 'action' === $arg_name ) {
 				$prop['enum'] = array_values( $actions );
 				$is_optional  = ! $action_required;
@@ -1644,7 +1648,7 @@ final class Mcp_Tools {
 				'xspeed_mcp_configure_required',
 				sprintf(
 					/* translators: %s: command name. */
-					__( '"%s" takes a credential, so it needs the "configure" scope, which is off by default. Reconnect the MCP client granting the configure scope, or run it from WP-CLI on the server.', 'xspeed' ),
+					__( '"%s" takes a credential, so it needs the "configure" scope, which is off by default. Run it with WP-CLI on the server or from wp-admin. An MCP client gets this scope only if it asks for "configure" by name when it connects and an admin approves it.', 'xspeed' ),
 					$configure
 				),
 				array( 'status' => 403 )
@@ -1652,6 +1656,14 @@ final class Mcp_Tools {
 			Mcp_Activity_Log::record( $name, $args, false, $error->get_error_message(), 'write', self::$channel );
 
 			return $error;
+		}
+
+		// Before approval: a call the bridge will refuse must not ask the
+		// owner, or use up an approval or a confirm token.
+		$invalid = self::invalid_flags( $name, $args );
+		if ( null !== $invalid ) {
+			Mcp_Activity_Log::record( $name, $args, false, $invalid->get_error_message(), 'write', self::$channel );
+			return $invalid;
 		}
 
 		/*
@@ -2066,9 +2078,22 @@ final class Mcp_Tools {
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function optimize_site( array $args = array() ) {
+		// `(bool) "false"` is true, which made a real run a dry run.
+		$dry_run = array_key_exists( 'dry_run', $args ) ? Cli_Bridge::flag_value( $args['dry_run'] ) : false;
+		if ( null === $dry_run ) {
+			return new \WP_Error(
+				'xspeed_mcp_invalid_flag',
+				sprintf(
+					/* translators: %s: option name. */
+					__( 'The "%s" option takes true or false.', 'xspeed' ),
+					'dry_run'
+				),
+				array( 'status' => 400 )
+			);
+		}
 		$run = array(
 			'aggressiveness' => (string) ( $args['aggressiveness'] ?? 'standard' ),
-			'dry_run'        => (bool) ( $args['dry_run'] ?? false ),
+			'dry_run'        => $dry_run,
 			'measure_score'  => (string) ( $args['measure_score'] ?? 'auto' ),
 		);
 
@@ -2522,7 +2547,7 @@ final class Mcp_Tools {
 					'xspeed_mcp_configure_required',
 					sprintf(
 						/* translators: 1: comma-separated field names, 2: module slug. */
-						__( 'Writing credential or connection fields (%1$s) on "%2$s" needs the "configure" scope, which is off by default. Reconnect the MCP client granting the configure scope, or set these from the xSpeed dashboard.', 'xspeed' ),
+						__( 'Writing credential or connection fields (%1$s) on "%2$s" needs the "configure" scope, which is off by default. Set them in the xSpeed dashboard. WP-CLI on the server can also set connection fields and some credentials. An MCP client gets this scope only if it asks for "configure" by name when it connects and an admin approves it.', 'xspeed' ),
 						implode( ', ', (array) $data['fields'] ),
 						$module
 					),
@@ -3380,6 +3405,27 @@ final class Mcp_Tools {
 	}
 
 	/**
+	 * The refusal Cli_Bridge::run() would give a flag in this call, or null.
+	 *
+	 * @param string $name Tool name.
+	 * @param array  $args Decoded tool arguments.
+	 */
+	private static function invalid_flags( string $name, array $args ): ?\WP_Error {
+		foreach ( self::commands_for_call( $name, $args ) as $command ) {
+			$spec     = Cli_Bridge::commands()[ $command ] ?? null;
+			$resolved = is_array( $spec ) ? self::command_call( $command, $spec, $name, $args ) : null;
+			if ( null === $resolved ) {
+				continue;
+			}
+			$flags = Cli_Bridge::normalize_flags( (array) ( $spec['synopsis'] ?? array() ), $resolved[2] );
+			if ( $flags instanceof \WP_Error ) {
+				return $flags;
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Capabilities a call needs from the person it acts for, from each
 	 * reached command's `capabilities` declaration. A declaration that
 	 * throws asks for a network administrator, the fail-closed answer.
@@ -3478,6 +3524,14 @@ final class Mcp_Tools {
 			}
 		}
 		unset( $options['approval_id'], $options['confirm_token'] );
+
+		// The flags as the command will get them, so a capability check that
+		// reads `! empty( $options['site'] )` sees what runs. An invalid value
+		// stays as sent: dispatch() refuses it through invalid_flags().
+		$flags = Cli_Bridge::normalize_flags( (array) ( $spec['synopsis'] ?? array() ), $options );
+		if ( is_array( $flags ) ) {
+			$options = $flags;
+		}
 
 		$action = strtolower( trim( (string) ( $positional[0] ?? '' ) ) );
 		return array( $action, array_values( array_slice( $positional, 1 ) ), $options );

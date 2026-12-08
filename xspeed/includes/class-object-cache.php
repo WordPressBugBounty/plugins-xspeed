@@ -71,8 +71,9 @@ final class Object_Cache {
 				$runtime = (array) $oc->status();
 			}
 		}
-		// A degraded drop-in hands transients to the database by turning
-		// wp_using_ext_object_cache() off, but it is still the cache in use.
+		// A degraded drop-in keeps wp_using_ext_object_cache() on (it stores
+		// transients in the database itself), and it is the cache in use
+		// even where something else turned the flag off.
 		if ( $degraded ) {
 			$ext_in_use = true;
 		}

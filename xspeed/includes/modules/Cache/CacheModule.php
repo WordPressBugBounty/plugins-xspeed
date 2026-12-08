@@ -714,7 +714,8 @@ final class CacheModule extends Module {
 		$result = \XSpeed\Optimize_Runner::run(
 			array(
 				'aggressiveness' => (string) ( $assoc['aggressiveness'] ?? 'standard' ),
-				'dry_run'        => isset( $assoc['dry-run'] ),
+				// `--no-dry-run` arrives as false; `--dry-run=` as "" stays a dry run.
+				'dry_run'        => isset( $assoc['dry-run'] ) && false !== $assoc['dry-run'],
 				'budget_seconds' => isset( $assoc['budget'] ) ? (int) $assoc['budget'] : 120,
 				'measure_score'  => (string) ( $assoc['measure-score'] ?? 'auto' ),
 			)

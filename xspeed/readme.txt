@@ -4,7 +4,7 @@ Tags: cache, performance, page speed, optimization, mcp
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.5.0
+Stable tag: 1.5.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -353,6 +353,40 @@ Used for admin interface icons.
 * License: ISC
 
 == Changelog ==
+
+= [1.5.1] – 2026-12-07 =
+
+**Filter, search and form requests that return JSON work again, Minify HTML never caches a blank page, and settings screens always show what is stored.**
+
+Optimization:
+- Fixed: xSpeed no longer rewrites POST or JSON responses, so filter plugins such as FacetWP that post to the page URL get their results instead of an empty error.
+- Fixed: Minify HTML on a very large page no longer caches and serves a blank page.
+- Fixed: Minify CSS and JS read only the file being minified and the small images and fonts it uses from wp-content or wp-includes, never a server file named in inline code or an @import.
+- Fixed: The update deletes every minified file once and rebuilds the pages that use them, so a server file an earlier version copied into one is no longer public.
+- Fixed: A CDN URL with anything beyond a host, port and path in it, such as a quote, is no longer written into pages.
+- Fixed: Minify JS and Combine JS leave scripts that load their own files from beside them where they are, so features such as a two-factor QR code load again.
+- Fixed: Lazy Videos play videos that a player keeps inside its own element, play on the first press, and leave blob: and data: sources alone.
+- Fixed: A domain typed without https:// in Other domains to connect early is saved as https://, and a host with a port is kept.
+
+Dashboard & Admin UX:
+- Fixed: Settings screens show what is stored after slow, lost or out-of-order saves. A change undone just before a save finished, or made as the page reloaded, is kept. A save with no answer is checked against the stored value, and a save that failed as you left a screen is reported on the next one.
+- Fixed: A module an add-on locks after its licence ends can still be switched off.
+- Fixed: The dashboard can be translated with Loco Translate.
+
+Object Cache:
+- Fixed: While Redis is not in use, a plugin that starts the object cache a second time no longer causes a fatal error. Transients are saved in the database meanwhile.
+- Fixed: While Redis is not in use, writing a value that is already stored, or changing a counter by zero, is no longer reported as a failed write.
+
+AI / MCP:
+- Fixed: A command flag sent as "false", "no" or "off" is read as off, and an unclear value is refused before anything runs.
+- Fixed: AI clients get only the scopes shown on the consent screen, and the screen says what each scope allows.
+- Fixed: When a Hub upgrade link comes from a different Hub account, the page names the account the site is connected to.
+
+Migration:
+- Fixed: The WP Rocket import brings over a sitemap URL the Preloader can fetch, and lists the sitemap as skipped when it has no full address.
+- Fixed: An import request with an invalid value for switching off the source plugin is refused instead of being read as off.
+- Fixed: The import notice shows values read from the source plugin's settings as text.
+- Fixed: The profile import notice counts modules that were refused as not imported.
 
 = [1.5.0] – 2026-11-30 =
 

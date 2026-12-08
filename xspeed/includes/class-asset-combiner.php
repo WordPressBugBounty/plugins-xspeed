@@ -684,6 +684,11 @@ final class Asset_Combiner {
 		if ( null === $info ) {
 			return null;
 		}
+		// Inside the bundle its own URL is the bundle's, and it looks for its
+		// chunks in cache/xspeed/min/. (#1089)
+		if ( Minifier::file_reads_own_location( $info['path'] ) ) {
+			return null;
+		}
 		return $info + array( 'src' => $src );
 	}
 
@@ -917,9 +922,9 @@ final class Asset_Combiner {
 		}
 
 		try {
-			$minifier = new \MatthiasMullie\Minify\CSS();
-			$minifier->add( $css );
-			$out = (string) $minifier->minify();
+			// from_text(): the body is page CSS, so nothing it names may be
+			// read from disk (#1138).
+			$out = (string) Css_Minifier::from_text( $css )->minify();
 		} catch ( \Throwable $e ) {
 			return $css;
 		}

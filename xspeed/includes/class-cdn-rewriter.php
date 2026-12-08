@@ -526,8 +526,15 @@ final class Cdn_Rewriter {
 		}
 		$value = preg_replace( '#^https?://#i', '', $value );
 		$value = preg_replace( '#^//#', '', $value );
-		$value = rtrim( $value, '/' );
-		return strtolower( $value );
+		$value = strtolower( rtrim( $value, '/' ) );
+		// The value is written raw into src/href attributes on every page, so
+		// anything beyond a host, an optional port and a plain path is
+		// refused: a quote would break out of the attribute. An empty result
+		// turns rewriting off.
+		if ( ! preg_match( '#^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?(?:/[a-z0-9._~%/-]*)?$#', $value ) ) {
+			return '';
+		}
+		return $value;
 	}
 
 	/**

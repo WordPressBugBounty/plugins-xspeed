@@ -16,7 +16,8 @@ import { LockedPanel } from '../upsell/LockedPanel';
 import { api } from '../api/client';
 import { useVisibleFields } from './fieldVisibility';
 import { reconcileSaved } from './reconcileSaved';
-import { changedFields, seedSettings, trackSave, useInflightAnswers, useSaveOnLeave } from './inflightSaves';
+import { isOutcomeUnknown, patchFor, seedSettings, sendInOrder, trackSave, useInflightAnswers, useSaveOnLeave } from './inflightSaves';
+import { saveFailureMessage } from './saveFailure';
 import { FieldSuggestionStrip, useFieldSuggestion } from './FieldSuggestionStrip';
 import { SecretField } from './SecretField';
 import type { ModuleDescriptor, SchemaField, SettingOrigin } from '../types';
@@ -196,7 +197,9 @@ export function SchemaModulePanel({
     // and a cancelled edit (erased draft, value now held) must not be
     // flushed later on unmount.
     pendingValues.current = null;
-    if (serialized === lastApplied.current) return;
+    // Equal to the last stored copy is no change, unless a save still on its
+    // way stores something else: the change was undone meanwhile (#452).
+    if (serialized === lastApplied.current && Object.keys(patchFor(module.slug, values, lastApplied.current)).length === 0) return;
 
     // A number outside the field's range is refused here, with the range,
     // instead of a bare "Save failed" from the server (N5).
@@ -223,9 +226,9 @@ export function SchemaModulePanel({
       const sent = values;
       // Only what changed since the last save: the whole row wrote back
       // values stored meanwhile (R13). Reconciled against the whole row.
-      const patch = changedFields(sent, lastApplied.current);
+      const patch = patchFor(module.slug, sent, lastApplied.current);
       try {
-        const saved = await trackSave(module.slug, patch, owner, api.updateModuleSettings(module.slug, patch));
+        const saved = await trackSave(module.slug, patch, owner, sendInOrder(module.slug, () => api.updateModuleSettings(module.slug, patch)));
         // Reconcile against the LIVE state, not `sent`: if the user edited a
         // field while this save was in flight, keep their newer value instead
         // of letting the stale server echo reset it. `dirty` means a follow-up
@@ -245,10 +248,12 @@ export function SchemaModulePanel({
         // so the Cache panel must regenerate it. (Cards 82070 + reload UX.)
         onSaved?.(saved);
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Save failed');
+        setError(saveFailureMessage(e));
         // Show what is stored, not the value that was refused: the switch
         // stayed on after a failed save and read Off after a refresh (N5).
-        if (lastApplied.current) {
+        // With no answer it is not known what is stored, so the screen keeps
+        // the change and the message says to reload (#452).
+        if (lastApplied.current && !isOutcomeUnknown(e)) {
           try {
             setValues(JSON.parse(lastApplied.current));
           } catch {
@@ -271,7 +276,7 @@ export function SchemaModulePanel({
          * 1500 and so gave most of the dashboard a 3.3x shorter hold than the
          * custom panels. (QA F4) The inline error stays until the next save.
          */
-        setState('failed');
+        setState(isOutcomeUnknown(e) ? 'unknown' : 'failed');
         if (savedTimerRef.current) window.clearTimeout(savedTimerRef.current);
         savedTimerRef.current = window.setTimeout(() => setState('idle'), FAILED_HOLD_MS);
       }

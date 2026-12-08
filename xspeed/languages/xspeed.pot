@@ -2,21 +2,21 @@
 # This file is distributed under the GPLv2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: xSpeed Cache 1.5.0\n"
+"Project-Id-Version: xSpeed Cache 1.5.1\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/xspeed\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-02T12:43:56+00:00\n"
+"POT-Creation-Date: 2026-12-07T12:10:55+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: xspeed\n"
 
 #. Plugin Name of the plugin
 #: xspeed.php
-#: includes/class-cache.php:14166
+#: includes/class-cache.php:14184
 #: includes/class-deactivation-feedback.php:189
 msgid "xSpeed Cache"
 msgstr ""
@@ -38,23 +38,23 @@ msgstr ""
 
 #: includes/class-admin.php:160
 #: includes/class-admin.php:258
-#: includes/class-cache.php:14180
-#: assets/admin.js
+#: includes/class-cache.php:14198
+#: assets/admin.js:1
 msgid "Settings"
 msgstr ""
 
 #: includes/class-admin.php:256
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Overview"
 msgstr ""
 
 #: includes/class-admin.php:257
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "AI & agents"
 msgstr ""
 
 #: includes/class-admin.php:316
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Loading"
 msgstr ""
 
@@ -63,7 +63,7 @@ msgid "xSpeed"
 msgstr ""
 
 #: includes/class-admin.php:319
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Loading…"
 msgstr ""
 
@@ -170,7 +170,7 @@ msgid "Page cache settings"
 msgstr ""
 
 #: includes/class-cache-off-notice.php:134
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Dismiss"
 msgstr ""
 
@@ -207,32 +207,32 @@ msgid "Cached %1$s before its optimized version was ready: it was not ready afte
 msgstr ""
 
 #. translators: 1: cause of the purge, 2: URL or path, 3: number of files removed.
-#: includes/class-cache.php:7548
-#: includes/class-cache.php:7794
+#: includes/class-cache.php:7566
+#: includes/class-cache.php:7812
 #, php-format
 msgid "Purged one URL (%1$s) — %2$s, %3$d file(s) removed"
 msgstr ""
 
 #. translators: 1: cause of the purge, 2: URL or path, 3: number of cached files or folders left.
-#: includes/class-cache.php:7780
+#: includes/class-cache.php:7798
 #, php-format
 msgid "Purge of one URL (%1$s) incomplete: %2$s, %3$d cached file(s) or folder(s) left because a file could not be deleted, its linked files could not be checked, or its folder could not be searched. The page may still be served from cache."
 msgstr ""
 
 #. translators: 1: cause of the purge, 2: URL or path, 3: number of files removed, 4: caches the purge was sent to.
-#: includes/class-cache.php:7801
+#: includes/class-cache.php:7819
 #, php-format
 msgid "Purged one URL (%1$s) — %2$s, %3$d file(s) removed, sent to %4$s"
 msgstr ""
 
 #. translators: 1: cause of the purge, 2: URL or path, 3: caches the purge was sent to.
-#: includes/class-cache.php:7813
+#: includes/class-cache.php:7831
 #, php-format
 msgid "Purged one URL (%1$s): %2$s, 0 file(s) removed here, sent to %3$s"
 msgstr ""
 
 #. translators: 1: number of pages, 2: cause of the purge, 3: number of files removed.
-#: includes/class-cache.php:7912
+#: includes/class-cache.php:7930
 #, php-format
 msgid "Purged %1$d page (%2$s), %3$d file(s) removed"
 msgid_plural "Purged %1$d pages (%2$s), %3$d file(s) removed"
@@ -240,227 +240,227 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s: object cache exception message.
-#: includes/class-cache.php:8250
+#: includes/class-cache.php:8268
 #, php-format
 msgid "Object cache flush failed: %s"
 msgstr ""
 
-#: includes/class-cache.php:8290
+#: includes/class-cache.php:8308
 msgid "On a multisite network this object cache can't delete one site's keys on their own, so flushing this site would flush every site, which needs a network administrator."
 msgstr ""
 
-#: includes/class-cache.php:8291
+#: includes/class-cache.php:8309
 msgid "On a multisite network, flushing the whole object cache reaches every site, so it needs a network administrator."
 msgstr ""
 
 #. translators: %s: name of the plugin that owns the object cache, e.g. "Redis Object Cache".
-#: includes/class-cache.php:8343
+#: includes/class-cache.php:8361
 #, php-format
 msgid "it belongs to %s and was left alone; flush it from that plugin instead"
 msgstr ""
 
-#: includes/class-cache.php:8344
+#: includes/class-cache.php:8362
 msgid "it belongs to another plugin and was left alone; flush it from that plugin instead"
 msgstr ""
 
 #. translators: %s: name of the plugin that owns the object cache, e.g. "Redis Object Cache".
-#: includes/class-cache.php:8365
+#: includes/class-cache.php:8383
 #, php-format
 msgid "Object cache not flushed: it belongs to %s, and flushing it can empty the whole Redis database. Flush it from that plugin if you need to."
 msgstr ""
 
-#: includes/class-cache.php:8366
+#: includes/class-cache.php:8384
 msgid "Object cache not flushed: another plugin's object cache is in use, and flushing it can empty the whole Redis database. Flush it from that plugin if you need to."
 msgstr ""
 
-#: includes/class-cache.php:9277
+#: includes/class-cache.php:9295
 msgid "Purge All"
 msgstr ""
 
-#: includes/class-cache.php:9281
+#: includes/class-cache.php:9299
 msgid "Purge Page / Static Cache"
 msgstr ""
 
-#: includes/class-cache.php:9285
+#: includes/class-cache.php:9303
 msgid "Purge CSS / JS Cache"
 msgstr ""
 
-#: includes/class-cache.php:9289
+#: includes/class-cache.php:9307
 msgid "Purge Object Cache"
 msgstr ""
 
-#: includes/class-cache.php:9293
+#: includes/class-cache.php:9311
 msgid "Purge REST Cache"
 msgstr ""
 
 #. translators: 1: what was purged, 2: cause of the purge.
-#: includes/class-cache.php:9828
+#: includes/class-cache.php:9846
 #, php-format
 msgid "Purged %1$s (%2$s)"
 msgstr ""
 
 #. translators: 1: what was purged, 2: cause of the purge, 3: number of files removed.
-#: includes/class-cache.php:9834
+#: includes/class-cache.php:9852
 #, php-format
 msgid "Purged %1$s (%2$s) — %3$d file(s) removed"
 msgstr ""
 
-#: includes/class-cache.php:10335
+#: includes/class-cache.php:10353
 msgid "advanced-cache.php cannot be read, so xSpeed cannot tell whose page cache is installed."
 msgstr ""
 
 #. translators: %s: the page-caching plugin that owns advanced-cache.php.
-#: includes/class-cache.php:10342
+#: includes/class-cache.php:10360
 #, php-format
 msgid "%s is serving the page cache. Turn the xSpeed cache off and on again to take it over."
 msgstr ""
 
-#: includes/class-cache.php:10345
+#: includes/class-cache.php:10363
 msgid "Another plugin is serving the page cache. Turn the xSpeed cache off and on again to take it over."
 msgstr ""
 
-#: includes/class-cache.php:10423
+#: includes/class-cache.php:10441
 msgid "On a multisite network the page cache files (advanced-cache.php, WP_CACHE and the .htaccess rules) serve every site, so turning the page cache on or off needs a network administrator."
 msgstr ""
 
-#: includes/class-cache.php:10431
+#: includes/class-cache.php:10449
 msgid "Could not lock page-cache ownership. Try again."
 msgstr ""
 
-#: includes/class-cache.php:10438
+#: includes/class-cache.php:10456
 msgid "Page-cache ownership changed while xSpeed was checking it. Nothing was changed; try again."
 msgstr ""
 
 #. translators: %s: the page-caching plugin that owns advanced-cache.php.
-#: includes/class-cache.php:10581
+#: includes/class-cache.php:10599
 #, php-format
 msgid "%s owns advanced-cache.php, so xSpeed left it alone. Enable the cache from the xSpeed dashboard to take it over."
 msgstr ""
 
-#: includes/class-cache.php:10584
+#: includes/class-cache.php:10602
 msgid "Another plugin owns advanced-cache.php, so xSpeed left it alone. Enable the cache from the xSpeed dashboard to take it over."
 msgstr ""
 
-#: includes/class-cache.php:10614
+#: includes/class-cache.php:10632
 msgid "Could not write wp-content/advanced-cache.php. Check filesystem permissions."
 msgstr ""
 
-#: includes/class-cache.php:10671
+#: includes/class-cache.php:10689
 msgid "wp-config.php is not writable and already contains define( 'WP_CACHE', false ). Change that line to true — adding a second one would leave the cache off and block xSpeed from changing it again."
 msgstr ""
 
-#: includes/class-cache.php:10672
+#: includes/class-cache.php:10690
 msgid "xSpeed could not verify the complete page-cache write, and wp-config.php is not writable. Its changes were rolled back."
 msgstr ""
 
-#: includes/class-cache.php:10674
+#: includes/class-cache.php:10692
 msgid "xSpeed could not verify the complete page-cache write. Its changes were rolled back."
 msgstr ""
 
-#: includes/class-cache.php:10690
+#: includes/class-cache.php:10708
 msgid "xSpeed could not save the page-cache setting. Its file changes were rolled back."
 msgstr ""
 
-#: includes/class-cache.php:10782
+#: includes/class-cache.php:10800
 msgid "xSpeed could not safely remove its WP_CACHE setting. The cache remains enabled."
 msgstr ""
 
-#: includes/class-cache.php:10797
+#: includes/class-cache.php:10815
 msgid "xSpeed could not remove its page-cache drop-in. The cache remains enabled."
 msgstr ""
 
-#: includes/class-cache.php:10798
+#: includes/class-cache.php:10816
 msgid "xSpeed could not remove its page-cache drop-in, and could not put WP_CACHE back. The cache is not serving; check wp-config.php before changing the page cache again."
 msgstr ""
 
-#: includes/class-cache.php:10815
+#: includes/class-cache.php:10833
 msgid "xSpeed could not remove its rewrite rules from .htaccess, which would keep serving cached pages. Remove the xSpeed block from .htaccess by hand before turning the page cache off."
 msgstr ""
 
-#: includes/class-cache.php:10833
+#: includes/class-cache.php:10851
 msgid "xSpeed could not remove its rewrite rules from .htaccess, which would keep serving cached pages. The cache remains enabled."
 msgstr ""
 
-#: includes/class-cache.php:10834
+#: includes/class-cache.php:10852
 msgid "xSpeed could not remove its rewrite rules from .htaccess, and could not restore the drop-in it had just removed. The cache is not serving, and the site may still return stale cached pages until the xSpeed block is removed from .htaccess by hand."
 msgstr ""
 
-#: includes/class-cache.php:10846
+#: includes/class-cache.php:10864
 msgid "xSpeed could not save the disabled state."
 msgstr ""
 
-#: includes/class-cache.php:10850
+#: includes/class-cache.php:10868
 msgid "xSpeed could not save the disabled state. The page cache was restored."
 msgstr ""
 
 #. translators: 1: running drop-in version, 2: bundled drop-in version.
-#: includes/class-cache.php:13179
+#: includes/class-cache.php:13197
 #, php-format
 msgid "The page cache is serving with an older copy of its drop-in (v%1$d; this version of xSpeed ships v%2$d). Loading any wp-admin page replaces it."
 msgstr ""
 
 #. translators: 1: the refusal reason, 2: a page-caching plugin's name.
-#: includes/class-cache.php:13533
+#: includes/class-cache.php:13551
 #, php-format
 msgid "%1$s %2$s is also active on this site — deactivate its page cache before enabling xSpeed."
 msgstr ""
 
 #. translators: 1: the refusal reason, 2: comma-separated page-caching plugin names.
-#: includes/class-cache.php:13540
+#: includes/class-cache.php:13558
 #, php-format
 msgid "%1$s These page caches are also active on this site: %2$s. Deactivate them before enabling xSpeed."
 msgstr ""
 
 #. translators: %s: comma-separated list of page-caching plugin names.
-#: includes/class-cache.php:13595
+#: includes/class-cache.php:13613
 #, php-format
 msgid "More than one page cache is active on this site (%s). Turn off the other page caches before enabling xSpeed."
 msgstr ""
 
 #. translators: %s: a page-caching plugin's name, e.g. LiteSpeed Cache.
-#: includes/class-cache.php:13606
+#: includes/class-cache.php:13624
 #, php-format
 msgid "%s's page cache is on. Turn it off in that plugin's settings before enabling xSpeed's page cache. The plugin can stay active."
 msgstr ""
 
-#: includes/class-cache.php:13611
+#: includes/class-cache.php:13629
 #, php-format
 msgid "%s is active or owns advanced-cache.php. Deactivate its page cache before enabling xSpeed."
 msgstr ""
 
-#: includes/class-cache.php:13614
+#: includes/class-cache.php:13632
 msgid "WP_CACHE is true but no page-cache drop-in owner can be proved. xSpeed will not claim it."
 msgstr ""
 
-#: includes/class-cache.php:13615
+#: includes/class-cache.php:13633
 msgid "wp-config.php defines WP_CACHE more than once. Remove the duplicate before enabling the cache."
 msgstr ""
 
-#: includes/class-cache.php:13616
+#: includes/class-cache.php:13634
 msgid "WP_CACHE is set from an expression in wp-config.php. xSpeed will not rewrite it."
 msgstr ""
 
-#: includes/class-cache.php:13617
+#: includes/class-cache.php:13635
 msgid "WP_CACHE is defined inside a conditional in wp-config.php, so xSpeed cannot tell what it will be. Move it to a plain define before enabling the cache."
 msgstr ""
 
-#: includes/class-cache.php:13618
+#: includes/class-cache.php:13636
 msgid "wp-config.php cannot be read, so xSpeed cannot safely change page-cache ownership."
 msgstr ""
 
-#: includes/class-cache.php:13619
+#: includes/class-cache.php:13637
 msgid "advanced-cache.php is occupied but its owner cannot be proved. xSpeed will not replace it."
 msgstr ""
 
-#: includes/class-cache.php:13620
+#: includes/class-cache.php:13638
 msgid "advanced-cache.php cannot be read, so xSpeed cannot prove its owner."
 msgstr ""
 
-#: includes/class-cache.php:13622
+#: includes/class-cache.php:13640
 msgid "The page-cache field is occupied or cannot be verified. xSpeed will not change it."
 msgstr ""
 
-#: includes/class-cache.php:14249
+#: includes/class-cache.php:14267
 #: includes/class-purge-ui.php:280
 #: includes/class-purge-ui.php:705
 msgid "Unauthorized."
@@ -541,7 +541,7 @@ msgid "Please tell us a little more."
 msgstr ""
 
 #: includes/class-deactivation-feedback.php:191
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Close"
 msgstr ""
 
@@ -677,76 +677,82 @@ msgstr ""
 msgid "handed to xCloud's purge plugin, which sends it when this request ends"
 msgstr ""
 
-#: includes/class-migration.php:337
+#: includes/class-migration.php:341
 msgid "WP Rocket's Defer JS exclusions were not imported, so this import does not turn on Also defer jQuery and inline scripts. If that option is already on, it stays on. Check it against those exclusions."
 msgstr ""
 
 #. translators: 1: source lifetime in seconds, 2: imported lifetime in hours.
-#: includes/class-migration.php:346
+#: includes/class-migration.php:350
 #, php-format
 msgid "Page cache lifetime %1$ds cannot be expressed in whole hours — importing as %2$dh."
 msgstr ""
 
-#: includes/class-migration.php:361
+#: includes/class-migration.php:365
 #: includes/modules/ObjectCache/ObjectCacheModule.php:151
 msgid "Redis password"
 msgstr ""
 
-#: includes/class-migration.php:362
+#: includes/class-migration.php:366
 msgid "Database-cache Redis password"
 msgstr ""
 
-#: includes/class-migration.php:363
+#: includes/class-migration.php:367
 msgid "Page-cache Redis password"
 msgstr ""
 
 #. translators: %s: human label for the secret that could not be read.
-#: includes/class-migration.php:373
+#: includes/class-migration.php:377
 #, php-format
 msgid "%s is encrypted and could not be read — it will not be imported. Enter it again in xSpeed after importing."
 msgstr ""
 
 #. translators: 1: endpoint scheme, e.g. tls. 2: the endpoint as configured in the source plugin.
-#: includes/class-migration.php:403
+#: includes/class-migration.php:407
 #, php-format
 msgid "Object-cache endpoint %2$s uses %1$s, which xSpeed does not support — importing the host and port only. The cache will connect only if the server also accepts a plain connection."
 msgstr ""
 
 #. translators: 1: source plugin name, 2: the value it had, 3: the value xSpeed uses now.
-#: includes/class-migration.php:638
+#: includes/class-migration.php:644
 #, php-format
 msgid "%1$s had %2$s, but xSpeed still uses %3$s after saving."
 msgstr ""
 
-#: includes/class-migration.php:659
+#: includes/class-migration.php:665
 msgid "Page caching could not be switched on."
 msgstr ""
 
 #. translators: %s: constant or global name, e.g. XSPEED_OC_HOST.
-#: includes/class-migration.php:881
+#: includes/class-migration.php:888
 #, php-format
 msgid "Set by %s in wp-config.php, which takes priority over imported settings."
 msgstr ""
 
 #. translators: 1: source plugin name, 2: its value, 3: the value saved.
-#: includes/class-migration.php:896
+#: includes/class-migration.php:903
 #, php-format
 msgid "%1$s had %2$s, above the most xSpeed allows, so %3$s was saved."
 msgstr ""
 
 #. translators: 1: source plugin name, 2: its value, 3: the value saved.
-#: includes/class-migration.php:900
+#: includes/class-migration.php:907
 #, php-format
 msgid "%1$s had %2$s, below the least xSpeed allows, so %3$s was saved."
 msgstr ""
 
-#: includes/class-migration.php:963
-#: assets/admin.js
+#: includes/class-migration.php:970
+#: assets/admin.js:1
 msgid "on"
 msgstr ""
 
-#: includes/class-migration.php:963
+#: includes/class-migration.php:970
 msgid "off"
+msgstr ""
+
+#. translators: %s: sitemap entry as WP Rocket stores it, e.g. /sitemap.xml.
+#: includes/class-migration.php:1148
+#, php-format
+msgid "WP Rocket's sitemap %s is not a full web address, so it was not imported. To use it, enter its full address, starting with https://, in Preloader."
 msgstr ""
 
 #: includes/class-module-registry.php:43
@@ -801,7 +807,7 @@ msgstr ""
 
 #. translators: %s: comma-separated list of "field (setting that holds it)" pairs.
 #: includes/class-module.php:476
-#: includes/modules/Mcp/Mcp_Tools.php:2569
+#: includes/modules/Mcp/Mcp_Tools.php:2594
 #, php-format
 msgid "These settings are held by another setting and cannot be changed here: %s. Turn that setting off to change them."
 msgstr ""
@@ -851,7 +857,7 @@ msgid "This module has no single on/off switch. It counts as on because these se
 msgstr ""
 
 #. translators: %s: module slug.
-#: includes/class-module.php:1012
+#: includes/class-module.php:1014
 #, php-format
 msgid "Refused a settings write to the Pro module \"%s\" — no valid license."
 msgstr ""
@@ -1272,64 +1278,64 @@ msgid "Performance > General Settings > Object Cache"
 msgstr ""
 
 #. translators: %s: why no sentinel answered.
-#: includes/class-object-cache.php:1268
+#: includes/class-object-cache.php:1269
 #, php-format
 msgid "No sentinel named a primary for this service. %s"
 msgstr ""
 
 #. translators: %s: why no cluster node answered.
-#: includes/class-object-cache.php:1271
+#: includes/class-object-cache.php:1272
 #, php-format
 msgid "No cluster node said which server holds this site's keys. %s"
 msgstr ""
 
 #. translators: 1: host and port, 2: why the TLS connection failed.
-#: includes/class-object-cache.php:1281
+#: includes/class-object-cache.php:1282
 #, php-format
 msgid "Could not open a TLS connection to Redis at %1$s. %2$s Check the CA file and the host name on the certificate."
 msgstr ""
 
 #. translators: %s: host and port.
-#: includes/class-object-cache.php:1284
+#: includes/class-object-cache.php:1285
 #, php-format
 msgid "Could not connect to Redis at %s."
 msgstr ""
 
-#: includes/class-object-cache.php:1291
+#: includes/class-object-cache.php:1292
 msgid "Redis authentication failed. Check the Redis username and password (ACL)."
 msgstr ""
 
-#: includes/class-object-cache.php:1291
+#: includes/class-object-cache.php:1292
 msgid "Redis authentication failed. Check the password."
 msgstr ""
 
 #. translators: %d: database number.
-#: includes/class-object-cache.php:1298
+#: includes/class-object-cache.php:1299
 #, php-format
 msgid "Could not select Redis database %d."
 msgstr ""
 
-#: includes/class-object-cache.php:1308
+#: includes/class-object-cache.php:1309
 msgid "over TLS"
 msgstr ""
 
-#: includes/class-object-cache.php:1308
+#: includes/class-object-cache.php:1309
 msgid "without TLS"
 msgstr ""
 
 #. translators: 1: host and port, 2: "over TLS" or "without TLS".
-#: includes/class-object-cache.php:1310
+#: includes/class-object-cache.php:1311
 #, php-format
 msgid "Connected to Redis at %1$s %2$s."
 msgstr ""
 
 #. translators: 1: host and port, 2: why the TLS connection closed.
-#: includes/class-object-cache.php:1325
+#: includes/class-object-cache.php:1326
 #, php-format
 msgid "Redis at %1$s closed the TLS connection before login. %2$s Check the client certificate and key: the server did not accept them."
 msgstr ""
 
-#: includes/class-object-cache.php:1612
+#: includes/class-object-cache.php:1613
 msgid "On a multisite network the object cache drop-in and its wp-config.php settings serve every site, so turning the object cache on or off needs a network administrator."
 msgstr ""
 
@@ -1551,25 +1557,25 @@ msgstr ""
 msgid "The page got measurably slower: median render time %1$dms before, %2$dms after (+%3$d%%), beyond what run-to-run noise explains. The change was undone."
 msgstr ""
 
-#: includes/class-plugin.php:555
+#: includes/class-plugin.php:624
 msgid "After the security update, xSpeed could not delete every cached page, so some pages cached before the update may still be served. It tries again every hour. Check that the web server can delete files in wp-content/cache/xspeed and wp-content/cache/xspeed-static."
 msgstr ""
 
 #. translators: %s: Cloudflare zone ID awaiting a full purge.
-#: includes/class-plugin.php:561
+#: includes/class-plugin.php:630
 #, php-format
 msgid "After the security update, a full Cloudflare purge has not been confirmed for zone %s. Purge everything for this zone through xSpeed or the Cloudflare dashboard. Automatic purge preferences have not been changed."
 msgstr ""
 
-#: includes/class-plugin.php:566
+#: includes/class-plugin.php:635
 msgid "I have purged this zone in Cloudflare"
 msgstr ""
 
-#: includes/class-plugin.php:573
+#: includes/class-plugin.php:642
 msgid "You do not have permission to confirm this purge."
 msgstr ""
 
-#: includes/class-plugin.php:578
+#: includes/class-plugin.php:647
 msgid "This zone is not awaiting purge confirmation."
 msgstr ""
 
@@ -1670,7 +1676,7 @@ msgid "%s is not enabled"
 msgstr ""
 
 #: includes/class-purge-runner.php:217
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "the purge was refused"
 msgstr ""
 
@@ -1693,7 +1699,7 @@ msgstr ""
 
 #: includes/class-purge-runner.php:346
 #: includes/modules/Cdn/CdnModule.php:68
-#: includes/modules/Migration/MigrationModule.php:556
+#: includes/modules/Migration/MigrationModule.php:555
 msgid "CDN"
 msgstr ""
 
@@ -1988,12 +1994,12 @@ msgid "The cache clear did not finish. Retry shortly."
 msgstr ""
 
 #: includes/class-rest-api.php:634
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pages, CSS and JS files, object cache and REST cache"
 msgstr ""
 
 #: includes/class-rest-api.php:635
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The saved HTML pages only"
 msgstr ""
 
@@ -2006,17 +2012,17 @@ msgid "Database results kept in Redis or Memcached"
 msgstr ""
 
 #: includes/class-rest-api.php:638
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cached REST responses"
 msgstr ""
 
 #: includes/class-rest-api.php:666
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Everything"
 msgstr ""
 
 #: includes/class-rest-api.php:667
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Page cache"
 msgstr ""
 
@@ -2025,7 +2031,7 @@ msgid "CSS and JS files"
 msgstr ""
 
 #: includes/class-rest-api.php:670
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "REST API cache"
 msgstr ""
 
@@ -2054,7 +2060,7 @@ msgid "The scanner is rate limited right now. Try again in a few minutes."
 msgstr ""
 
 #: includes/class-scan.php:207
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The scan could not be started."
 msgstr ""
 
@@ -2127,7 +2133,7 @@ msgstr ""
 #. translators: 1: setting key, 2: module slug.
 #: includes/class-settings-manager.php:2144
 #, php-format
-msgid "Changing who sets \"%1$s\" on \"%2$s\" needs the \"configure\" scope, which is off by default. Reconnect the MCP client granting the configure scope, or do this from the xSpeed dashboard."
+msgid "Changing who sets \"%1$s\" on \"%2$s\" needs the \"configure\" scope, which is off by default. Do this in the xSpeed dashboard or with WP-CLI on the server. An MCP client gets this scope only if it asks for \"configure\" by name when it connects and an admin approves it."
 msgstr ""
 
 #. translators: %s: video title.
@@ -2288,7 +2294,7 @@ msgid "This site only answers REST API requests from logged-in users."
 msgstr ""
 
 #: includes/modules/BrowserCache/BrowserCacheModule.php:32
-#: includes/modules/Migration/MigrationModule.php:552
+#: includes/modules/Migration/MigrationModule.php:551
 msgid "Browser Cache"
 msgstr ""
 
@@ -2334,7 +2340,7 @@ msgid "Go to the snippet"
 msgstr ""
 
 #: includes/modules/Cache/CacheModule.php:181
-#: includes/modules/Migration/MigrationModule.php:548
+#: includes/modules/Migration/MigrationModule.php:547
 msgid "Page Cache"
 msgstr ""
 
@@ -2515,19 +2521,19 @@ msgid "WooCommerce is set to Geolocate (with page caching support). Prices then 
 msgstr ""
 
 #. translators: 1: number of files, 2: URL.
-#: includes/modules/Cache/CacheModule.php:913
+#: includes/modules/Cache/CacheModule.php:914
 #, php-format
 msgid "Removed %1$d other cache file(s) for %2$s."
 msgstr ""
 
 #. translators: 1: URL, 2: comma-separated list of edge targets.
-#: includes/modules/Cache/CacheModule.php:917
+#: includes/modules/Cache/CacheModule.php:918
 #, php-format
 msgid "Sent the purge for %1$s to %2$s."
 msgstr ""
 
 #. translators: 1: number of files or folders, 2: URL.
-#: includes/modules/Cache/CacheModule.php:920
+#: includes/modules/Cache/CacheModule.php:921
 #, php-format
 msgid "Left %1$d cached file(s) or folder(s) for %2$s: a page or sidecar file could not be deleted, its linked CSS and JS could not be checked, or its folder could not be searched, so the page may still be served from cache. Check that the web server can read, list and write wp-content/cache/xspeed."
 msgstr ""
@@ -2839,7 +2845,7 @@ msgid "\"Load Google Fonts without blocking\" changes the pages the page cache s
 msgstr ""
 
 #: includes/modules/Gzip/GzipModule.php:35
-#: includes/modules/Migration/MigrationModule.php:554
+#: includes/modules/Migration/MigrationModule.php:553
 msgid "Compression"
 msgstr ""
 
@@ -2909,7 +2915,7 @@ msgstr ""
 
 #: includes/modules/Health/HealthModule.php:138
 #: includes/modules/ObjectCache/Site_Health.php:63
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Performance"
 msgstr ""
 
@@ -3201,6 +3207,19 @@ msgstr ""
 msgid "Unknown command: %s. Call list_commands to see what is available."
 msgstr ""
 
+#. translators: %s: option name.
+#: includes/modules/Mcp/Cli_Bridge.php:279
+#: includes/modules/Mcp/Mcp_Tools.php:2088
+#, php-format
+msgid "The \"%s\" option takes true or false."
+msgstr ""
+
+#. translators: 1: option name with a hyphen. 2: the same option with an underscore.
+#: includes/modules/Mcp/Cli_Bridge.php:290
+#, php-format
+msgid "\"%1$s\" and \"%2$s\" are the same option and this call gives them different values. Send one of them."
+msgstr ""
+
 #: includes/modules/Mcp/Hub_Grant_Key.php:176
 msgid "In xSpeed Hub, choose Upgrade permission for this site to manage its plugins from the Hub."
 msgstr ""
@@ -3221,21 +3240,23 @@ msgstr ""
 msgid "Your account on this site is not connected to xSpeed Hub. Connect it from the xSpeed dashboard first."
 msgstr ""
 
-#: includes/modules/Mcp/Hub_Permission_Upgrade.php:172
-msgid "This link was started from a different xSpeed Hub account than the one your account here is connected to. Nothing was changed."
+#. translators: %s: the xSpeed Hub account email this user is connected to.
+#: includes/modules/Mcp/Hub_Permission_Upgrade.php:177
+#, php-format
+msgid "This link was started from a different xSpeed Hub account. Your account here is connected to xSpeed Hub as %s. Sign in to xSpeed Hub with that account and upgrade from there, or connect this site to the other account from the xSpeed dashboard. Nothing was changed."
 msgstr ""
 
-#: includes/modules/Mcp/Hub_Permission_Upgrade.php:217
+#: includes/modules/Mcp/Hub_Permission_Upgrade.php:224
 msgid "Back to xSpeed Hub"
 msgstr ""
 
-#: includes/modules/Mcp/Hub_Permission_Upgrade.php:219
-#: includes/modules/Mcp/Hub_Permission_Upgrade.php:269
-#: assets/admin.js
+#: includes/modules/Mcp/Hub_Permission_Upgrade.php:226
+#: includes/modules/Mcp/Hub_Permission_Upgrade.php:276
+#: assets/admin.js:1
 msgid "xSpeed Hub"
 msgstr ""
 
-#: includes/modules/Mcp/Hub_Permission_Upgrade.php:262
+#: includes/modules/Mcp/Hub_Permission_Upgrade.php:269
 msgid "This upgrade link is not valid. Start it again from xSpeed Hub."
 msgstr ""
 
@@ -3347,7 +3368,7 @@ msgid "No plugin on this site can store an activated key for this item. Update t
 msgstr ""
 
 #: includes/modules/Mcp/McpModule.php:166
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "MCP Server"
 msgstr ""
 
@@ -3367,89 +3388,77 @@ msgstr ""
 msgid "Invalid or expired attach request."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:1766
+#: includes/modules/Mcp/McpModule.php:1770
 msgid "This authorization request is not valid. Start connecting again from your AI client."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:1788
+#: includes/modules/Mcp/McpModule.php:1792
 msgid "You must be an administrator to authorize an AI agent to control this site."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:1795
-msgid "Security check failed. Please try connecting again."
-msgstr ""
-
-#: includes/modules/Mcp/McpModule.php:1925
-#: includes/modules/Mcp/McpModule.php:1944
+#: includes/modules/Mcp/McpModule.php:1930
+#: includes/modules/Mcp/McpModule.php:1949
 msgid "The MCP tool payload is too large."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2021
-msgid "Read-only — inspect cache status and settings."
-msgstr ""
-
-#: includes/modules/Mcp/McpModule.php:2022
-msgid "Read & write — purge caches, toggle caching, and change settings."
-msgstr ""
-
-#: includes/modules/Mcp/McpModule.php:2023
+#: includes/modules/Mcp/McpModule.php:2048
 msgid "An AI agent"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2048
+#: includes/modules/Mcp/McpModule.php:2073
 msgid "Authorize AI access"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2050
+#: includes/modules/Mcp/McpModule.php:2075
 msgid "Connect to xSpeed"
 msgstr ""
 
 #. translators: %s: AI client name.
-#: includes/modules/Mcp/McpModule.php:2052
+#: includes/modules/Mcp/McpModule.php:2077
 #, php-format
 msgid "%s wants to manage the cache on this site."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2053
+#: includes/modules/Mcp/McpModule.php:2078
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:243
 msgid "Site"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2054
+#: includes/modules/Mcp/McpModule.php:2079
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:248
 msgid "Signed in as"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2055
+#: includes/modules/Mcp/McpModule.php:2081
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:249
 msgid "Access"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2060
+#: includes/modules/Mcp/McpModule.php:2087
 #: includes/modules/Mcp/Mcp_Approvals.php:543
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:257
 msgid "Deny"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2061
+#: includes/modules/Mcp/McpModule.php:2088
 #: includes/modules/Mcp/Mcp_Approvals.php:542
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:258
 msgid "Approve"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2074
+#: includes/modules/Mcp/McpModule.php:2101
 msgid "Authorization error"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2077
+#: includes/modules/Mcp/McpModule.php:2104
 msgid "Could not authorize"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2518
+#: includes/modules/Mcp/McpModule.php:2545
 msgid "An AI assistant is connected to this site. This module counts as on whenever a connection token exists, rather than having its own on/off setting."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2519
+#: includes/modules/Mcp/McpModule.php:2546
 msgid "No AI assistant is connected. This module counts as on once you connect one."
 msgstr ""
 
@@ -3533,12 +3542,12 @@ msgid "Could not reach xSpeed Hub. Please try again."
 msgstr ""
 
 #: includes/modules/Mcp/Mcp_Hub.php:1803
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The test could not be started."
 msgstr ""
 
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:150
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect to xSpeed Hub"
 msgstr ""
 
@@ -3578,42 +3587,58 @@ msgstr ""
 msgid "xSpeed Hub lets you and your AI tools manage this site’s cache alongside your other sites."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_OAuth.php:281
+#: includes/modules/Mcp/Mcp_OAuth.php:295
 msgid "Too many client registrations. Try again later."
 msgstr ""
 
 #. translators: %d: maximum number of redirect URIs.
-#: includes/modules/Mcp/Mcp_OAuth.php:297
+#: includes/modules/Mcp/Mcp_OAuth.php:311
 #, php-format
 msgid "At most %d redirect_uris are allowed."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_OAuth.php:309
+#: includes/modules/Mcp/Mcp_OAuth.php:323
 msgid "At least one valid redirect_uri is required."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_OAuth.php:362
+#: includes/modules/Mcp/Mcp_OAuth.php:376
 msgid "Client registration limit reached."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_OAuth.php:381
+#: includes/modules/Mcp/Mcp_OAuth.php:395
 msgid "The client registration could not be stored."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_OAuth.php:420
+#: includes/modules/Mcp/Mcp_OAuth.php:434
 msgid "Unknown client_id."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_OAuth.php:424
+#: includes/modules/Mcp/Mcp_OAuth.php:438
 msgid "redirect_uri does not match a registered value."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_OAuth.php:427
+#: includes/modules/Mcp/Mcp_OAuth.php:441
 msgid "Only response_type=code is supported."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_OAuth.php:431
+#: includes/modules/Mcp/Mcp_OAuth.php:445
 msgid "PKCE with code_challenge_method=S256 is required."
+msgstr ""
+
+#: includes/modules/Mcp/Mcp_OAuth.php:939
+msgid "Read: see cache status, settings and reports."
+msgstr ""
+
+#: includes/modules/Mcp/Mcp_OAuth.php:943
+msgid "Read and change: purge caches, change settings and run xSpeed commands. On this site, destructive commands, such as a database cleanup or switching plugins on or off, currently wait for a person to approve them."
+msgstr ""
+
+#: includes/modules/Mcp/Mcp_OAuth.php:944
+msgid "Read and change: purge caches, change settings and run xSpeed commands, including destructive ones such as a database cleanup or switching plugins on or off. This site currently asks no one to approve them."
+msgstr ""
+
+#: includes/modules/Mcp/Mcp_OAuth.php:947
+msgid "Configure: also change API keys and passwords, the object cache connection (server, login, database, key prefix, encryption and certificate checks), and activate licence keys."
 msgstr ""
 
 #: includes/modules/Mcp/Mcp_Pairing.php:542
@@ -3635,433 +3660,437 @@ msgid "On a multisite network this change needs a network administrator. The cre
 msgstr ""
 
 #. translators: 1: action name, 2: tool name.
-#: includes/modules/Mcp/Mcp_Tools.php:971
+#: includes/modules/Mcp/Mcp_Tools.php:975
 #, php-format
 msgid "This tool does not run \"%1$s\". Use the %2$s tool for it."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:972
+#: includes/modules/Mcp/Mcp_Tools.php:976
 msgid "(no action)"
 msgstr ""
 
 #. translators: %s: comma-separated action names.
-#: includes/modules/Mcp/Mcp_Tools.php:977
+#: includes/modules/Mcp/Mcp_Tools.php:981
 #, php-format
 msgid "Pass an action this tool runs: %s."
 msgstr ""
 
 #. translators: %s: canonical "<command> <action>".
-#: includes/modules/Mcp/Mcp_Tools.php:1552
+#: includes/modules/Mcp/Mcp_Tools.php:1556
 #, php-format
 msgid "\"%s\" cannot be run from an MCP tool call. The site owner can do it from the xSpeed dashboard or from WP-CLI on the server."
 msgstr ""
 
 #. translators: %s: tool name.
-#: includes/modules/Mcp/Mcp_Tools.php:1567
-#: includes/modules/Mcp/Mcp_Tools.php:1605
+#: includes/modules/Mcp/Mcp_Tools.php:1571
+#: includes/modules/Mcp/Mcp_Tools.php:1609
 #, php-format
 msgid "Unknown tool: %s"
 msgstr ""
 
 #. translators: %s: tool name.
-#: includes/modules/Mcp/Mcp_Tools.php:1626
+#: includes/modules/Mcp/Mcp_Tools.php:1630
 #, php-format
 msgid "This MCP connection is read-only; the \"%s\" tool changes state and is not permitted. Reconnect with write access to use it."
 msgstr ""
 
 #. translators: %s: command name.
-#: includes/modules/Mcp/Mcp_Tools.php:1647
+#: includes/modules/Mcp/Mcp_Tools.php:1651
 #, php-format
-msgid "\"%s\" takes a credential, so it needs the \"configure\" scope, which is off by default. Reconnect the MCP client granting the configure scope, or run it from WP-CLI on the server."
+msgid "\"%s\" takes a credential, so it needs the \"configure\" scope, which is off by default. Run it with WP-CLI on the server or from wp-admin. An MCP client gets this scope only if it asks for \"configure\" by name when it connects and an admin approves it."
 msgstr ""
 
 #. translators: %s: comma-separated list of valid purge types.
-#: includes/modules/Mcp/Mcp_Tools.php:2130
+#: includes/modules/Mcp/Mcp_Tools.php:2155
 #, php-format
 msgid "Invalid purge type. Expected one of: %s"
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2139
-#: includes/modules/Mcp/Mcp_Tools.php:4416
+#: includes/modules/Mcp/Mcp_Tools.php:2164
+#: includes/modules/Mcp/Mcp_Tools.php:4470
 msgid "AI assistant"
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2188
+#: includes/modules/Mcp/Mcp_Tools.php:2213
 msgid "The \"enabled\" parameter is required (true or false)."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2244
-#: includes/modules/Mcp/Mcp_Tools.php:2303
+#: includes/modules/Mcp/Mcp_Tools.php:2269
+#: includes/modules/Mcp/Mcp_Tools.php:2328
 msgid "The \"module\" parameter is required."
 msgstr ""
 
 #. translators: %s: module slug.
-#: includes/modules/Mcp/Mcp_Tools.php:2253
-#: includes/modules/Mcp/Mcp_Tools.php:2503
+#: includes/modules/Mcp/Mcp_Tools.php:2278
+#: includes/modules/Mcp/Mcp_Tools.php:2528
 #: includes/modules/Settings/SettingsModule.php:189
 #, php-format
 msgid "Unknown module \"%s\"."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2310
+#: includes/modules/Mcp/Mcp_Tools.php:2335
 msgid "The \"values\" parameter must be an object of setting keys."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2334
+#: includes/modules/Mcp/Mcp_Tools.php:2359
 msgid "Pass either \"module\" and \"values\", or \"patch\", not both."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2342
+#: includes/modules/Mcp/Mcp_Tools.php:2367
 msgid "The \"patch\" parameter must be an object of module slugs, each holding an object of setting keys."
 msgstr ""
 
 #. translators: %s: each refused module with its reason.
-#: includes/modules/Mcp/Mcp_Tools.php:2372
+#: includes/modules/Mcp/Mcp_Tools.php:2397
 #: includes/modules/Settings/SettingsModule.php:150
 #, php-format
 msgid "Nothing was saved. %s"
 msgstr ""
 
 #. translators: %s: module slug.
-#: includes/modules/Mcp/Mcp_Tools.php:2447
+#: includes/modules/Mcp/Mcp_Tools.php:2472
 #, php-format
 msgid "Refused an MCP settings write to the Pro module \"%s\" — no valid license."
 msgstr ""
 
 #. translators: 1: comma-separated field names, 2: module slug.
-#: includes/modules/Mcp/Mcp_Tools.php:2525
+#: includes/modules/Mcp/Mcp_Tools.php:2550
 #, php-format
-msgid "Writing credential or connection fields (%1$s) on \"%2$s\" needs the \"configure\" scope, which is off by default. Reconnect the MCP client granting the configure scope, or set these from the xSpeed dashboard."
+msgid "Writing credential or connection fields (%1$s) on \"%2$s\" needs the \"configure\" scope, which is off by default. Set them in the xSpeed dashboard. WP-CLI on the server can also set connection fields and some credentials. An MCP client gets this scope only if it asks for \"configure\" by name when it connects and an admin approves it."
 msgstr ""
 
 #. translators: %s: module slug.
-#: includes/modules/Mcp/Mcp_Tools.php:2539
+#: includes/modules/Mcp/Mcp_Tools.php:2564
 #, php-format
 msgid "a change to the \"%s\" settings"
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2542
+#: includes/modules/Mcp/Mcp_Tools.php:2567
 msgid "These settings are written into files every site of the network reads."
 msgstr ""
 
 #. translators: 1: comma-separated field names, 2: module slug.
-#: includes/modules/Mcp/Mcp_Tools.php:2550
+#: includes/modules/Mcp/Mcp_Tools.php:2575
 #, php-format
 msgid "Turning on %1$s in \"%2$s\" records the site owner's consent, so it can't be done from an MCP tool call. The owner can turn it on from the xSpeed dashboard. Turning it off is allowed."
 msgstr ""
 
 #. translators: %s: module slug.
-#: includes/modules/Mcp/Mcp_Tools.php:2583
+#: includes/modules/Mcp/Mcp_Tools.php:2608
 #, php-format
 msgid "\"%s\" is a Pro module and this site has no active license, so the write was refused. Nothing was changed."
 msgstr ""
 
 #. translators: 1: setting key, 2: wp-config.php constant name.
-#: includes/modules/Mcp/Mcp_Tools.php:2612
+#: includes/modules/Mcp/Mcp_Tools.php:2637
 #, php-format
 msgid "\"%1$s\" is defined in wp-config.php as %2$s and cannot be changed here"
 msgstr ""
 
 #. translators: 1: setting key, 2: module slug.
-#: includes/modules/Mcp/Mcp_Tools.php:2620
+#: includes/modules/Mcp/Mcp_Tools.php:2645
 #, php-format
 msgid "\"%1$s\" is not a setting of module \"%2$s\""
 msgstr ""
 
 #. translators: %s: comma-separated setting names.
-#: includes/modules/Mcp/Mcp_Tools.php:2632
+#: includes/modules/Mcp/Mcp_Tools.php:2657
 #, php-format
 msgid " — did you mean: %s?"
 msgstr ""
 
 #. translators: %s: setting key.
-#: includes/modules/Mcp/Mcp_Tools.php:2642
+#: includes/modules/Mcp/Mcp_Tools.php:2667
 #, php-format
 msgid "\"%s\" was rejected by the schema (wrong type, or outside the allowed range/options)"
 msgstr ""
 
 #. translators: 1: module slug, 2: reasons.
-#: includes/modules/Mcp/Mcp_Tools.php:2668
+#: includes/modules/Mcp/Mcp_Tools.php:2693
 #, php-format
 msgid "Refused to update %1$s — nothing was written. %2$s"
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2712
+#: includes/modules/Mcp/Mcp_Tools.php:2737
 msgid "The \"command\" parameter is required."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:2759
+#: includes/modules/Mcp/Mcp_Tools.php:2784
 msgid "This preview deletes nothing. No confirm_token was issued because no categories were chosen: call scan_database again with types (for example [\"post_revisions\"]), or set Auto-Cleanup Types in the Database module."
 msgstr ""
 
 #. translators: %s: comma-separated category keys.
-#: includes/modules/Mcp/Mcp_Tools.php:2778
+#: includes/modules/Mcp/Mcp_Tools.php:2803
 #, php-format
 msgid "This preview deletes nothing. The confirm_token lets clean_database delete these categories only: %s. It expires in 5 minutes and stops working if their counts change."
 msgstr ""
 
 #. translators: 1: unknown keys, 2: valid keys.
-#: includes/modules/Mcp/Mcp_Tools.php:2813
+#: includes/modules/Mcp/Mcp_Tools.php:2838
 #, php-format
 msgid "Unknown database cleanup categories: %1$s. Valid categories: %2$s."
 msgstr ""
 
 #. translators: 1: the action, such as "xspeed migrate apply". 2: wp-admin URL. 3: approval id. 4: minutes until it expires.
-#: includes/modules/Mcp/Mcp_Tools.php:3633
+#: includes/modules/Mcp/Mcp_Tools.php:3687
 #, php-format
 msgid "\"%1$s\" can't be undone, so the site owner has to approve it first. Ask them to approve or deny it in wp-admin: %2$s. After they approve, repeat this exact call with approval_id: %3$s. The request expires in %4$d minutes."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:3670
+#: includes/modules/Mcp/Mcp_Tools.php:3724
 msgid "That confirm_token is unknown or has expired (they last 5 minutes). Ask for a fresh one by making the same call without a confirm_token."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:3689
+#: includes/modules/Mcp/Mcp_Tools.php:3743
 msgid "The database changed since that scan, so the preview no longer describes what would be deleted. Run scan_database again and confirm against the new result."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:3690
+#: includes/modules/Mcp/Mcp_Tools.php:3744
 msgid "That confirm_token was issued for a different action, so it does not authorise this one. Repeat this exact call without a confirm_token to get one that does."
 msgstr ""
 
 #. translators: %s: comma-separated category keys.
-#: includes/modules/Mcp/Mcp_Tools.php:3718
+#: includes/modules/Mcp/Mcp_Tools.php:3772
 #, php-format
 msgid "That confirm_token covers these categories only: %s. Pass exactly those as the \"types\" option, or use clean_database."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:3770
-#: includes/modules/Mcp/Mcp_Tools.php:4086
+#: includes/modules/Mcp/Mcp_Tools.php:3824
+#: includes/modules/Mcp/Mcp_Tools.php:4140
 msgid "This permanently deletes content and cannot be undone. Call scan_database first to see exactly what would be removed, then pass the confirm_token it returns."
 msgstr ""
 
 #. translators: %s: the confirm_token to send back.
-#: includes/modules/Mcp/Mcp_Tools.php:3784
+#: includes/modules/Mcp/Mcp_Tools.php:3838
 #, php-format
 msgid "Call run_command again with the same command plus confirm_token: %s"
 msgstr ""
 
 #. translators: 1: tool name, 2: the confirm_token to send back.
-#: includes/modules/Mcp/Mcp_Tools.php:3790
+#: includes/modules/Mcp/Mcp_Tools.php:3844
 #, php-format
 msgid "Call %1$s again with the same arguments plus confirm_token: %2$s"
 msgstr ""
 
 #. translators: 1: tool name, 2: action value, 3: the confirm_token to send back.
-#: includes/modules/Mcp/Mcp_Tools.php:3796
+#: includes/modules/Mcp/Mcp_Tools.php:3850
 #, php-format
 msgid "Call %1$s again with action: %2$s plus confirm_token: %3$s"
 msgstr ""
 
 #. translators: 1: canonical "<command> <action>", 2: how to repeat the call.
-#: includes/modules/Mcp/Mcp_Tools.php:3807
+#: includes/modules/Mcp/Mcp_Tools.php:3861
 #, php-format
 msgid "\"%1$s\" is destructive and cannot be undone, so it needs a second, deliberate call. %2$s — the token is single use and expires in 5 minutes."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:4229
-#: includes/modules/Mcp/Mcp_Tools.php:4269
+#: includes/modules/Mcp/Mcp_Tools.php:4283
+#: includes/modules/Mcp/Mcp_Tools.php:4323
 msgid "The enabled argument is required."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:4233
-#: includes/modules/Mcp/Mcp_Tools.php:4273
+#: includes/modules/Mcp/Mcp_Tools.php:4287
+#: includes/modules/Mcp/Mcp_Tools.php:4327
 msgid "The enabled argument must be true or false."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:4294
+#: includes/modules/Mcp/Mcp_Tools.php:4348
 msgid "The action argument must be \"list\" or \"clear\"."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:4333
+#: includes/modules/Mcp/Mcp_Tools.php:4387
 msgid "External scores are not available on this site."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:4414
+#: includes/modules/Mcp/Mcp_Tools.php:4468
 msgid "The url argument is required."
 msgstr ""
 
-#: includes/modules/Mcp/Mcp_Tools.php:4555
+#: includes/modules/Mcp/Mcp_Tools.php:4609
 msgid "The url argument must be a page on this site, as a full http(s) URL or a path starting with /."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:30
+#: includes/modules/Migration/MigrationModule.php:29
 msgid "Migration"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:32
+#: includes/modules/Migration/MigrationModule.php:31
 msgid "Import settings from WP Rocket, W3 Total Cache, WP Super Cache or LiteSpeed Cache."
 msgstr ""
 
 #. translators: %d: number of detected caching plugins.
-#: includes/modules/Migration/MigrationModule.php:211
+#: includes/modules/Migration/MigrationModule.php:210
 #, php-format
 msgid "Migrate to %1$s — %2$d caching plugin detected"
 msgid_plural "Migrate to %1$s — %2$d caching plugins detected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/modules/Migration/MigrationModule.php:266
+#: includes/modules/Migration/MigrationModule.php:265
 msgid "Speed guarantee"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:311
+#: includes/modules/Migration/MigrationModule.php:310
 msgid "Dismiss this notice"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:332
+#: includes/modules/Migration/MigrationModule.php:331
 msgid "Guaranteed faster load times — or we'll tune it for you, free."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:333
+#: includes/modules/Migration/MigrationModule.php:332
 msgid "Faster load times, without configuring anything by hand."
 msgstr ""
 
 #. translators: %s: brand name, e.g. xSpeed Cache.
-#: includes/modules/Migration/MigrationModule.php:346
+#: includes/modules/Migration/MigrationModule.php:345
 #, php-format
 msgid "%s imports your settings in one click, then handles caching and optimization with AI-powered control."
 msgstr ""
 
 #. translators: 1: detected plugin name, 2: number of settings.
-#: includes/modules/Migration/MigrationModule.php:356
+#: includes/modules/Migration/MigrationModule.php:355
 #, php-format
 msgid "%1$s detected · %2$d setting ready to import"
 msgid_plural "%1$s detected · %2$d settings ready to import"
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/modules/Migration/MigrationModule.php:376
+#: includes/modules/Migration/MigrationModule.php:375
 msgid "Prefer we handle it? Book a call"
 msgstr ""
 
 #. translators: %s: brand name.
-#: includes/modules/Migration/MigrationModule.php:384
+#: includes/modules/Migration/MigrationModule.php:383
 #, php-format
 msgid "Migrate to %s"
 msgstr ""
 
 #. translators: %s: detected plugin name.
-#: includes/modules/Migration/MigrationModule.php:400
+#: includes/modules/Migration/MigrationModule.php:399
 #, php-format
 msgid "Migrating deactivates %s"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:405
+#: includes/modules/Migration/MigrationModule.php:404
 msgid "View migration details"
 msgstr ""
 
 #. translators: %d: number of settings imported.
-#: includes/modules/Migration/MigrationModule.php:423
+#: includes/modules/Migration/MigrationModule.php:422
 #, php-format
 msgid "imports %d setting"
 msgid_plural "imports %d settings"
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/modules/Migration/MigrationModule.php:429
+#: includes/modules/Migration/MigrationModule.php:428
 msgid "Migrate"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:549
+#: includes/modules/Migration/MigrationModule.php:548
 #: includes/modules/Minify/MinifyModule.php:49
 msgid "Minify"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:550
+#: includes/modules/Migration/MigrationModule.php:549
 msgid "Lazy Load"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:551
+#: includes/modules/Migration/MigrationModule.php:550
 #: includes/modules/Preloader/PreloaderModule.php:38
 msgid "Preloader"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:553
+#: includes/modules/Migration/MigrationModule.php:552
 #: includes/modules/ObjectCache/ObjectCacheModule.php:57
 msgid "Object Cache"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:555
+#: includes/modules/Migration/MigrationModule.php:554
 msgid "Bloat Removal"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:580
+#: includes/modules/Migration/MigrationModule.php:579
 msgid "You do not have permission to migrate settings."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:593
+#: includes/modules/Migration/MigrationModule.php:592
 msgid "No source selected."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:633
+#: includes/modules/Migration/MigrationModule.php:632
 msgid "it could not be enabled"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:719
+#: includes/modules/Migration/MigrationModule.php:731
 msgid "Migrating…"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:736
+#: includes/modules/Migration/MigrationModule.php:748
 msgid "Migration failed."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:739
+#: includes/modules/Migration/MigrationModule.php:751
 msgid "the source plugin"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:740
+#: includes/modules/Migration/MigrationModule.php:752
 msgid "Review imported settings"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:752
+#: includes/modules/Migration/MigrationModule.php:764
 msgid "settings were imported, but not all of them."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:754
-#: includes/modules/Migration/MigrationModule.php:764
+#: includes/modules/Migration/MigrationModule.php:766
+#: includes/modules/Migration/MigrationModule.php:776
 msgid "It has been switched off, so the two page caches cannot conflict."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:755
+#: includes/modules/Migration/MigrationModule.php:767
 msgid "It is still active — switch it off when you are ready."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:756
+#: includes/modules/Migration/MigrationModule.php:768
 msgid "Not imported as-is:"
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:763
-#: includes/modules/Migration/MigrationModule.php:771
+#: includes/modules/Migration/MigrationModule.php:775
+#: includes/modules/Migration/MigrationModule.php:783
 msgid "settings are now running in xSpeed."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:772
+#: includes/modules/Migration/MigrationModule.php:784
 msgid "It is still active — running two page caches conflicts, so switch it off when you are ready."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:781
+#: includes/modules/Migration/MigrationModule.php:793
 msgid "Migration could not finish."
 msgstr ""
 
-#: includes/modules/Migration/MigrationModule.php:782
+#: includes/modules/Migration/MigrationModule.php:794
 msgid "Nothing was changed — you can try again."
 msgstr ""
 
+#: includes/modules/Migration/MigrationModule.php:979
+msgid "deactivate_source takes true or false."
+msgstr ""
+
 #. translators: %s: source plugin label.
-#: includes/modules/Migration/MigrationModule.php:1020
+#: includes/modules/Migration/MigrationModule.php:1039
 #, php-format
 msgid "%s is activated across the whole network, so only a network administrator can switch it off. Your settings were imported — ask a network administrator to deactivate it."
 msgstr ""
 
 #. translators: %s: source plugin label.
-#: includes/modules/Migration/MigrationModule.php:1025
+#: includes/modules/Migration/MigrationModule.php:1044
 #, php-format
 msgid "Your account can change settings but not switch plugins off, so %s is still active. Your settings were imported — ask an administrator to deactivate it."
 msgstr ""
 
 #. translators: %s: source plugin label.
-#: includes/modules/Migration/MigrationModule.php:1128
+#: includes/modules/Migration/MigrationModule.php:1147
 #, php-format
 msgid "Enabled once %s was switched off."
 msgstr ""
@@ -4265,7 +4294,7 @@ msgstr ""
 #: includes/modules/ObjectCache/Dashboard_Widget.php:96
 #: includes/modules/ObjectCache/Query_Monitor.php:96
 #: includes/modules/ObjectCache/Query_Monitor.php:110
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Hit ratio"
 msgstr ""
 
@@ -4637,7 +4666,7 @@ msgstr ""
 #: includes/modules/ObjectCache/Qm_Output.php:62
 #: includes/modules/ObjectCache/Site_Health.php:334
 #: includes/modules/ResourceHints/Lcp_Choice.php:355
-#: public/editor-lcp.js:103
+#: assets/editor-lcp.js:103
 msgid "None"
 msgstr ""
 
@@ -4955,7 +4984,7 @@ msgid "Drop-in current"
 msgstr ""
 
 #: includes/modules/ObjectCache/Site_Health.php:340
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connected"
 msgstr ""
 
@@ -5000,7 +5029,7 @@ msgid "Sampling"
 msgstr ""
 
 #: includes/modules/ObjectCache/Site_Health.php:349
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Off"
 msgstr ""
 
@@ -5400,39 +5429,39 @@ msgstr ""
 msgid "How many pages are cached on each run. A higher number finishes sooner but puts more load on your server."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:114
+#: includes/modules/Preloader/PreloaderModule.php:115
 msgid "Sitemap URL (optional)"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:115
+#: includes/modules/Preloader/PreloaderModule.php:116
 msgid "Use a different sitemap than the WordPress one (/wp-sitemap.xml). Leave blank for the default."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:121
+#: includes/modules/Preloader/PreloaderModule.php:122
 msgid "Warm new content immediately"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:122
+#: includes/modules/Preloader/PreloaderModule.php:123
 msgid "Cache a post or page as soon as you publish it, so the first visitor gets the fast cached page."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:128
+#: includes/modules/Preloader/PreloaderModule.php:129
 msgid "Re-warm after comments"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:129
+#: includes/modules/Preloader/PreloaderModule.php:130
 msgid "A new comment clears the page from the cache. This caches the page again right away."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:136
+#: includes/modules/Preloader/PreloaderModule.php:137
 msgid "Skip these post types"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:137
+#: includes/modules/Preloader/PreloaderModule.php:138
 msgid "Leave these post types out of the crawl, for example members-only lessons that a logged-out visitor only sees as a login prompt. Works with the WordPress, Yoast SEO, Rank Math, SEOPress and All in One SEO sitemaps; a sitemap named another way is crawled in full."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:367
+#: includes/modules/Preloader/PreloaderModule.php:368
 msgid "Enable the preloader before starting a crawl."
 msgstr ""
 
@@ -5457,27 +5486,27 @@ msgid "xSpeed · Main (LCP) image"
 msgstr ""
 
 #: includes/modules/ResourceHints/Lcp_Choice.php:352
-#: public/editor-lcp.js:100
+#: assets/editor-lcp.js:100
 msgid "Auto (recommended)"
 msgstr ""
 
 #: includes/modules/ResourceHints/Lcp_Choice.php:353
-#: public/editor-lcp.js:101
+#: assets/editor-lcp.js:101
 msgid "Featured image"
 msgstr ""
 
 #: includes/modules/ResourceHints/Lcp_Choice.php:354
-#: public/editor-lcp.js:102
+#: assets/editor-lcp.js:102
 msgid "Choose an image…"
 msgstr ""
 
 #: includes/modules/ResourceHints/Lcp_Choice.php:359
-#: public/editor-lcp.js:97
+#: assets/editor-lcp.js:97
 msgid "Main image to load first"
 msgstr ""
 
 #: includes/modules/ResourceHints/Lcp_Choice.php:369
-#: public/editor-lcp.js:123
+#: assets/editor-lcp.js:123
 msgid "Image on this page"
 msgstr ""
 
@@ -5486,7 +5515,7 @@ msgid "Use the URL below"
 msgstr ""
 
 #: includes/modules/ResourceHints/Lcp_Choice.php:379
-#: public/editor-lcp.js:145
+#: assets/editor-lcp.js:145
 msgid "Or an image URL"
 msgstr ""
 
@@ -5670,7 +5699,7 @@ msgid "These are not settings of this module: %s."
 msgstr ""
 
 #. translators: %s: module slug.
-#: includes/modules/Settings/SettingsModule.php:569
+#: includes/modules/Settings/SettingsModule.php:574
 #, php-format
 msgid "Refused a CLI settings write to the Pro module \"%s\" — no valid license."
 msgstr ""
@@ -5749,14 +5778,14 @@ msgid "A file larger than this is left on its host."
 msgstr ""
 
 #. translators: %d: number of third-party files that could not be copied or refreshed.
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:246
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:252
 #, php-format
 msgid "%d third-party file could not be copied or refreshed"
 msgid_plural "%d third-party files could not be copied or refreshed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:249
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:255
 msgid "Pages keep loading these files from their original host, or from the last good copy. Run \"wp xspeed third-party-assets status\" for the reason on each."
 msgstr ""
 
@@ -5824,86 +5853,96 @@ msgstr ""
 msgid "Some of its files are missing, so it stopped rather than take the site down with it. No new pages are being cached, but pages already in the cache are still being served and nothing clears them while the plugin is in this state. Re-install or re-upload the plugin to restore it, then purge the cache."
 msgstr ""
 
-#: public/editor-lcp.js:125
+#: assets/editor-lcp.js:125
 msgid "Pick an image"
 msgstr ""
 
-#: public/editor-lcp.js:146
+#: assets/editor-lcp.js:146
 msgid "For a hero set as a CSS background."
 msgstr ""
 
-#: public/editor-lcp.js:165
+#: assets/editor-lcp.js:165
 msgid "The image picked here is fetched first and gets high priority. None turns off the main-image preload on this page."
 msgstr ""
 
-#: public/editor-lcp.js:171
+#: assets/editor-lcp.js:171
 msgid "Main (LCP) image"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:178
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "“clear the cache on my store,” “warm up the homepage,” “how fast is my blog?”"
 msgstr ""
 
 #. Source: src/components/CfeOfferCard.tsx:53
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "/domain/mo"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:96
 #. Source: src/components/score/SpeedTestCard.tsx:135
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "%1$d of %2$d left"
 msgstr ""
 
+#. Source: src/components/migration/MigrationPanel.tsx:179
+#: assets/admin.js:1
+msgid "%d module was not imported:"
+msgstr ""
+
+#. Source: src/components/migration/MigrationPanel.tsx:179
+#: assets/admin.js:1
+msgid "%d modules were not imported:"
+msgstr ""
+
 #. Source: src/components/dropinNotice.ts:34
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "%s currently owns the page-cache file. xSpeed will replace it and serve the cached pages itself."
 msgstr ""
 
-#. Source: src/components/database/DatabaseCleanerPanel.tsx:185
-#: assets/admin.js
+#. Source: src/components/database/DatabaseCleanerPanel.tsx:186
+#: assets/admin.js:1
 msgid "%s left — Clean again to continue."
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:49
 #. Source: src/components/purgeOutcome.ts:79
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "%s: %s"
 msgstr ""
 
 #. Source: src/components/health/HealthCard.tsx:172
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "24-hour cache request volume"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:76
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "30 days"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:75
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "7 days"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:202
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "A full graded report: Core Web Vitals, caching, assets and platform."
 msgstr ""
 
 #. Source: src/components/SecretField.tsx:103
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "A key is saved. Type to replace it; use ✕ to remove it."
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:252
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Absorbed"
 msgstr ""
 
 #. Source: src/components/CommandPalette.tsx:241
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Action"
 msgstr ""
 
@@ -5911,387 +5950,387 @@ msgstr ""
 #. Source: src/components/Sidebar.tsx:574
 #. Source: src/upsell/LockedPanel.tsx:76
 #. Source: src/upsell/ProOverview.tsx:73
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Activate License"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:193
 #. Source: src/upsell/LockedSection.tsx:88
 #. Source: src/upsell/ProDemo.tsx:92
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Activate your license"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:129
 #. Source: src/upsell/LockedPanel.tsx:240
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Activating your license unlocks this module + every other locked row in the sidebar. Your current settings stay unchanged."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:257
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Add site form"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:192
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Address not recorded"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:660
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "After"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:163
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Age"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:202
 #. Source: src/components/score/ScorePanel.tsx:203
 #. Source: src/components/score/ScorePanel.tsx:204
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "ago"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:237
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "AI connection active"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:95
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Already bought both? Enter your license keys"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:229
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Already empty"
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:91
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Also cleared: %s."
 msgstr ""
 
 #. Source: src/components/overview/Recommendations.tsx:192
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Also worth a look"
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:231
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "An edge cache (Cloudflare) is in front, so this hit ratio is origin-layer only — hits served at the edge never reach the origin and aren’t counted here."
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:216
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Analyzing site…"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:180
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "and it happens."
 msgstr ""
 
 #. Source: src/components/dropinNotice.ts:43
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Another page-cache file is already in wp-content. xSpeed will replace it with its own to serve cached pages."
 msgstr ""
 
 #. Source: src/components/overview/HeroStatus.tsx:44
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Another plugin owns the page cache on this site, so xSpeed is serving nothing."
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:245
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Apache serves most cached pages straight from disk, without PHP, and its access log records the page address rather than the cached file, so those hits cannot be counted. This ratio covers PHP-served pages only, and a low number does not mean the cache is failing."
 msgstr ""
 
 #. Source: src/components/cache/NextBestAction.tsx:122
 #. Source: src/components/overview/Recommendations.tsx:102
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Applied"
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:211
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Applied 3 optimizations"
 msgstr ""
 
 #. Source: src/components/FieldSuggestionStrip.tsx:125
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Apply"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:89
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Assets"
 msgstr ""
 
 #. Source: src/upsell/ProAudit.tsx:46
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Audit failed"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:325
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Automatic cleanup has not run yet — first sweep in %s."
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:317
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Automatic cleanup ran %1$s ago — %2$d file(s) removed, %3$d in total."
 msgstr ""
 
 #. Source: src/components/overview/MetricGrid.tsx:57
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Avg saved"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:659
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Before"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:36
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Benchmark failed"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:263
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Benchmark trend"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:139
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Benchmark: cached vs uncached (ms)"
 msgstr ""
 
 #. Source: src/components/overview/Recommendations.tsx:241
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Book"
 msgstr ""
 
 #. Source: src/components/overview/Recommendations.tsx:232
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Book a free setup review with our team."
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:256
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "bot, 404 and cache-warming requests in 24h — excluded from the hit ratio."
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:89
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Breadcrumb"
 msgstr ""
 
 #. Source: src/components/overview/FeatureMap.tsx:114
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Browse all"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:82
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache"
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:118
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache cleared: %d file (%s)."
 msgid_plural "Cache cleared: %d files (%s)."
 msgstr[0] ""
 msgstr[1] ""
 
 #. Source: src/components/purgeOutcome.ts:125
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache cleared: %d file."
 msgid_plural "Cache cleared: %d files."
 msgstr[0] ""
 msgstr[1] ""
 
 #. Source: src/components/purgeOutcome.ts:114
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache cleared."
 msgstr ""
 
-#. Source: src/App.tsx:392
-#: assets/admin.js
+#. Source: src/App.tsx:438
+#: assets/admin.js:1
 msgid "Cache could not be enabled."
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:28
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache coverage"
 msgstr ""
 
-#. Source: src/App.tsx:404
-#: assets/admin.js
+#. Source: src/App.tsx:450
+#: assets/admin.js:1
 msgid "Cache disabled"
 msgstr ""
 
-#. Source: src/App.tsx:404
-#: assets/admin.js
+#. Source: src/App.tsx:450
+#: assets/admin.js:1
 msgid "Cache enabled"
 msgstr ""
 
-#. Source: src/App.tsx:398
-#: assets/admin.js
+#. Source: src/App.tsx:444
+#: assets/admin.js:1
 msgid "Cache enabled, but nothing will be cached until WP_CACHE is added to wp-config.php — copy the line from Health."
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:49
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache impact benchmark"
 msgstr ""
 
 #. Source: src/components/overview/HeroStatus.tsx:77
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache inactive"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:99
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache is"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:112
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache is disabled — both runs hit the same uncached path. Enable Cache to see a real difference."
 msgstr ""
 
 #. Source: src/components/overview/HeroStatus.tsx:77
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache on, but not serving"
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:228
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache optimized"
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:87
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache partly cleared."
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:61
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache purged"
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:30
 #. Source: src/components/overview/MetricGrid.tsx:56
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache size"
 msgstr ""
 
 #. Source: src/components/overview/HeroStatus.tsx:49
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache status"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:67
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cache, compression & more"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:275
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "cached"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:140
 #. Source: src/components/health/HealthHero.tsx:29
 #. Source: src/components/overview/MetricGrid.tsx:55
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cached pages"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:90
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "cached pages in 24h — saving your visitors"
 msgstr ""
 
 #. Source: src/components/CacheSwitch.tsx:182
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Caching"
 msgstr ""
 
 #. Source: src/components/CacheSwitch.tsx:176
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Caching — loading"
 msgstr ""
 
 #. Source: src/components/CacheSwitch.tsx:263
 #. Source: src/components/cache/CacheHero.tsx:177
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cancel"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:100
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "CDN, your own Cloudflare zone and Cloudflare Enterprise."
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:661
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Change"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:190
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Change across the runs shown"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:20
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Check your site's speed with xSpeed Scan"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:240
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Checking your AI connection…"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:207
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Checking your score"
 msgstr ""
 
-#. Source: src/components/database/DatabaseCleanerPanel.tsx:354
-#: assets/admin.js
+#. Source: src/components/database/DatabaseCleanerPanel.tsx:355
+#: assets/admin.js:1
 msgid "Cleaning"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:652
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Clear"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:227
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cleared"
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:96
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cleared: %s."
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:126
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Click \"Run benchmark\" to compare load times."
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:304
 #. Source: src/components/Sidebar.tsx:353
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Close navigation"
 msgstr ""
 
@@ -6300,867 +6339,907 @@ msgstr ""
 #. Source: src/components/CfeOfferCard.tsx:211
 #. Source: src/components/CfeOfferCard.tsx:222
 #. Source: src/components/CfeOfferCard.tsx:99
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cloudflare Enterprise"
 msgstr ""
 
 #. Source: src/components/CfeOfferCard.tsx:196
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Cloudflare Enterprise add-on"
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:371
 #. Source: src/components/Sidebar.tsx:376
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Collapse sidebar"
 msgstr ""
 
 #. Source: src/components/CommandPalette.tsx:177
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Command palette"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:724
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Compare"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:214
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Compare plans"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:754
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Compare this run"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:52
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Compare your homepage with and without cache."
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:229
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Compression enabled"
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:153
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:125
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect an AI agent to this site, and control what AI features may use."
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:161
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect an AI client"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:147
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect Hub"
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:115
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect this site to xSpeed Hub to run GTmetrix tests from here."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:148
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect this site to your free xSpeed Hub — then manage caching here and on every other site straight from ChatGPT, Claude, or any AI assistant. Free, forever."
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:182
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect to control caching remotely, drive it from AI agents, and manage all your sites in one place."
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:189
 #. Source: src/components/overview/HubCard.tsx:196
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect to Hub"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:325
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect with MCP"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:23
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect xSpeed Hub"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:291
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect your AI agent through MCP — then just ask it to analyze and optimize your site."
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:24
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connect your AI assistant"
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:106
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connected — starting your test…"
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:169
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connected as"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:69
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connected as %s. Your caching is ready to manage from anywhere."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:66
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connected to xSpeed Hub"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:238
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Connected to xSpeed Hub — this report stays unlisted, not published under your domain."
 msgstr ""
 
 #. Source: src/components/RewriteAlert.tsx:103
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Containerized nginx detected — paste into your container config"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:286
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Control and optimize your site with AI"
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:169
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Control caching remotely and from AI agents."
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:170
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Control caching remotely, drive it from AI agents, and manage your sites in one place."
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:237
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Control xSpeed with AI"
 msgstr ""
 
 #. Source: src/components/RecordCard.tsx:129
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Copied"
 msgstr ""
 
 #. Source: src/components/RecordCard.tsx:96
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Copy"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:85
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Core Web Vitals"
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:230
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Core Web Vitals checked"
 msgstr ""
 
 #. Source: src/components/overview/Recommendations.tsx:104
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Could not apply that fix"
 msgstr ""
 
 #. Source: src/components/cache/NextBestAction.tsx:68
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Could not apply the fix."
 msgstr ""
 
+#. Source: src/components/migration/MigrationPanel.tsx:161
+#: assets/admin.js:1
+msgid "could not be applied"
+msgstr ""
+
 #. Source: src/components/score/ScorePanel.tsx:283
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Could not check the test status."
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:114
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Database cleanup, migration and logs."
 msgstr ""
 
 #. Source: src/components/DefinedInConfig.tsx:71
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Defined in wp-config.php as"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:197
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "desktop"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:93
 #. Source: src/components/score/ScanCard.tsx:311
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Desktop"
 msgstr ""
 
 #. Source: src/components/settings/HubCard.tsx:388
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Disconnect"
 msgstr ""
 
 #. Source: src/components/settings/HubCard.tsx:368
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Disconnect this site from xSpeed Hub?"
 msgstr ""
 
 #. Source: src/components/settings/HubCard.tsx:175
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Disconnect was refused. Check what stops working, then confirm again."
 msgstr ""
 
 #. Source: src/components/MobileSeparateAlert.tsx:72
 #. Source: src/components/RewriteAlert.tsx:117
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Dismiss banner"
 msgstr ""
 
 #. Source: src/components/CfeOfferCard.tsx:104
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Dismiss the Cloudflare Enterprise offer"
 msgstr ""
 
 #. Source: src/components/overview/OverviewFooter.tsx:25
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Documentation"
 msgstr ""
 
 #. Source: src/components/Stepper.tsx:53
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "done"
 msgstr ""
 
 #. Source: src/upsell/PurchasePath.tsx:96
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Done"
 msgstr ""
 
 #. Source: src/components/cache/NextBestAction.tsx:85
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Every deterministic check passes — your configuration looks healthy."
 msgstr ""
 
 #. Source: src/upsell/ProOverview.tsx:51
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Every feature below is unlocked and available from its own page. This screen stays as a reference for what Pro adds — manage your license from the License page."
 msgstr ""
 
 #. Source: src/components/CacheSwitch.tsx:234
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Every page will be served uncached until you turn it back on."
 msgstr ""
 
 #. Source: src/upsell/ProOverview.tsx:47
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Everything in Free, plus the heavy lifting."
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:221
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Example session"
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:371
 #. Source: src/components/Sidebar.tsx:376
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Expand sidebar"
 msgstr ""
 
 #. Source: src/components/mcp/McpActivity.tsx:181
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "failed"
 msgstr ""
 
-#. Source: src/App.tsx:408
-#: assets/admin.js
+#. Source: src/App.tsx:454
+#: assets/admin.js:1
 msgid "Failed to disable cache"
 msgstr ""
 
-#. Source: src/App.tsx:408
-#: assets/admin.js
+#. Source: src/App.tsx:454
+#: assets/admin.js:1
 msgid "Failed to enable cache"
 msgstr ""
 
-#. Source: src/App.tsx:344
-#: assets/admin.js
+#. Source: src/App.tsx:390
+#: assets/admin.js:1
 msgid "Failed to load"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:99
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "faster"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:96
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "faster per page"
 msgstr ""
 
 #. Source: src/components/overview/FeatureMap.tsx:114
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "features"
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:160
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Finish in the tab that opened, then come back here."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:222
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Free forever"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:466
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Free tests included with your plan"
 msgstr ""
 
 #. Source: src/components/DefinedInConfig.tsx:50
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "from wp-config.php"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:388
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Full report"
 msgstr ""
 
 #. Source: src/components/CfeOfferCard.tsx:71
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Get it"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:194
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Get more over time"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:83
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Get Pro"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:121
 #. Source: src/onboarding/steps/Connect.tsx:158
 #. Source: src/onboarding/steps/Connect.tsx:82
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Go to Dashboard"
 msgstr ""
 
 #. Source: src/onboarding/OnboardingApp.tsx:160
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Go to the dashboard"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:290
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "good"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:291
 #. Source: src/components/score/ScanCard.tsx:332
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Grade"
 msgstr ""
 
 #. Source: src/components/score/SpeedTestCard.tsx:122
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "GTmetrix test"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:105
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Health & insights"
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:35
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Health summary"
 msgstr ""
 
 #. Source: src/components/overview/OverviewFooter.tsx:21
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Help and resources"
 msgstr ""
 
 #. Source: src/components/overview/OverviewFooter.tsx:39
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Help and support"
 msgstr ""
 
 #. Source: src/upsell/ProAudit.tsx:82
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Hide"
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:217
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Hit Ratio · 24h"
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:217
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Hit Ratio · 24h · origin"
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:42
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Hit ratio (PHP-served only)"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:83
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Hit ratio and benchmark history, with your settings changes marked."
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:227
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Hit ratio trend"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:107
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "hits"
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:31
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "hits + misses"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:128
 #. Source: src/components/overview/WalkthroughVideo.tsx:41
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "How to Speed Up Your Site with AI"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:30
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "hrs"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:147
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Hub connected"
 msgstr ""
 
 #. Source: src/components/settings/HubCard.tsx:385
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "I understand what stops working when this site disconnects."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:156
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "I'll connect later"
 msgstr ""
 
+#. Source: src/components/migration/MigrationPanel.tsx:171
+#: assets/admin.js:1
+msgid "Imported — applied settings to %d module."
+msgstr ""
+
+#. Source: src/components/migration/MigrationPanel.tsx:171
+#: assets/admin.js:1
+msgid "Imported — applied settings to %d modules."
+msgstr ""
+
 #. Source: src/components/overview/AiControlCard.tsx:63
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Improve performance"
 msgstr ""
 
 #. Source: src/components/OverrideConfirm.tsx:33
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "in wp-config.php — usually written by your host. If you manage it here, later changes your host makes to it will be ignored."
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:21
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Install and activate the free version"
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:118
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "It takes a few seconds."
 msgstr ""
 
 #. Source: src/components/migration/MigrationPanel.tsx:69
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Its advanced-cache.php was saved as %s."
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:220
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "jump to the hit-ratio trend"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:71
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Just ask"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:201
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "just now"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:176
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Just say what you want"
 msgstr ""
 
 #. Source: src/components/overview/MetricGrid.tsx:61
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Key metrics"
 msgstr ""
 
 #. Source: src/components/overview/MetricGrid.tsx:53
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "last 24 hours"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:74
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "last 24h"
 msgstr ""
 
 #. Source: src/components/overview/HeroStatus.tsx:87
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Last purged"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:192
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Last report unreadable"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:241
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Latest"
 msgstr ""
 
 #. Source: src/upsell/ProTeaser.tsx:65
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Learn more about Pro"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:25
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Let AI fix the slow stuff"
 msgstr ""
 
 #. Source: src/upsell/LockedSection.tsx:70
 #. Source: src/upsell/ProDemo.tsx:60
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "License"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:75
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "License not active"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:133
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "License, branding, multisite and support."
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:217
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Lighthouse performance, from your latest xSpeed Scan."
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:314
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Lighthouse performance, out of 100"
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:238
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "LiteSpeed Static Fast Path is on: cache hits are served by the web server with no PHP, carry no X-XSpeed-Cache header, and are not counted here — so a low ratio reflects the trade you chose, not a broken cache."
 msgstr ""
 
 #. Source: src/components/GroupLanding.tsx:44
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Locked"
 msgstr ""
 
-#. Source: src/App.tsx:533
+#. Source: src/App.tsx:578
 #. Source: src/components/GroupLanding.tsx:91
 #. Source: src/components/LogsView.tsx:35
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Logs"
 msgstr ""
 
 #. Source: src/components/OverrideConfirm.tsx:41
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Manage here"
 msgstr ""
 
 #. Source: src/upsell/ProOverview.tsx:65
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Manage license"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:249
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Manage MCP"
 msgstr ""
 
 #. Source: src/components/DefinedInConfig.tsx:81
 #. Source: src/components/DefinedInConfig.tsx:82
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Manage this setting here instead"
 msgstr ""
 
 #. Source: src/components/OverrideConfirm.tsx:28
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Manage this setting here?"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:96
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Manage this site from the central xSpeed Hub dashboard"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:72
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Manage xSpeed through conversation"
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:524
 #. Source: src/components/Sidebar.tsx:531
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Manage your license"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:242
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "MCP is connected and ready — your AI agent can purge, tune and benchmark this site."
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:223
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Measured on your home page by an external audit."
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:658
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Metric"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:29
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "min"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:93
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Minify, compress, lazy-load, fonts and hints."
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:197
 #. Source: src/components/score/ScanCard.tsx:324
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "mobile"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:94
 #. Source: src/components/score/ScanCard.tsx:311
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Mobile"
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:437
 #. Source: src/components/Sidebar.tsx:473
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "module on"
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:438
 #. Source: src/components/Sidebar.tsx:474
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "modules on"
 msgstr ""
 
 #. Source: src/components/cache/NextBestAction.tsx:101
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "more after this"
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:204
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "More options"
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:322
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Navigation"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:104
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Negligible difference — page is cheap to render or cache is cold."
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:98
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Network"
 msgstr ""
 
 #. Source: src/components/overview/HeroStatus.tsx:87
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "never"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:193
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Never scanned"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:196
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "new Hub features arrive automatically, free."
 msgstr ""
 
 #. Source: src/components/cache/NextBestAction.tsx:98
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Next best action"
 msgstr ""
 
 #. Source: src/components/RewriteAlert.tsx:99
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "nginx detected — configure for max cache speed"
 msgstr ""
 
 #. Source: src/components/LogsView.tsx:45
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No activity recorded yet."
 msgstr ""
 
+#. Source: src/components/SaveIndicator.tsx:120
+#: assets/admin.js:1
+msgid "No answer came back — your change may not have been saved"
+msgstr ""
+
+#. Source: src/App.tsx:338
+#: assets/admin.js:1
+msgid "No answer came back for your last change to %s, so it may not have been saved. Reload the page to check."
+msgstr ""
+
+#. Source: src/App.tsx:341
+#: assets/admin.js:1
+msgid "No answer came back for your last settings change, so it may not have been saved. Reload the page to check."
+msgstr ""
+
+#. Source: src/components/saveFailure.ts:15
+#: assets/admin.js:1
+msgid "No answer came back, so this change may not have been saved. Reload the page to check."
+msgstr ""
+
 #. Source: src/components/score/ScorePanel.tsx:449
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No audit run yet."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:222
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No card, no catch"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:193
 #. Source: src/components/score/ScorePanel.tsx:696
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "no change"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:193
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No completed scan"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:85
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No license key"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:188
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "no logging into each dashboard separately."
 msgstr ""
 
 #. Source: src/components/CommandPalette.tsx:208
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No matches"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:237
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No performance score measured yet"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:338
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No purges recorded yet."
 msgstr ""
 
 #. Source: src/components/cache/NextBestAction.tsx:82
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No recommendations right now"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:245
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No redirect? Connect with a token instead."
 msgstr ""
 
 #. Source: src/components/ScoreRing.tsx:60
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No score measured yet"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:208
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No score yet"
 msgstr ""
 
 #. Source: src/components/score/SpeedTestCard.tsx:126
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "No tests left this month."
 msgstr ""
 
 #. Source: src/components/GroupLanding.tsx:38
 #. Source: src/components/ModuleHeader.tsx:51
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Not in use"
 msgstr ""
 
-#. Source: src/components/ModulePanel.tsx:126
-#: assets/admin.js
+#. Source: src/components/ModulePanel.tsx:127
+#: assets/admin.js:1
 msgid "Not in use on this site"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:82
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Not installed"
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:143
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Not now"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:144
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Nothing cached yet. Visit a page as a logged-out visitor to warm the cache."
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:495
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Nothing is sent anywhere until you press this."
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:247
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Nothing on disk yet."
 msgstr ""
 
+#. Source: src/components/migration/MigrationPanel.tsx:167
+#: assets/admin.js:1
+msgid "Nothing was imported. No settings were applied."
+msgstr ""
+
 #. Source: src/components/overview/ScoreCard.tsx:284
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "now"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:90
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Now unlocked"
 msgstr ""
 
@@ -7170,146 +7249,146 @@ msgstr ""
 #. Source: src/components/Sidebar.tsx:473
 #. Source: src/components/Sidebar.tsx:474
 #. Source: src/components/cache/StatDrilldown.tsx:211
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "of"
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:28
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "of cache features on"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:94
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "of combined wait time"
 msgstr ""
 
 #. Source: src/components/GroupLanding.tsx:50
 #. Source: src/components/ModuleHeader.tsx:63
 #. Source: src/components/overview/FeatureMap.tsx:55
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "On"
 msgstr ""
 
 #. Source: src/components/OverrideConfirm.tsx:36
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "On a managed host (xCloud, Cloudways and similar), changing it in their control panel is usually the better route. You can revert at any time."
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:30
 #. Source: src/components/overview/MetricGrid.tsx:56
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "on disk"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:259
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "on your xSpeed Hub account."
 msgstr ""
 
 #. Source: src/onboarding/OnboardingApp.tsx:151
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Onboarding data unavailable"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:94
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "One AI connection controls the cache on every site you connect"
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:174
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Open Hub dashboard"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:249
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Open MCP"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:96
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Open navigation"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:785
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Open the full report"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:91
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Optimization"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:66
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Optimize automatically"
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:197
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Optimize my site for better PageSpeed."
 msgstr ""
 
 #. Source: src/components/ScoreRing.tsx:61
 #. Source: src/components/overview/ScoreCard.tsx:238
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "out of 100"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:222
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Over a month old — may not reflect the site now."
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:161
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Page"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:84
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Page, object and browser caching, plus preload."
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:278
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pages without one are compressed by the server when requested."
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:286
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "PageSpeed"
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:63
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "PageSpeed & Core Web Vitals"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:344
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Partial scan — some checks could not run, so the score covers less than the full rubric."
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:231
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Partly cleared"
 msgstr ""
 
-#. Source: src/components/migration/MigrationPanel.tsx:884
-#: assets/admin.js
+#. Source: src/components/migration/MigrationPanel.tsx:927
+#: assets/admin.js:1
 msgid "Paste an xSpeed profile JSON here, or choose a .json file below."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:250
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Paste this site’s URL + token into the"
 msgstr ""
 
 #. Source: src/components/overview/MetricGrid.tsx:57
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "per page load"
 msgstr ""
 
@@ -7317,799 +7396,804 @@ msgstr ""
 #. Source: src/components/overview/ScoreCard.tsx:238
 #. Source: src/components/overview/ScoreCard.tsx:267
 #. Source: src/components/score/ScorePanel.tsx:442
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Performance score"
 msgstr ""
 
 #. Source: src/components/score/SpeedTestCard.tsx:127
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Performance score and Core Web Vitals for your home page."
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:448
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Performance score and Core Web Vitals."
 msgstr ""
 
 #. Source: src/components/overview/MetricGrid.tsx:52
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "PHP-served only — static hits are not counted"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:713
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pick one more run to compare."
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:714
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pick two runs to compare them."
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:91
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Platform"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:51
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Play the xSpeed Cache walkthrough, 5 minutes 14 seconds"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:277
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Precompressed copies on disk:"
 msgstr ""
 
 #. Source: src/components/CommandPalette.tsx:60
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Preload"
 msgstr ""
 
-#. Source: src/App.tsx:487
-#: assets/admin.js
+#. Source: src/App.tsx:533
+#: assets/admin.js:1
 msgid "Preload could not start"
 msgstr ""
 
-#. Source: src/App.tsx:486
-#: assets/admin.js
+#. Source: src/App.tsx:532
+#: assets/admin.js:1
 msgid "Preload could not start: %s"
 msgstr ""
 
-#. Source: src/App.tsx:474
-#: assets/admin.js
+#. Source: src/App.tsx:520
+#: assets/admin.js:1
 msgid "Preload found no pages to warm"
 msgstr ""
 
-#. Source: src/App.tsx:473
-#: assets/admin.js
+#. Source: src/App.tsx:519
+#: assets/admin.js:1
 msgid "Preload found no pages to warm: %s"
 msgstr ""
 
-#. Source: src/App.tsx:463
-#: assets/admin.js
+#. Source: src/App.tsx:509
+#: assets/admin.js:1
 msgid "Preloading %d page"
 msgid_plural "Preloading %d pages"
 msgstr[0] ""
 msgstr[1] ""
 
 #. Source: src/upsell/ProDemo.tsx:118
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Preview"
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:387
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Primary"
 msgstr ""
 
 #. Source: src/components/ModuleHeader.tsx:57
 #. Source: src/components/Tabs.tsx:97
-#. Source: src/components/migration/MigrationPanel.tsx:732
+#. Source: src/components/migration/MigrationPanel.tsx:775
 #. Source: src/components/overview/FeatureMap.tsx:47
 #. Source: src/upsell/LockedSection.tsx:70
 #. Source: src/upsell/ProAudit.tsx:66
 #. Source: src/upsell/ProDemo.tsx:60
 #. Source: src/upsell/ProTeaser.tsx:45
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pro"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:171
 #. Source: src/upsell/ProOverview.tsx:40
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pro — license needed"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:171
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pro feature"
 msgstr ""
 
 #. Source: src/upsell/ProOverview.tsx:46
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pro is licensed on this site."
 msgstr ""
 
 #. Source: src/upsell/ProOverview.tsx:54
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pro layers deeper optimization, real-user insight, and automation on top of the cache you already run. Nothing you have set up changes."
 msgstr ""
 
 #. Source: src/components/Sidebar.tsx:524
 #. Source: src/components/Sidebar.tsx:540
 #. Source: src/upsell/ProOverview.tsx:38
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pro Licensed"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:130
 #. Source: src/upsell/LockedPanel.tsx:241
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Pro unlocks this module + every other locked row in the sidebar. Your current Free settings stay unchanged."
 msgstr ""
 
-#. Source: src/components/migration/MigrationPanel.tsx:886
-#: assets/admin.js
+#. Source: src/components/migration/MigrationPanel.tsx:929
+#: assets/admin.js:1
 msgid "Profile JSON to import"
 msgstr ""
 
 #. Source: src/components/Stepper.tsx:19
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Progress"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:727
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Provider"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:112
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "pts"
 msgstr ""
 
 #. Source: src/components/CommandPalette.tsx:59
 #. Source: src/components/TopBar.tsx:234
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Purge all"
 msgstr ""
 
-#. Source: src/App.tsx:431
+#. Source: src/App.tsx:477
 #. Source: src/components/TopBar.tsx:233
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Purge failed"
 msgstr ""
 
-#. Source: src/App.tsx:431
-#: assets/admin.js
+#. Source: src/App.tsx:477
+#: assets/admin.js:1
 msgid "Purge failed: %s"
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:88
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Purge failed."
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:331
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Purge history"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:264
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Purge options"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:95
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Purge, benchmark, preload and tune settings by asking your AI"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:359
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "ranked by points recovered"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:67
 #. Source: src/upsell/ProAudit.tsx:92
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Re-run"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:106
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Read the setup guide"
 msgstr ""
 
 #. Source: src/components/mcp/McpActivity.tsx:194
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "read-only call"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:214
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Reading your latest result."
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:84
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Real visitor impact"
 msgstr ""
 
 #. Source: src/components/overview/ActivityStrip.tsx:49
 #. Source: src/components/overview/ActivityStrip.tsx:51
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Recent activity"
 msgstr ""
 
 #. Source: src/components/LogsView.tsx:36
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Recent cache and settings activity on this site."
 msgstr ""
 
 #. Source: src/components/GroupLanding.tsx:91
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Recent cache and settings activity."
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:153
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Recent changes"
 msgstr ""
 
 #. Source: src/components/overview/Recommendations.tsx:126
 #. Source: src/components/overview/Recommendations.tsx:130
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Recommended for your site"
 msgstr ""
 
 #. Source: src/components/FieldSuggestionStrip.tsx:116
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Recommended:"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:104
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Refresh"
 msgstr ""
 
 #. Source: src/components/mcp/McpActivity.tsx:137
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Refresh activity log"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:113
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Refresh trends"
 msgstr ""
 
 #. Source: src/components/MissingPanel.tsx:34
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Reload the page. If it happens again, update xSpeed and xSpeed Cache Pro to their latest versions."
 msgstr ""
 
 #. Source: src/components/SecretField.tsx:124
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Remove"
 msgstr ""
 
 #. Source: src/components/SecretField.tsx:123
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Remove the saved key"
 msgstr ""
 
 #. Source: src/components/dropinNotice.ts:46
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Replace and enable"
 msgstr ""
 
 #. Source: src/components/dropinNotice.ts:42
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Replace the existing cache file?"
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:31
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Requests (24h)"
 msgstr ""
 
 #. Source: src/components/CommandPalette.tsx:215
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Results"
 msgstr ""
 
 #. Source: src/components/overview/OverviewFooter.tsx:43
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Review us on WordPress.org"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:210
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Room to go faster"
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:102
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run a GTmetrix test"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:478
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run a GTmetrix test on this site"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:308
 #. Source: src/components/score/ScanCard.tsx:214
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run a scan"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:67
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run benchmark"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:186
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run every site from one place"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:620
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run history"
 msgstr ""
 
 #. Source: src/upsell/ProAudit.tsx:92
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run Pro audit"
 msgstr ""
 
 #. Source: src/components/score/SpeedTestCard.tsx:147
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run test"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:144
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run the benchmark at least twice to see a trend."
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:65
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run the benchmark once and this card shows how much combined wait time the cache saves your visitors."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:147
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Run your site just by asking"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:499
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Running…"
 msgstr ""
 
-#. Source: src/components/SaveIndicator.tsx:113
-#: assets/admin.js
+#. Source: src/components/saveFailure.ts:11
+#: assets/admin.js:1
+msgid "Save failed"
+msgstr ""
+
+#. Source: src/components/SaveIndicator.tsx:121
+#: assets/admin.js:1
 msgid "Save failed — your change was not saved"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:107
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "saved across"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:100
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "saved per request"
 msgstr ""
 
-#. Source: src/components/SaveIndicator.tsx:123
-#: assets/admin.js
+#. Source: src/components/SaveIndicator.tsx:132
+#: assets/admin.js:1
 msgid "Saving changes…"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:214
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Scan again"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:214
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Scanning…"
 msgstr ""
 
 #. Source: src/upsell/ProAudit.tsx:70
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Scans your current settings + 24h cache stats and shows exactly which Pro features would help."
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:242
 #. Source: src/components/score/ScorePanel.tsx:728
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Score"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:525
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "score out of 100"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:101
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Score strategy"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:122
 #. Source: src/components/TopBar.tsx:127
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Search"
 msgstr ""
 
 #. Source: src/components/CommandPalette.tsx:191
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Search settings, modules, actions"
 msgstr ""
 
 #. Source: src/components/CommandPalette.tsx:197
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Search settings, modules, actions…"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:207
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "See everything it does."
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:219
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "See how this site performs for real visitors."
 msgstr ""
 
 #. Source: src/components/RecordCard.tsx:133
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Select and copy:"
 msgstr ""
 
 #. Source: src/components/CfeOfferCard.tsx:151
 #. Source: src/components/CfeOfferCard.tsx:224
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Serve your whole site from Cloudflare’s network."
 msgstr ""
 
 #. Source: src/components/health/HealthHero.tsx:29
 #. Source: src/components/overview/MetricGrid.tsx:55
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "served without PHP"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:87
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Server & caching"
 msgstr ""
 
 #. Source: src/components/RewriteAlert.tsx:107
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Server config missing — cache running on PHP fallback"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:66
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Serving cached pages… impact numbers appear once today’s hits accumulate."
 msgstr ""
 
 #. Source: src/components/DefinedInConfig.tsx:109
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Set by"
 msgstr ""
 
 #. Source: src/components/SecretField.tsx:97
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Set in wp-config.php"
 msgstr ""
 
-#. Source: src/components/SaveIndicator.tsx:118
-#: assets/admin.js
+#. Source: src/components/SaveIndicator.tsx:127
+#: assets/admin.js:1
 msgid "Settings saved"
 msgstr ""
 
 #. Source: src/upsell/ProAudit.tsx:82
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Show"
 msgstr ""
 
 #. Source: src/components/overview/FeatureMap.tsx:114
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Show less"
 msgstr ""
 
 #. Source: src/components/RecordCard.tsx:156
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Show records"
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:214
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "show what cleared the cache and why"
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:207
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "show what is taking the space"
 msgstr ""
 
 #. Source: src/components/cache/CacheHero.tsx:200
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "show which pages are cached"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:211
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Showing"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:221
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Showing your last completed scan."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:262
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Site URL"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:162
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Size"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:107
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Speed score, diagnostics and analytics."
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:427
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Speed test"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:148
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Starts at"
 msgstr ""
 
 #. Source: src/components/RewriteAlert.tsx:93
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Static rewrite may not be available on this host"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:164
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Stored"
 msgstr ""
 
 #. Source: src/components/mcp/McpActivity.tsx:175
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "succeeded"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:155
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Switch to dark mode"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:155
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Switch to light mode"
 msgstr ""
 
 #. Source: src/components/dropinNotice.ts:37
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Take over and enable"
 msgstr ""
 
 #. Source: src/components/dropinNotice.ts:33
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Take over the page cache from %s?"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:245
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "target ≥80%"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:499
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Test now"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:485
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Test with GTmetrix"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:485
 #. Source: src/components/score/SpeedTestCard.tsx:147
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Testing…"
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:104
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The cache was already empty, so there was nothing to clear."
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:254
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The last report could not be read back from the database and was discarded. Run the scan again."
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:218
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The last report could not be read back from the database. Run the scan again."
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:220
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The last scan did not complete."
 msgstr ""
 
 #. Source: src/components/migration/MigrationPanel.tsx:71
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The page cache is not on yet: turn it on in Page Cache."
 msgstr ""
 
 #. Source: src/components/migration/MigrationPanel.tsx:73
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The page cache is on and served the home page from cache."
 msgstr ""
 
 #. Source: src/components/migration/MigrationPanel.tsx:75
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The page cache is on. A cached home page could not be confirmed yet, which is normal for a few seconds after the switch. Load the home page again in a private window, or check Cache Health."
 msgstr ""
 
 #. Source: src/components/migration/MigrationPanel.tsx:77
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The page cache is on. xSpeed could not load the home page to check it."
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:112
 #. Source: src/components/purgeOutcome.ts:35
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "The page cache was already empty."
 msgstr ""
 
-#. Source: src/components/migration/MigrationPanel.tsx:466
-#: assets/admin.js
+#. Source: src/components/migration/MigrationPanel.tsx:506
+#: assets/admin.js:1
 msgid "The profile was applied, but not all of it"
 msgstr ""
 
 #. Source: src/components/purgeOutcome.ts:97
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "There was nothing to clear."
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:151
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "This cache is large enough that the scan stopped early — the list below is a recent sample, not every page."
 msgstr ""
 
 #. Source: src/components/mcp/HiddenTokenNote.tsx:19
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "This connection belongs to the network administrator, so its token is hidden. Ask them for it, or press Rotate in the MCP panel to connect with a token of your own. Rotating disconnects every app that uses their token."
 msgstr ""
 
 #. Source: src/components/SecretField.tsx:101
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "This credential is defined in wp-config.php and cannot be changed here."
 msgstr ""
 
-#. Source: src/components/database/DatabaseCleanerPanel.tsx:336
-#: assets/admin.js
+#. Source: src/components/database/DatabaseCleanerPanel.tsx:337
+#: assets/admin.js:1
 msgid "This removes the selected rows from your database. It can't be undone — take a backup first if you're unsure."
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:239
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "This report will be publicly visible at xspeedcache.com, listed under your domain. Connect xSpeed Hub to keep your reports unlisted."
 msgstr ""
 
 #. Source: src/components/MissingPanel.tsx:33
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "This screen did not load."
 msgstr ""
 
 #. Source: src/components/settings/HubCard.tsx:263
 #. Source: src/onboarding/steps/Connect.tsx:116
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "This site needs a public URL"
 msgstr ""
 
 #. Source: src/components/settings/HubCard.tsx:377
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "This tells the hub to drop your account\\u2019s link to this site, then clears it here. Other admins who connected keep theirs, and caching on this site is unaffected. To cut the hub off completely, Rotate the token above so its stored copy stops working."
 msgstr ""
 
 #. Source: src/components/OverrideConfirm.tsx:31
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "This value comes from"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:266
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Token"
 msgstr ""
 
 #. Source: src/components/LogsView.tsx:34
 #. Source: src/components/sidebarGroups.ts:112
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Tools"
 msgstr ""
 
-#. Source: src/components/database/DatabaseCleanerPanel.tsx:341
-#: assets/admin.js
+#. Source: src/components/database/DatabaseCleanerPanel.tsx:342
+#: assets/admin.js:1
 msgid "Trashed media files are deleted from your uploads folder too."
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:81
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Trends"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:131
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Trends appear after a couple of days of traffic. The daily series is being collected now."
 msgstr ""
 
 #. Source: src/components/CacheSwitch.tsx:178
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Turn caching off"
 msgstr ""
 
 #. Source: src/components/CacheSwitch.tsx:225
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Turn caching off?"
 msgstr ""
 
 #. Source: src/components/CacheSwitch.tsx:179
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Turn caching on"
 msgstr ""
 
 #. Source: src/components/CacheSwitch.tsx:252
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Turn off"
 msgstr ""
 
 #. Source: src/components/overview/HeroStatus.tsx:42
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Turn on the page cache to start serving pages instantly."
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:278
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "uncached"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:222
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Under a minute"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:22
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Unlock xSpeed Pro"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:67
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Update needed"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:68
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Update Pro"
 msgstr ""
 
@@ -8120,164 +8204,164 @@ msgstr ""
 #. Source: src/upsell/ProAudit.tsx:113
 #. Source: src/upsell/ProDemo.tsx:102
 #. Source: src/upsell/ProOverview.tsx:83
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Upgrade to Pro"
 msgstr ""
 
 #. Source: src/components/DefinedInConfig.tsx:60
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Use the host value"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:148
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Video hosted on YouTube"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:44
 #. Source: src/components/overview/WalkthroughVideo.tsx:45
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Video walkthrough"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:308
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "View details"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:566
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "View on GTmetrix"
 msgstr ""
 
 #. Source: src/components/score/SpeedTestCard.tsx:164
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "View the result"
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:153
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Waiting for connection…"
 msgstr ""
 
 #. Source: src/components/overview/Recommendations.tsx:229
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Want a hand?"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:156
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Watch on YouTube"
 msgstr ""
 
 #. Source: src/components/overview/OverviewFooter.tsx:34
 #. Source: src/components/overview/WalkthroughVideo.tsx:88
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Watch setup guide"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:79
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Watch the full walkthrough in about 5 minutes, or jump to the step you need."
 msgstr ""
 
 #. Source: src/onboarding/OnboardingApp.tsx:154
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "We couldn't load the setup wizard. Your site is unaffected — you can configure everything from the dashboard."
 msgstr ""
 
 #. Source: src/components/overview/AiControlCard.tsx:247
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "We couldn't read this site's AI connection status. Open MCP to check."
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:228
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "What this adds"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:357
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "What to fix next"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:578
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "What to improve"
 msgstr ""
 
 #. Source: src/upsell/ProAudit.tsx:62
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "What would Pro do for your site?"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:726
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "When"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:243
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Where the cache size goes"
 msgstr ""
 
 #. Source: src/components/ModuleHeader.tsx:102
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Why this is off"
 msgstr ""
 
 #. Source: src/components/ModuleHeader.tsx:102
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Why this is on"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:88
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "With cache"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:82
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Without cache"
 msgstr ""
 
 #. Source: src/components/mcp/McpActivity.tsx:200
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "write call"
 msgstr ""
 
 #. Source: src/components/PartnerMark.tsx:28
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Cache and Cloudflare"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:134
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Cache walkthrough video"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:164
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Hub error"
 msgstr ""
 
 #. Source: src/components/hubLocal.ts:8
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Hub needs a public URL to manage a site, so it can't connect a local or private one. To use AI on this site, connect your AI client to the plugin's MCP server directly."
 msgstr ""
 
 #. Source: src/upsell/ProOverview.tsx:41
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Pro"
 msgstr ""
 
 #. Source: src/upsell/ProOverview.tsx:53
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Pro is installed — activate your license to unlock every feature below. Your current settings stay exactly as they are."
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:185
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Pro is installed — activate your license to unlock this module and every other Pro feature."
 msgstr ""
 
@@ -8285,97 +8369,97 @@ msgstr ""
 #. Source: src/components/score/ScanCard.tsx:200
 #. Source: src/components/score/ScanCard.tsx:334
 #. Source: src/components/score/ScorePanel.tsx:426
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Scan"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:294
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed Scan, out of 100"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:88
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "xSpeed served"
 msgstr ""
 
 #. Source: src/components/score/ScorePanel.tsx:477
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "You have used this month’s free tests."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:77
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "You're all set"
 msgstr ""
 
 #. Source: src/components/overview/Recommendations.tsx:141
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "You're all set — no recommendations right now."
 msgstr ""
 
 #. Source: src/components/RewriteAlert.tsx:95
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your cache still works on every request — xSpeed's PHP drop-in is serving cached HTML, so nothing is broken. But this site sits behind a reverse proxy or CDN, which usually means a managed/containerized host where the nginx that serves requests isn't one you can edit. The extra-fast server-level rewrite (5–15ms static hits) needs that nginx, so it likely can't be enabled here — and that's also why the cache HIT log stays empty (nginx never serves the static file, so there's nothing to log). If you DO control the request-terminating nginx, use the snippet in the \"Server config\" panel below."
 msgstr ""
 
 #. Source: src/components/RewriteAlert.tsx:104
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your cache works on every request — xSpeed's PHP drop-in is serving cached HTML. For the full server-level rewrite, copy the snippet from the \"Server config\" panel below into your container's nginx config (typically docker/nginx.conf next to your docker-compose.yml). The host nginx in front of your container only proxies traffic; pasting there has no effect."
 msgstr ""
 
 #. Source: src/components/RewriteAlert.tsx:108
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your cache works on every request — xSpeed's PHP drop-in is serving cached HTML. To engage the faster server-level rewrite, toggle Cache off and on to reinstall the .htaccess block, and confirm AllowOverride is enabled for your site."
 msgstr ""
 
 #. Source: src/components/RewriteAlert.tsx:100
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your cache works on every request — xSpeed's PHP drop-in is serving cached HTML. To shave additional latency, copy the snippet from the \"Server config\" panel below into your nginx vhost (typically /etc/nginx/sites-enabled/<your-site>) and reload nginx so cached pages skip PHP entirely."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:70
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your caching is ready to manage from anywhere."
 msgstr ""
 
 #. Source: src/upsell/ProOverview.tsx:113
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your Free tier keeps working exactly as it does today."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:170
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your Hub is home base for all your sites. Once connected, you can:"
 msgstr ""
 
-#. Source: src/App.tsx:305
-#: assets/admin.js
+#. Source: src/App.tsx:351
+#: assets/admin.js:1
 msgid "Your last change to %s was not saved. Open it again and redo the change."
 msgstr ""
 
-#. Source: src/App.tsx:308
-#: assets/admin.js
+#. Source: src/App.tsx:354
+#: assets/admin.js:1
 msgid "Your last settings change was not saved. Open the screen again and redo the change."
 msgstr ""
 
 #. Source: src/components/score/ConnectHubModal.tsx:130
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your own GTmetrix API key works here; see the settings below."
 msgstr ""
 
 #. Source: src/components/overview/FeatureMap.tsx:102
 #. Source: src/components/overview/FeatureMap.tsx:105
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your setup"
 msgstr ""
 
 #. Source: src/components/overview/ScoreCard.tsx:209
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your site is fast"
 msgstr ""
 
 #. Source: src/components/DefinedInConfig.tsx:46
-#: assets/admin.js
+#: assets/admin.js:1
 msgid "Your value is used instead of"
 msgstr ""
