@@ -52,6 +52,17 @@ abstract class Module {
 	public const PLAIN_FIELDS = array();
 
 	/**
+	 * Bool fields outside PLAIN_FIELDS that an init boot still acts on, so
+	 * a stored true must boot the module even while every PLAIN_FIELDS
+	 * field is off: one only in the schema while another plugin is active,
+	 * for example, which preserved_keys() lists without it. A stored false
+	 * or no stored value leaves them off.
+	 *
+	 * @var string[]
+	 */
+	public const STORED_SWITCHES = array();
+
+	/**
 	 * Other module slugs this module needs at boot. Resolved by
 	 * Module_Registry via topological sort; missing deps fail loudly.
 	 *
@@ -772,6 +783,17 @@ abstract class Module {
 	}
 
 	/**
+	 * A few words for a module that is switched on but cannot do its work
+	 * right now ("Not reachable"), or null. The page header shows it as a
+	 * warning in place of "Off", and the sidebar counts the module as on:
+	 * the admin turned it on, and "Off" sent them to look for a switch.
+	 * `active` stays false, because nothing is being done. (#1071)
+	 */
+	public function fault(): ?string {
+		return null;
+	}
+
+	/**
 	 * The reason text for a module whose "on" is "any of my flags is on".
 	 *
 	 * Names the specific settings that are on, using their schema labels, so
@@ -959,6 +981,19 @@ abstract class Module {
 	 */
 	final protected function plain_fields_empty( array $keys ): bool {
 		return Settings_Manager::plain_fields_empty( static::SLUG, $keys );
+	}
+
+	/**
+	 * Whether the stored row holds one of STORED_SWITCHES on, so an init
+	 * boot that found every PLAIN_FIELDS field off still has work to do.
+	 */
+	final protected function stored_switch_on(): bool {
+		foreach ( static::STORED_SWITCHES as $key ) {
+			if ( ! empty( $this->setting_at_boot( $key, false ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	final public function get_settings(): array {

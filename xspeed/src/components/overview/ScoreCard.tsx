@@ -10,37 +10,18 @@ import { relativeTime } from './format';
  *
  * Read-only by construction: it reads the score the site has already
  * recorded and NEVER starts a scan. A scan is an external call that takes
- * up to two minutes and spends provider quota, so it stays an explicit
- * action on the Score panel; this card links there rather than owning it.
+ * up to two minutes, so it stays an explicit action on the Score panel;
+ * this card links there rather than owning it.
  *
- * Both sides of the toggle are fed by the xSpeed Scan, which measures
- * mobile AND desktop on every run. The Score history is the fallback for a
- * site that has never scanned; there a run records one strategy, and in
- * practice that is always mobile, so its desktop side can be empty while
- * the scan's is not.
+ * The xSpeed Scan is the only source (#878). It measures mobile AND desktop
+ * on every run, so both sides of the toggle come from one report. A site
+ * that has never scanned shows the empty state: a PageSpeed / GTmetrix run
+ * still sitting in the Score history is not a grade, and showing it here
+ * graded the site with a tool the dashboard no longer offers.
  */
-
-/** One run, narrowed to the fields this card reads. */
-interface ScoreRun {
-  ok: boolean;
-  ts: number;
-  score: number | null;
-  strategy?: string;
-  error?: string;
-}
-
-interface HistoryResponse {
-  runs: ScoreRun[];
-}
 
 /**
  * The scan's own Lighthouse pair, narrowed to what this card reads.
- *
- * One scan measures BOTH strategies, so this is the only source that can
- * fill both sides of the toggle from a single run. `/score/history` cannot:
- * a Score run records one strategy, and in practice that is always mobile,
- * which is why the desktop side sat empty while the report plainly showed a
- * desktop number.
  */
 interface ScanStatusResponse {
   latest?: {
@@ -59,28 +40,6 @@ type Strategy = 'desktop' | 'mobile';
 
 /** A score older than this is shown, but flagged as no longer current. */
 const STALE_AFTER_DAYS = 30;
-
-/**
- * What one strategy's history amounts to. `latest` is the newest run of
- * any kind; `lastGood` is the newest run that actually produced a number.
- * They differ whenever the most recent attempt failed — a quota error or
- * an unreachable provider — and that gap is exactly what the card has to
- * communicate rather than collapse into a bare em dash.
- */
-function summarize(runs: ScoreRun[], strategy: Strategy) {
-  // Runs predating the strategy field are mobile: that was the only
-  // strategy the scan ran, so attributing them to desktop would invent a
-  // desktop history that never existed.
-  const mine = runs.filter((r) => (r.strategy || 'mobile') === strategy);
-  const latest = mine[0] ?? null;
-  const lastGood = mine.find((r) => r.ok && typeof r.score === 'number') ?? null;
-  const failedSinceGood = latest !== null && !latest.ok && lastGood !== null;
-  const stale =
-    lastGood !== null &&
-    Date.now() / 1000 - lastGood.ts > STALE_AFTER_DAYS * 86400;
-
-  return { latest, lastGood, failedSinceGood, stale, hasAny: mine.length > 0 };
-}
 
 function StrategyToggle({
   value,
@@ -131,23 +90,14 @@ function StrategyToggle({
 }
 
 export function ScoreCard({ onOpenScore }: { onOpenScore: () => void }) {
-  const [runs, setRuns] = useState<ScoreRun[] | null>(null);
-  const [scan, setScan] = useState<ScanStatusResponse['latest'] | null>(null);
+  // undefined while loading; null once the site has answered with no scan.
+  const [scan, setScan] = useState<ScanStatusResponse['latest'] | null | undefined>(undefined);
   const [scanLost, setScanLost] = useState(false);
   // Desktop leads: it is the default the product wants people to read first.
   const [strategy, setStrategy] = useState<Strategy>('desktop');
 
   useEffect(() => {
     let live = true;
-    // Both sources, because neither alone fills the card: the scan measures
-    // both strategies in one run but only exists once someone has scanned;
-    // the history has depth but records one strategy per run.
-    api
-      .request<HistoryResponse>('/score/history')
-      // A site that has never scanned, or has the module off, is not an
-      // error state — it is an empty one. Both land as "no runs".
-      .then((d) => live && setRuns(Array.isArray(d.runs) ? d.runs : []))
-      .catch(() => live && setRuns([]));
     api
       .request<ScanStatusResponse>('/score/scan-status')
       .then((d) => {
@@ -155,44 +105,35 @@ export function ScoreCard({ onOpenScore }: { onOpenScore: () => void }) {
         setScan(d.latest ?? null);
         setScanLost(d.stored === 'unreadable');
       })
+      // The module can be off, or the route can 403: an empty card, not an
+      // error state.
       .catch(() => live && setScan(null));
     return () => {
       live = false;
     };
   }, []);
 
-  const { lastGood, failedSinceGood, stale, hasAny } = summarize(runs ?? [], strategy);
-
   /*
-   * The scan is preferred for the number itself: it measures mobile AND
-   * desktop on every run, so the toggle has two real sides. The Score
-   * history stays the fallback -- it is the only source on a site that has
-   * never run a scan, and the only one with history behind it.
-   *
-   * Both are Lighthouse performance on the same 0-100 scale, so choosing
-   * between them is a freshness question, not a units one. The scan's own
-   * rubric grade is a DIFFERENT scale and is deliberately not read here.
+   * Both sides read their OWN device's field. `measured.lighthouse` is the
+   * graded run, which is desktop on a default scan, so using it for the
+   * mobile side reported desktop as mobile. The scan's rubric grade is a
+   * different scale and is deliberately not read here.
    */
-  // Both sides read their OWN device's field. `measured.lighthouse` is the
-  // graded run, which is desktop on a default scan, so using it for the
-  // mobile side reported desktop as mobile.
-  const scanScore =
-    strategy === 'desktop'
-      ? scan?.measured?.lighthouse_desktop ?? null
-      : scan?.measured?.lighthouse_mobile ?? null;
-  const usingScan = scanScore !== null;
-  const score = usingScan ? scanScore : lastGood?.score ?? null;
-  const scoreTs = usingScan ? scan?.ts ?? null : lastGood?.ts ?? null;
-  const loading = runs === null;
+  const score =
+    (strategy === 'desktop'
+      ? scan?.measured?.lighthouse_desktop
+      : scan?.measured?.lighthouse_mobile) ?? null;
+  const scoreTs = score === null ? null : scan?.ts ?? null;
+  const loading = scan === undefined;
+  const hasScan = !!scan;
+  const stale = scoreTs !== null && Date.now() / 1000 - scoreTs > STALE_AFTER_DAYS * 86400;
 
-  // The quiet supporting line: which strategy, how old, and whether the
-  // newest attempt failed. Dot-separated facts rather than a sentence.
+  // The quiet supporting line: which strategy and how old. Dot-separated
+  // facts rather than a sentence.
   const meta = (() => {
     if (loading) return __('Loading…');
     if (score === null && scanLost) return __('Last report unreadable');
-    if (score === null) return hasAny ? __('No completed scan') : __('Never scanned');
-    // Just strategy and age. The failed/stale caveat is the subline's job —
-    // saying it in both places cost the meta line its room and truncated it.
+    if (score === null) return hasScan ? __('Not measured on this device') : __('Never scanned');
     const age = scoreTs === null ? '' : ` · ${relativeTime(scoreTs)}`;
     return `${strategy === 'desktop' ? __('desktop') : __('mobile')}${age}`;
   })();
@@ -212,15 +153,11 @@ export function ScoreCard({ onOpenScore }: { onOpenScore: () => void }) {
 
   const subline = (() => {
     if (loading) return __('Reading your latest result.');
-    // The scan answers first when it supplied the number: its caveats are
-    // its own, and the history's failed/stale state says nothing about it.
-    if (usingScan) return __('Lighthouse performance, from your latest xSpeed Scan.');
     if (score === null && scanLost) return __('The last report could not be read back from the database. Run the scan again.');
-    if (score === null && !hasAny) return __('See how this site performs for real visitors.');
-    if (score === null) return __('The last scan did not complete.');
-    if (failedSinceGood) return __('Showing your last completed scan.');
+    if (score === null && !hasScan) return __('Run an xSpeed Scan to grade this site.');
+    if (score === null) return __('Your latest xSpeed Scan did not measure this device.');
     if (stale) return __('Over a month old — may not reflect the site now.');
-    return __('Measured on your home page by an external audit.');
+    return __('Lighthouse performance, from your latest xSpeed Scan.');
   })();
 
   return (
@@ -300,11 +237,7 @@ export function ScoreCard({ onOpenScore }: { onOpenScore: () => void }) {
               onClick={onOpenScore}
               className="shrink-0 ml-auto inline-flex items-center gap-1 font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
             >
-              {/* Keyed on the score actually SHOWN, not on the Score
-                  history alone. The scan feeds this card too, so asking
-                  `lastGood` here offered "Run a scan" on the desktop side
-                  while a scan-measured desktop number sat directly above
-                  it -- and "View details" on mobile, from the same data. */}
+              {/* Keyed on the score actually SHOWN on this side. */}
               {score === null ? __('Run a scan') : __('View details')}
               <ArrowRight size={11} aria-hidden="true" />
             </button>

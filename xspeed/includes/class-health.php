@@ -609,6 +609,22 @@ final class Health {
 			);
 		}
 
+		// Which compatibility rules are in force (#1048): a fix published in
+		// the signed list only helps a site that downloads it.
+		$compat = Compat_Rules::status();
+		$out[]  = array(
+			'id'     => 'compat_rules',
+			'tone'   => ( $compat['enabled'] && 'error' === $compat['last_result'] ) ? self::WARN : self::INFO,
+			'label'  => 'downloaded' === $compat['source']
+				? sprintf( 'Compatibility rules: downloaded version %d', $compat['version'] )
+				: 'Compatibility rules: built-in only',
+			'detail' => ! $compat['enabled']
+				? 'Downloading rule updates is off (Tools → Compatibility rules).'
+				: ( 'error' === $compat['last_result']
+					? Compat_Rules::error_text( $compat['last_error'] )
+					: ( $compat['checked_at'] ? sprintf( 'Last checked %s UTC.', gmdate( 'Y-m-d H:i', $compat['checked_at'] ) ) : 'Not checked yet.' ) ),
+		);
+
 		return $out;
 	}
 

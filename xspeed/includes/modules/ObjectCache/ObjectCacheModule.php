@@ -33,6 +33,19 @@ final class ObjectCacheModule extends Module {
 	public const VERSION = '1.2.0';
 	public const MANAGED_SETTINGS = false;
 
+	/*
+	 * The hook and query names boot() listens on, copied from the classes
+	 * that own them. Reading Object_Cache_Takeover::WARM_HOOK there loaded
+	 * that class, and the extension and probe classes, on every request
+	 * only to name a hook: about 3 ms of a front-end page (#1136).
+	 * ObjectCacheBootTest keeps each copy equal to its owner's.
+	 */
+	public const EXTENSION_EXPIRY_HOOK = 'xspeed_oc_extension_expiry';
+	public const SWITCH_WARM_HOOK      = 'xspeed_oc_switch_warm';
+	public const PROBE_QUERY           = 'xspeed_oc_probe';
+	public const RECLAIM_HOOK          = 'xspeed_oc_reclaim';
+	public const DRAIN_HOOK            = 'xspeed_oc_generation_drain';
+
 	/**
 	 * Enable and switch results that changed nothing, as REST error code and
 	 * status. A permission refusal is a 403; every other one is a conflict
@@ -435,6 +448,31 @@ final class ObjectCacheModule extends Module {
 				'advanced'    => true,
 				'dependsOn'   => array( 'field' => 'backend', 'value' => 'redis' ),
 			),
+			'maxttl' => array(
+				'type'        => 'int',
+				'default'     => \XSpeed\Object_Cache::DEFAULT_MAXTTL,
+				'min'         => 0,
+				'max'         => 31536000,
+				'constants'   => array( 'XSPEED_OC_MAXTTL', 'WP_REDIS_MAXTTL' ),
+				'label'       => __( 'Longest key lifetime (seconds)', 'xspeed' ),
+				'unit'        => 'seconds',
+				'description' => __( 'A value saved without an expiry, or with a longer one, expires after this long, so values nothing reads again leave the cache server on their own. 1209600 is 14 days. 0, the default, keeps them until the server evicts them.', 'xspeed' ),
+				'advanced'    => true,
+			),
+			'serializer' => array(
+				'type'            => 'enum',
+				'default'         => 'php',
+				'options'         => array( 'php', 'igbinary' ),
+				'option_labels'   => array(
+					'php'      => 'PHP serialize',
+					'igbinary' => 'igbinary',
+				),
+				'constants'       => array( 'XSPEED_OC_SERIALIZER', 'WP_REDIS_IGBINARY' ),
+				'constant_reader' => array( '\\XSpeed\\Redis_Topology', 'read_serializer' ),
+				'label'           => __( 'Serializer', 'xspeed' ),
+				'description'     => __( 'igbinary stores arrays and objects in a smaller binary format. It needs the igbinary PHP extension; without it values are stored with PHP serialize. Switching needs no flush: values in either format keep being read.', 'xspeed' ),
+				'advanced'        => true,
+			),
 			'persistent' => array(
 				'type'        => 'bool',
 				'default'     => true,
@@ -458,6 +496,8 @@ final class ObjectCacheModule extends Module {
 	 * (#934)
 	 *
 	 * 1.3.0: add the TLS and topology fields at their defaults. (#938)
+	 *
+	 * 1.4.0: add maxttl and serializer at their defaults. (#935)
 	 */
 	public function migrations(): array {
 		return array(
@@ -483,6 +523,14 @@ final class ObjectCacheModule extends Module {
 					'redis_servers'          => '',
 					'redis_sentinel_service' => 'mymaster',
 					'redis_client'           => 'auto',
+				);
+			},
+			// Memory settings (#935) at their defaults, which the drop-in
+			// runs with on a row that has none.
+			'1.4.0' => static function ( array $opts ): array {
+				return $opts + array(
+					'maxttl'     => \XSpeed\Object_Cache::DEFAULT_MAXTTL,
+					'serializer' => 'php',
 				);
 			},
 		);
@@ -612,6 +660,10 @@ final class ObjectCacheModule extends Module {
 		 * sidecar: when the block was written, the sidecar was removed or
 		 * given the same values.
 		 */
+		// A deleted subsite's row goes with it; its lines in wp-config.php
+		// must still read as xSpeed's on the next Disable. (#1130)
+		add_action( 'wp_uninitialize_site', array( Object_Cache::class, 'remember_deleted_site_lines' ), 5 );
+
 		Settings_Manager::add_external_source(
 			self::SLUG,
 			static function ( $value, string $slug, string $key ) {
@@ -852,7 +904,7 @@ final class ObjectCacheModule extends Module {
 		} );
 		// An entry's end time passed. The drop-in already skips it; this
 		// takes it off the list, which moves the generation.
-		add_action( Object_Cache_Extensions::EXPIRY_HOOK, static function (): void {
+		add_action( self::EXTENSION_EXPIRY_HOOK, static function (): void {
 			Object_Cache_Extensions::sync();
 		} );
 		add_action( 'admin_init', array( __CLASS__, 'cleanup_namespace' ), 20 );
@@ -863,21 +915,31 @@ final class ObjectCacheModule extends Module {
 		// once requests still running the old file have finished. (#801)
 		// After a switch: the background warm-up, and the loopback request
 		// that counts one page's Redis commands for the summary. (#936)
-		add_action( Object_Cache_Takeover::WARM_HOOK, array( Object_Cache_Takeover::class, 'run_warmup' ) );
+		add_action( self::SWITCH_WARM_HOOK, array( Object_Cache_Takeover::class, 'run_warmup' ) );
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- presence check only; listen() verifies the signed token.
-		if ( isset( $_GET[ Object_Cache_Probe::QUERY ] ) ) {
+		if ( isset( $_GET[ self::PROBE_QUERY ] ) ) {
 			add_action( 'init', array( Object_Cache_Probe::class, 'listen' ), 0 );
 		}
-		add_action( Object_Cache::RECLAIM_HOOK, array( Object_Cache::class, 'run_reclaim_event' ) );
-		add_action( Object_Cache::DRAIN_HOOK, array( Object_Cache::class, 'run_generation_drain' ) );
+		add_action( self::RECLAIM_HOOK, array( Object_Cache::class, 'run_reclaim_event' ) );
+		add_action( self::DRAIN_HOOK, array( Object_Cache::class, 'run_generation_drain' ) );
 		add_action( 'admin_init', array( Object_Cache::class, 'run_generation_drain' ), 20 );
 
 		// What the cache is doing: sampled counters, flush log, Site
 		// Health, dashboard widget and Query Monitor panel. (#937, #981)
 		Insights::boot();
-		Site_Health::boot();
-		Dashboard_Widget::boot();
-		Query_Monitor::boot();
+		// Hooked by class name so their files load only when WordPress
+		// runs the hook: Site Health and the dashboard are admin screens,
+		// and the Query Monitor panel needs Query Monitor. (#1136)
+		add_filter( 'site_status_tests', array( Site_Health::class, 'tests' ) );
+		add_filter( 'debug_information', array( Site_Health::class, 'debug_information' ) );
+		add_action( 'wp_dashboard_setup', array( Dashboard_Widget::class, 'register' ) );
+		add_action( 'wp_network_dashboard_setup', array( Dashboard_Widget::class, 'register' ) );
+		if ( class_exists( '\QM_Collectors' ) ) {
+			Query_Monitor::boot();
+		} else {
+			add_filter( 'qm/collectors', array( Query_Monitor::class, 'collectors' ), 30 );
+			add_filter( 'qm/outputter/html', array( Query_Monitor::class, 'outputters' ), 90 );
+		}
 	}
 
 	/**
@@ -1394,6 +1456,43 @@ final class ObjectCacheModule extends Module {
 		return $changed;
 	}
 
+	/** Fields that name the shared server, hidden from a site administrator of a network. */
+	private const SERVER_DETAIL_FIELDS = array( 'redis_host', 'redis_port', 'redis_user', 'redis_database', 'redis_servers', 'redis_sentinel_service', 'redis_tls_ca', 'redis_tls_cert', 'redis_tls_key', 'memcached_host', 'memcached_port', 'key_prefix' );
+
+	/**
+	 * Hide what the user asking should not read. Called by
+	 * Settings_Manager::get_public().
+	 *
+	 * The key prefix is shown as its first 4 characters when it is
+	 * WP_CACHE_KEY_SALT, which is the site's secret cache salt. A site
+	 * administrator of a network gets no server details: the connection is
+	 * the network's, they cannot change it, and the host, port, database and
+	 * prefix of a Redis server other sites share are not theirs to read.
+	 * (#1130)
+	 *
+	 * @param array<string,mixed> $settings Settings, secrets already masked.
+	 * @return array<string,mixed>
+	 */
+	/** The form redact_public() shows a secret key prefix in. */
+	private static function shortened_prefix( string $prefix ): string {
+		return substr( $prefix, 0, 4 ) . '…';
+	}
+
+	public function redact_public( array $settings ): array {
+		$prefix = isset( $settings['key_prefix'] ) && is_string( $settings['key_prefix'] ) ? $settings['key_prefix'] : '';
+		if ( '' !== $prefix && defined( 'WP_CACHE_KEY_SALT' ) && is_scalar( constant( 'WP_CACHE_KEY_SALT' ) ) && (string) constant( 'WP_CACHE_KEY_SALT' ) === $prefix && strlen( $prefix ) > 4 ) {
+			$settings['key_prefix'] = self::shortened_prefix( $prefix );
+		}
+		if ( ! self::may_change_network_settings() ) {
+			foreach ( self::SERVER_DETAIL_FIELDS as $field ) {
+				if ( array_key_exists( $field, $settings ) ) {
+					$settings[ $field ] = '';
+				}
+			}
+		}
+		return $settings;
+	}
+
 	public function rest_detect( \WP_REST_Request $request ) {
 		/*
 		 * Carry the write probe alongside detection. `detect()` answers "is a
@@ -1415,6 +1514,19 @@ final class ObjectCacheModule extends Module {
 		// The panel shows the shared connection read-only to a site
 		// administrator of a network, and says Flush clears their site. (#1081)
 		$detect['network_locked'] = ! self::may_change_network_settings();
+		if ( $detect['network_locked'] ) {
+			// The server's file layout and the shared Redis server are the
+			// network's, not a site administrator's. (#1130)
+			unset( $detect['drop_in_path'] );
+			$detect['redis_config'] = null;
+			if ( is_array( $detect['topology'] ?? null ) ) {
+				$detect['topology'] = array_merge( $detect['topology'], array( 'node' => '', 'replica' => '' ) );
+			}
+			if ( is_array( $detect['switch_summary'] ?? null ) ) {
+				$detect['switch_summary']['source'] = null;
+				$detect['switch_summary']['prefix'] = '';
+			}
+		}
 		return rest_ensure_response( $detect );
 	}
 
@@ -1658,6 +1770,14 @@ final class ObjectCacheModule extends Module {
 				&& \XSpeed\Settings_Manager::is_masked_secret( (string) $body[ $key ] ) ) {
 				continue;
 			}
+			// The panel was given the prefix shortened (redact_public()) and
+			// posts back what it rendered. Taken as typed, the test ran under
+			// that text: on Redis Cluster it worked out another hash slot and
+			// tested a node the site does not write to. (#1233)
+			if ( 'key_prefix' === $key && is_string( $value ) && strlen( $value ) > 4
+				&& is_string( $body[ $key ] ) && self::shortened_prefix( $value ) === $body[ $key ] ) {
+				continue;
+			}
 			// A field pinned by a wp-config.php constant is not overridable. Two
 			// reasons, either sufficient: "Test connection" must exercise the
 			// config the drop-in actually uses, or it answers a question nobody
@@ -1735,10 +1855,15 @@ final class ObjectCacheModule extends Module {
 			}
 			\XSpeed\Settings_Manager::update( self::SLUG, $body );
 		}
-		$response = $this->enable_response( Object_Cache::enable( $this->get_settings(), array( 'takeover' => $takeover ) ) );
+		$result   = Object_Cache::enable( $this->get_settings(), array( 'takeover' => $takeover ) );
+		$response = $this->enable_response( $result );
 		// A refusal that could only be found during the run (the file went
-		// away, a race on the owner) still leaves the row as it was.
-		if ( is_wp_error( $response ) ) {
+		// away, a race on the owner) still leaves the row as it was. So does
+		// a connection test that failed before anything was written: the
+		// panel said "Nothing was saved" while the refused port was stored,
+		// and its footer read "No changes yet". (#1071)
+		$untouched = empty( $result['ok'] ) && empty( $result['steps']['drop_in'] ) && empty( $result['steps']['wp_config'] );
+		if ( is_wp_error( $response ) || $untouched ) {
 			if ( null === $stored ) {
 				delete_option( $option );
 			} else {
@@ -2427,6 +2552,19 @@ final class ObjectCacheModule extends Module {
 	public function is_active(): ?bool {
 		$state = Object_Cache::detect();
 		return ! empty( $state['persistent'] );
+	}
+
+	/**
+	 * Our drop-in is installed and switched on but cannot reach its server
+	 * (a refused or timed-out connection, the backoff after one, a failed
+	 * login). The disable constants are a choice, not a fault. (#1071)
+	 */
+	public function fault(): ?string {
+		$state = Object_Cache::detect();
+		if ( ! empty( $state['persistent'] ) || empty( $state['drop_in_is_ours'] ) || '' !== $state['disabled_by'] || '' === $state['reason'] ) {
+			return null;
+		}
+		return __( 'Not reachable', 'xspeed' );
 	}
 
 	/**

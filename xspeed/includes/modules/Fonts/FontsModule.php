@@ -168,15 +168,19 @@ final class FontsModule extends Module {
 			|| ( defined( 'DOING_AJAX' ) && DOING_AJAX )
 			|| ( defined( 'DOING_CRON' ) && DOING_CRON )
 			|| ( defined( 'REST_REQUEST' ) && REST_REQUEST )
-			// A builder editing screen is a front-end URL none of the above
-			// catch; swapping font-display under it changes what the editor
-			// measures. (#281)
-			|| \XSpeed\Builder_Editor::is_active()
 		) {
 			return;
 		}
 
 		if ( $this->plain_fields_empty( array_keys( self::PLAIN_FIELDS ) ) ) {
+			return;
+		}
+		// A builder editing screen is a front-end URL none of the above
+		// catch; swapping font-display under it changes what the editor
+		// measures. (#281)
+		// Asked after the settings: it asks the page builders themselves
+		// (Elementor loads the page's document), wasted while this is off. (#1159)
+		if ( \XSpeed\Builder_Editor::is_active() ) {
 			return;
 		}
 		$opts = $this->get_settings();

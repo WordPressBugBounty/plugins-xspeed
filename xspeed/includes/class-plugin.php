@@ -30,6 +30,17 @@ class Plugin {
 	/** @var Usage_Tracker|null */
 	private $usage_tracker = null;
 
+	/** Whether boot_rest_services() has run. */
+	private bool $rest_booted = false;
+
+	/*
+	 * Names init() hooks on, copied from the classes that own them so that
+	 * reading one does not load that class on every request (#1180).
+	 * BootHookNamesTest keeps each equal to its owner's.
+	 */
+	public const USAGE_EVENT_HOOK = 'xspeed_do_weekly_action';
+	public const EDGE_PROBE_PARAM = 'xspeed_edge_probe';
+
 	/**
 	 * Callable that drops a script's compiled copy. Replaced by tests only;
 	 * opcache_invalidate() is a PHP internal that cannot be stubbed.
@@ -110,8 +121,12 @@ class Plugin {
 		// failed until opcache read the files again: 105 s with
 		// opcache.revalidate_freq=120 (R10). Nothing of this code can run
 		// safely then, so it boots nothing and has the files compiled again.
+		// xspeed_missing_core_classes() catches this first and shows the
+		// missing-files notice; this stays for a caller that skips it. Only a
+		// version change on disk drops the compiled files: a lone missing
+		// file dropped them on every request (#1128).
 		if ( ! class_exists( Upgrade_Guard::class ) ) {
-			self::files_changed_under_us( false );
+			self::files_changed_under_us();
 			return;
 		}
 		Upgrade_Guard::boot();
@@ -120,11 +135,19 @@ class Plugin {
 		// v1 services that are NOT yet wrapped as Modules (Admin, Rest_Api,
 		// Cache, Onboarding) are instantiated directly. Minifier is now
 		// instantiated by MinifyModule::boot(); Gzip is purely static.
-		new Admin();
-		new Rest_Api();
+		// Every hook Admin adds runs only in wp-admin (its menu, scripts,
+		// body class, plugin row links and notice handling), so a page view
+		// does not load its 33 KB at all (#1159).
+		if ( is_admin() ) {
+			new Admin();
+		}
 		new Cache();
-		new Rest_Cache();
-		new Onboarding();
+		// The REST services hook only REST requests and admin screens, so a
+		// page view does not build them (#1180). See boot_rest_services().
+		if ( is_admin() ) {
+			new Onboarding();
+		}
+		add_action( 'rest_api_init', array( $this, 'boot_rest_services' ), 0 );
 
 		// Optional deactivation feedback survey on the Plugins screen. Admin
 		// context only (its hooks are admin_enqueue_scripts / admin_footer /
@@ -137,7 +160,15 @@ class Plugin {
 		// cron callback; NOTHING is collected or sent until the admin opts in
 		// from the setup wizard (Onboarding wires the consent toggle to
 		// Usage_Tracker::opt_in()). See class-usage-tracker.php privacy contract.
-		$this->start_plugin_tracking();
+		//
+		// Built on demand on a page view: the cron event and the deactivation
+		// hook are all it adds, and neither runs there (#1180).
+		if ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+			$this->start_plugin_tracking();
+		} else {
+			add_action( self::USAGE_EVENT_HOOK, array( $this, 'usage_tracker' ), 0 );
+			add_action( 'deactivate_' . plugin_basename( XSPEED_FILE ), array( $this, 'usage_tracker' ), 0 );
+		}
 
 		// Auto-heal the cache drop-in + WP_CACHE constant when state
 		// drifts. Scoped to admin_init only: filesystem writes belong in
@@ -166,28 +197,62 @@ class Plugin {
 
 		// Per-post cache rules (Phase 3.4) — registers postmeta with
 		// REST + meta box on edit screens.
-		Cache_Meta_Box::boot();
+		// Cache_Meta_Box::boot(), spelled out by class name (#1180).
+		add_action( 'init', array( Cache_Rules::class, 'register_post_meta' ) );
+		add_action( 'add_meta_boxes', array( Cache_Meta_Box::class, 'register_meta_box' ) );
+		add_action( 'save_post', array( Cache_Meta_Box::class, 'handle_save' ), 10, 2 );
 
 		// Single-URL purge entry points — row actions, the edit-screen
 		// button and the admin-post handler the admin-bar item also uses.
-		Purge_Ui::boot();
+		// Purge_Ui::boot(), Page_Cache_Detector::boot() and
+		// Server_Caches::boot() are spelled out in this method, by class
+		// name, so their 96 KB of PHP loads only when one of the hooks runs:
+		// a host whose opcache is full compiled it on every page view
+		// (#1159). ModuleHookNamesTest keeps them equal.
+		add_action( 'admin_post_xspeed_purge_url', array( Purge_Ui::class, 'handle' ) );
+		add_action( 'admin_post_xspeed_purge_post', array( Purge_Ui::class, 'handle_post' ) );
+		add_filter( 'post_row_actions', array( Purge_Ui::class, 'row_action' ), 10, 2 );
+		add_filter( 'page_row_actions', array( Purge_Ui::class, 'row_action' ), 10, 2 );
+		add_action( 'admin_notices', array( Purge_Ui::class, 'render_admin_notice' ) );
+		add_action( 'admin_bar_menu', array( Purge_Ui::class, 'flag_admin_bar_result' ), 110 );
 
-		// While the page cache is off, every admin page says so (#594).
-		Cache_Off_Notice::boot();
+		// While the page cache is off, every admin page says so (#594). All
+		// of its hooks are admin screens and admin-post.php.
+		if ( is_admin() ) {
+			Cache_Off_Notice::boot();
+		}
+
+		// The edge-mode probe requests a page of this site, answered here on
+		// `init`. It is hooked here rather than in HealthModule::boot() so a
+		// page view can leave that module unbooted (#1180). Only a request
+		// carrying the probe's query argument can be one it answers.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- presence check only; maybe_answer() verifies the token.
+		if ( isset( $_GET[ self::EDGE_PROBE_PARAM ] ) ) {
+			Edge_Mode_Probe::boot();
+		}
+		// The main-image choice stored on a post: its post meta, meta box and
+		// editor panel. Hooked here rather than in ResourceHintsModule::boot()
+		// for the same reason.
+		\XSpeed\Modules\ResourceHints\Lcp_Choice::boot();
 
 		// Phase 0 architecture — managers + Free modules. v1 services
 		// (Cache/Minifier/Gzip) are NOT yet Modules; they'll be refactored
 		// in a follow-up PR with parity tests.
-		Conflict_Registry::boot();
+		// Conflict_Registry::boot(), spelled out by class name (#1180).
+		add_action( 'activated_plugin', array( Conflict_Registry::class, 'invalidate' ) );
+		add_action( 'deactivated_plugin', array( Conflict_Registry::class, 'invalidate' ) );
 
 		// Read-only page-cache ownership evidence, behind the same
 		// activation/deactivation invalidation as the conflict matrix.
-		Page_Cache_Detector::boot();
+		// Page_Cache_Detector::boot().
+		add_action( 'activated_plugin', array( Page_Cache_Detector::class, 'invalidate' ) );
+		add_action( 'deactivated_plugin', array( Page_Cache_Detector::class, 'invalidate' ) );
 
 		// Integrations that clear OTHER plugins' caches of rendered output
 		// (Elementor's element cache + generated CSS). Registers a listener
 		// only; nothing runs until Cache::purge_render_caches() asks.
-		Render_Caches::boot();
+		// Render_Caches::boot().
+		add_filter( 'xspeed_purge_third_party_render_caches', array( Render_Caches::class, 'purge_elementor' ), 10, 2 );
 		// Forwarding needs no boot(): Cache::dispatch_purge_event() calls
 		// Server_Caches::forward() directly so a throwing third-party listener
 		// cannot skip it. Both built-in server-cache adapters live behind it —
@@ -196,11 +261,15 @@ class Plugin {
 		// booted here. This boot() registers one listener only: the single
 		// purge that runs after an import, which the nginx adapter's import
 		// gate stands down in favour of.
-		Server_Caches::boot();
+		// Server_Caches::boot().
+		add_action( 'import_end', array( Server_Caches::class, 'purge_after_import' ) );
 
 		// Remembers the terms a post had before a save, so a narrow purge
 		// can clear the category it left as well as the one it joined.
-		Affected_Pages::boot();
+		// Affected_Pages::boot(), spelled out so its 58 KB loads only when a
+		// post is saved (#1180).
+		add_action( 'set_object_terms', array( Affected_Pages::class, 'remember_old_terms' ), 10, 6 );
+		add_action( 'save_post', array( Affected_Pages::class, 'forget_list_pages_on_save' ), 5, 2 );
 		// Records which pages run a post list of their own (a page builder
 		// grid, a related-posts block), so a narrow purge clears them too.
 		Listing_Pages::boot();
@@ -208,7 +277,9 @@ class Plugin {
 		// Tell WP Statistics and Slimstat not to count the warmer, the
 		// benchmark and the verifier as visitors. Record-time filters only;
 		// see the class for why the tracking snippet itself is left alone.
-		Self_Traffic::boot();
+		// Self_Traffic::boot().
+		add_filter( 'wp_statistics_exclusion_robots', array( Self_Traffic::class, 'add_to_robot_list' ) );
+		add_filter( 'slimstat_filter_pageview_stat_init', array( Self_Traffic::class, 'drop_slimstat_hit' ) );
 
 		// Register Free modules via the same action xspeed-pro uses, so
 		// the bootstrap path is symmetric across tiers.
@@ -682,10 +753,12 @@ class Plugin {
 			return;
 		}
 		$names = array(
-			Server::OPT_CACHED_TYPE,
+			// Server::OPT_CACHED_TYPE, spelled out so a page view need not
+			// load Server for its name (PluginBootLoadsTest).
+			'xspeed_server_type',
 			'xspeed_overridden_constants',
 		);
-		foreach ( array_keys( Module_Registry::all() ) as $slug ) {
+		foreach ( Module_Registry::slugs() as $slug ) {
 			$names[] = Settings_Manager::OPTION_PREFIX . $slug;
 		}
 		if ( is_admin() ) {
@@ -715,6 +788,12 @@ class Plugin {
 					'xspeed_stats',
 					'xspeed_hit_buffer',
 					'xspeed_preloader_firewall_block',
+					// Also read on every admin page; after an object cache
+					// flush each was a query of its own (#1187).
+					'xspeed_hub_pm_request',
+					'xspeed_security_purge_attempt_1_4_3',
+					'xspeed_oc_eviction_readings',
+					'xspeed_memo_object_dropin_owner',
 					'wp_rocket_settings',
 					'w3tc_config',
 					'w3tc_master_settings',
@@ -864,73 +943,230 @@ class Plugin {
 	}
 
 	/**
-	 * The Free modules, in the order they register. Add new modules here.
+	 * The Free modules by slug, in the order they register. Add new modules
+	 * here. The key is the class's SLUG, so a module registers without its
+	 * file being loaded (PluginFreeModulesListTest).
 	 *
-	 * xspeed.php checks that each class can be loaded before the plugin
+	 * xspeed.php checks that each class's file is there before the plugin
 	 * boots, from this same list. It used to find the list by reading this
 	 * file and matching its `new` calls on every request (#1028).
 	 */
 	public const FREE_MODULES = array(
-		\XSpeed\Modules\Cache\CacheModule::class,
-		\XSpeed\Modules\Health\HealthModule::class,
+		'cache'               => \XSpeed\Modules\Cache\CacheModule::class,
+		'health'              => \XSpeed\Modules\Health\HealthModule::class,
 		// Settings — owns no settings itself; it's the CLI/MCP surface over
 		// Settings_Manager. Registering it is what makes `xspeed settings`
 		// exist, which is what keeps the curated get_settings/update_settings
 		// tools in the MCP catalog. (#149/#153)
-		\XSpeed\Modules\Settings\SettingsModule::class,
+		'settings'            => \XSpeed\Modules\Settings\SettingsModule::class,
 		// External performance scores (PSI / GTmetrix) — Free, off by
 		// default. Rendered inside the Health host page's PageSpeed tab, so
 		// it has no sidebar row of its own.
-		\XSpeed\Modules\Score\ScoreModule::class,
-		\XSpeed\Modules\Preloader\PreloaderModule::class,
-		\XSpeed\Modules\Heartbeat\HeartbeatModule::class,
-		\XSpeed\Modules\Minify\MinifyModule::class,
-		\XSpeed\Modules\Gzip\GzipModule::class,
-		\XSpeed\Modules\Lazy\LazyModule::class,
-		\XSpeed\Modules\Bloat\BloatModule::class,
-		\XSpeed\Modules\Database\DatabaseModule::class,
-		\XSpeed\Modules\Cdn\CdnModule::class,
-		\XSpeed\Modules\Cloudflare\CloudflareModule::class,
-		\XSpeed\Modules\ObjectCache\ObjectCacheModule::class,
-		\XSpeed\Modules\BrowserCache\BrowserCacheModule::class,
+		'score'               => \XSpeed\Modules\Score\ScoreModule::class,
+		'preloader'           => \XSpeed\Modules\Preloader\PreloaderModule::class,
+		'heartbeat'           => \XSpeed\Modules\Heartbeat\HeartbeatModule::class,
+		'minify'              => \XSpeed\Modules\Minify\MinifyModule::class,
+		'gzip'                => \XSpeed\Modules\Gzip\GzipModule::class,
+		'lazy'                => \XSpeed\Modules\Lazy\LazyModule::class,
+		'bloat'               => \XSpeed\Modules\Bloat\BloatModule::class,
+		'database'            => \XSpeed\Modules\Database\DatabaseModule::class,
+		'cdn'                 => \XSpeed\Modules\Cdn\CdnModule::class,
+		'cloudflare'          => \XSpeed\Modules\Cloudflare\CloudflareModule::class,
+		'object-cache'        => \XSpeed\Modules\ObjectCache\ObjectCacheModule::class,
+		'browser-cache'       => \XSpeed\Modules\BrowserCache\BrowserCacheModule::class,
 		// Advanced Cache — a Free container row that gathers the Pro
 		// cache-coverage features (404 / search / feed / REST / rules /
 		// maintenance) into one sidebar sub-item (FBS-83633).
-		\XSpeed\Modules\CacheCoverage\CacheCoverageModule::class,
-		\XSpeed\Modules\Fonts\FontsModule::class,
-		\XSpeed\Modules\LocalAnalytics\LocalAnalyticsModule::class,
-		\XSpeed\Modules\TurboRender\TurboRenderModule::class,
-		\XSpeed\Modules\ResourceHints\ResourceHintsModule::class,
-		\XSpeed\Modules\ThirdPartyAssets\ThirdPartyAssetsModule::class,
+		'cache-coverage'      => \XSpeed\Modules\CacheCoverage\CacheCoverageModule::class,
+		'fonts'               => \XSpeed\Modules\Fonts\FontsModule::class,
+		'local-analytics'     => \XSpeed\Modules\LocalAnalytics\LocalAnalyticsModule::class,
+		'turbo-render'        => \XSpeed\Modules\TurboRender\TurboRenderModule::class,
+		'resource-hints'      => \XSpeed\Modules\ResourceHints\ResourceHintsModule::class,
+		'third-party-assets'  => \XSpeed\Modules\ThirdPartyAssets\ThirdPartyAssetsModule::class,
 		// AI Privacy (GDPR off-switch) ships in Free even though every AI
 		// *feature* is Pro — privacy is a right, not a paid tier. FEATURES.md
 		// §AI row 6 mandates it. Without this registration the module was dead
 		// code: no REST/settings surface, the promised off-switch unreachable
 		// (FBS-83633 Bug 1). It carries its own cli_commands() so it satisfies
 		// the CLI/MCP coverage guard once registered.
-		\XSpeed\Modules\AIPrivacy\AIPrivacyModule::class,
+		'ai-privacy'          => \XSpeed\Modules\AIPrivacy\AIPrivacyModule::class,
 		// Migration moved Pro → Free: it's an acquisition/onboarding feature
 		// (detect a competing caching plugin, import its settings, switch over),
 		// so it must work without a Pro license. Agency-scale extras (profiles,
 		// bulk multisite, host presets) remain Pro.
-		\XSpeed\Modules\Migration\MigrationModule::class,
+		'migration'           => \XSpeed\Modules\Migration\MigrationModule::class,
 		// Help & Support moved Pro → Free: a ticket link + read-only system
 		// snapshot is onboarding/diagnostics, not a paid value-add, so every
 		// user gets it. The snapshot degrades gracefully without Pro (Pro
 		// version/license fields fall back to defaults via defined()/get_option).
-		\XSpeed\Modules\Support\SupportModule::class,
+		'support'             => \XSpeed\Modules\Support\SupportModule::class,
 		// The dashboard control for usage-analytics consent. Consent used to
 		// be collectable only in the wizard and withdrawable nowhere, while
 		// the wizard and readme both promised a dashboard switch. (#437)
-		\XSpeed\Modules\Privacy\PrivacyModule::class,
+		'privacy'             => \XSpeed\Modules\Privacy\PrivacyModule::class,
+		// Signed compatibility rules downloaded between releases, off until
+		// the site owner turns them on. (#1048)
+		'compat-rules'        => \XSpeed\Modules\CompatRules\CompatRulesModule::class,
 		// `xspeed plugins`: install and manage other plugins for the connected
 		// service. No settings and no panel; remote installs need a grant.
-		\XSpeed\Modules\Plugins\PluginsModule::class,
+		'plugins'             => \XSpeed\Modules\Plugins\PluginsModule::class,
 		// MCP remote control (AI assistants) — Free. The plugin serves the
 		// MCP protocol at the site's own /xspeed/mcp URL; the only gate is
 		// the per-site connection token an admin mints via Connect. No
 		// license, no hosted infra. See IMPLEMENTATION.md §17.
-		\XSpeed\Modules\Mcp\McpModule::class,
+		'mcp'                 => \XSpeed\Modules\Mcp\McpModule::class,
+	);
+
+	/**
+	 * Free modules a page view boots only when one of these hooks runs, by
+	 * slug. See Module_Registry::defer().
+	 *
+	 * Each boot() hooks only what a page view does not run: admin screens,
+	 * AJAX, cron events, writes to the module's own option, and filters only
+	 * an admin or REST path applies. Loading their classes on a page view
+	 * cost about 400 KB of compiled PHP, recompiled on every request when
+	 * the opcache was full (#1180). DeferredModuleHooksTest checks that each
+	 * list holds every hook its module's boot() adds, and that the constants
+	 * spelled out here match their classes.
+	 */
+	public const DEFERRED_MODULES = array(
+		'health'         => array(
+			'site_status_tests',
+			'xspeed_cookie_probe_refresh',    // Cookie_Inspector::CRON_HOOK.
+			'xspeed_edge_mode_probe_refresh', // Edge_Mode_Probe::CRON_HOOK.
+		),
+		'settings'       => array(),
+		'score'          => array(),
+		'gzip'           => array( 'update_option_xspeed_module_gzip', 'add_option_xspeed_module_gzip' ),
+		'browser-cache'  => array( 'update_option_xspeed_module_browser-cache', 'add_option_xspeed_module_browser-cache' ),
+		'cache-coverage' => array(),
+		'ai-privacy'     => array( 'xspeed_ai_can_collect_data' ),
+		'migration'      => array(
+			'admin_notices',
+			'pre_current_active_plugins',
+			'admin_init',
+			'wp_ajax_xspeed_migrate_now',
+			'xspeed_module_descriptor',
+		),
+		'support'        => array(),
+		'plugins'        => array( 'xspeed_plugin_install_grant_valid' ),
+		'compat-rules'   => array(
+			'xspeed_compat_rules_refresh', // Compat_Rules::CRON_HOOK.
+			'xspeed_settings_saved',
+			'admin_init',
+		),
+		'preloader'      => array(
+			'xspeed_preloader_tick', // PreloaderModule::TICK_HOOK.
+			'xspeed_preloader_recurring',
+			'update_option_xspeed_module_preloader',
+			'add_option_xspeed_module_preloader',
+			'transition_post_status',
+			'comment_post',
+		),
+	);
+
+	/**
+	 * Free modules a page view boots on `init` only while their feature is
+	 * on, by slug: `hooks` as in DEFERRED_MODULES, and the settings that
+	 * module's own `init` check reads, as Module_Registry::defer() takes
+	 * them. `fields` copies the module's PLAIN_FIELDS for those keys,
+	 * `migrated` its newest migration and `stored` its STORED_SWITCHES
+	 * (DeferredModuleHooksTest).
+	 *
+	 * Switched off, each of these hooks nothing a page view runs, yet its
+	 * class loaded on every request to find that out (#1180).
+	 */
+	public const DEFERRED_WHEN_OFF = array(
+		'minify'             => array(
+			'hooks'    => array( 'update_option_xspeed_module_minify' ),
+			'fields'   => array(
+				'minify_css'           => false,
+				'minify_js'            => false,
+				'remove_query_strings' => false,
+				'defer_js'             => false,
+				'delay_js'             => false,
+				'async_css'            => false,
+				'combine_css'          => false,
+				'combine_js'           => false,
+			),
+			'migrated' => '1.3.0',
+			// boot copies a 1.0 setting into a missing row.
+			'row'      => true,
+		),
+		'lazy'               => array(
+			'hooks'  => array(),
+			'fields' => array(
+				'lazy_images'            => true,
+				'lazy_iframes'           => true,
+				'video_facade'           => false,
+				'lazy_videos'            => true,
+				'lazy_background_images' => false,
+				'add_missing_dimensions' => true,
+			),
+		),
+		'bloat'              => array(
+			'hooks'  => array(),
+			'fields' => array(
+				'disable_emojis'             => false,
+				'disable_dashicons_frontend' => false,
+				'disable_oembed'             => false,
+				'disable_rss_feeds'          => false,
+				'disable_xmlrpc'             => false,
+				'strip_jquery_migrate'       => false,
+				'strip_editor_styles'        => false,
+				'remove_rsd_link'            => false,
+				'remove_shortlink'           => false,
+				'remove_rest_api_links'      => false,
+				'hide_wp_version'            => false,
+				'disable_self_pingbacks'     => false,
+				'restrict_rest_to_authed'    => false,
+			),
+			'migrated' => '1.1.0',
+			// BloatModule::STORED_SWITCHES.
+			'stored'   => array( 'woo_store_only_assets' ),
+		),
+		'cdn'                => array(
+			'hooks'  => array( 'pre_update_option_xspeed_module_cdn', 'update_option_xspeed_module_cdn' ),
+			'fields' => array( 'enabled' => false ),
+		),
+		'cloudflare'         => array(
+			'hooks'    => array( 'xspeed_rest_settings_patch_saved' ),
+			'fields'   => array( 'enabled' => false ),
+			'migrated' => '1.1.0',
+		),
+		'fonts'              => array(
+			'hooks'    => array(),
+			'fields'   => array(
+				'font_display_swap' => true,
+				'async_google_css'  => false,
+				'preload_fonts'     => array(),
+			),
+			'migrated' => '1.1.0',
+		),
+		'local-analytics'    => array(
+			'hooks'  => array(
+				'xspeed_local_analytics_fetch', // Local_Analytics_Store::CRON_HOOK.
+				'update_option_xspeed_module_local-analytics',
+			),
+			'fields' => array( 'enabled' => false ),
+		),
+		'turbo-render'       => array(
+			'hooks'    => array(),
+			'fields'   => array( 'enabled' => null ),
+			'migrated' => '1.1.0',
+		),
+		'resource-hints'     => array(
+			'hooks'    => array(),
+			'fields'   => array( 'enabled' => true ),
+			'migrated' => '1.4.0',
+		),
+		'third-party-assets' => array(
+			'hooks'  => array(
+				'xspeed_tpa_fetch',   // ThirdPartyAssetsModule::FETCH_HOOK.
+				'xspeed_tpa_refresh', // ThirdPartyAssetsModule::REFRESH_HOOK.
+			),
+			'fields' => array( 'enabled' => false ),
+		),
 	);
 
 	/**
@@ -938,8 +1174,14 @@ class Plugin {
 	 * plugin hooks the same action separately.
 	 */
 	public function register_free_modules(): void {
-		foreach ( self::FREE_MODULES as $class ) {
-			Module_Registry::register( new $class() );
+		foreach ( self::FREE_MODULES as $slug => $class ) {
+			Module_Registry::register_class( $slug, $class );
+		}
+		foreach ( self::DEFERRED_MODULES as $slug => $hooks ) {
+			Module_Registry::defer( $slug, $hooks );
+		}
+		foreach ( self::DEFERRED_WHEN_OFF as $slug => $spec ) {
+			Module_Registry::defer( $slug, $spec['hooks'], $spec );
 		}
 	}
 
@@ -965,7 +1207,30 @@ class Plugin {
 	 * e.g. on the activation hook before init() runs).
 	 */
 	public function usage_tracker(): ?Usage_Tracker {
+		if ( null === $this->usage_tracker ) {
+			$this->start_plugin_tracking();
+		}
 		return $this->usage_tracker;
+	}
+
+	/**
+	 * Build the REST API, REST cache and setup wizard routes.
+	 *
+	 * On `rest_api_init` at priority 0, so the routes they register there at
+	 * the default priority still run in this same pass. Every other hook
+	 * they add runs in a REST request after this, or on an admin screen,
+	 * where init() has built Onboarding already (#1180).
+	 */
+	public function boot_rest_services(): void {
+		if ( $this->rest_booted ) {
+			return;
+		}
+		$this->rest_booted = true;
+		new Rest_Api();
+		new Rest_Cache();
+		if ( ! is_admin() ) {
+			new Onboarding();
+		}
 	}
 
 	public static function activate() {

@@ -161,6 +161,10 @@ final class CacheModule extends Module {
 		'mobile_separate'     => false,
 	);
 
+	/** Cache_GC::CRON_HOOK and STATIC_CRON_HOOK. BootHookNamesTest keeps them equal. */
+	public const GC_HOOK        = 'xspeed_gc';
+	public const GC_STATIC_HOOK = 'xspeed_gc_static';
+
 	/**
 	 * Default cache lifetime in hours (7 days).
 	 *
@@ -285,7 +289,7 @@ final class CacheModule extends Module {
 				'label'       => __( 'Clear only the pages a change affects', 'xspeed' ),
 				'description' => __( 'When you publish, edit or delete a post, clear that post, the pages that list it and its feeds instead of the whole site. Pages with a post grid from a page builder, a block plugin or the theme are noted as they are built and cleared when the change can affect their list; turn this off if a grid still shows an old list.', 'xspeed' ),
 				'info_title'  => __( 'Which pages are cleared', 'xspeed' ),
-				'info'        => __( 'The post, its old address if it moved, the home page, the blog page, its categories, tags and author pages with every page of each, the date archives, feeds, the posts next to it, pages that show a Latest Posts or Query Loop block, directly or in a synced pattern, and pages noted running a post grid of their own (a page builder, block plugin, related-posts or theme list) that the change can affect. If your theme shows a list that can be on any page, and the change alters it, xSpeed clears the whole site instead: a Recent Posts, Archives or Calendar widget, a post list block, or a latest-posts grid from a page builder or plugin (usually a new post, or an edit to one of the newest few it shows), a page list or menu (a page published, withdrawn, renamed or moved), or a Categories or Tag Cloud list (a post moved to other categories or tags). While a widget from another plugin is active (an events list, for example), a change to a custom post type clears the whole site, and so does a change to a theme builder layout such as a Thrive symbol or template.', 'xspeed' ),
+				'info'        => __( 'The post, its old address if it moved, the home page, the blog page, its categories, tags and author pages with every page of each, the date archives, feeds, the posts next to it, pages that show a Latest Posts or Query Loop block, directly or in a synced pattern, and pages noted running a post grid of their own (a page builder, block plugin, related-posts or theme list) that the change can affect. If your theme shows a list that can be on any page, and the change alters it, xSpeed clears the whole site instead: a Recent Posts, Archives or Calendar widget, a post list block, or a latest-posts grid from a page builder or plugin (usually a new post, or an edit to one of the newest few it shows), a page list or menu (a page published, withdrawn, renamed or moved), or a Categories or Tag Cloud list (a post moved to other categories or tags). While a widget from another plugin is active (an events list, for example), a change to a custom post type clears the whole site, and so does a change to a theme builder layout such as a Thrive symbol or template. WooCommerce blocks and widgets only list products, so saving other content never clears the whole site because of them. Saving a product clears the product, the shop, its categories and tags, and pages xSpeed has seen showing it, including other products\' related products and upsells.', 'xspeed' ),
 			),
 			'mobile_separate' => array(
 				'type'        => 'bool',
@@ -533,16 +537,31 @@ final class CacheModule extends Module {
 		// Time-driven collection of expired entries and superseded minified
 		// assets. Scheduled here as well as in activate() because a site that
 		// upgrades into this version never runs the activation hook again.
-		add_action( \XSpeed\Cache_GC::CRON_HOOK, array( \XSpeed\Cache_GC::class, 'run' ) );
-		add_action( \XSpeed\Cache_GC::STATIC_CRON_HOOK, array( \XSpeed\Cache_GC::class, 'run_static' ) );
+		// The hook names are spelled out so Cache_GC loads only when one runs
+		// or an event is missing (#1180).
+		add_action( self::GC_HOOK, array( \XSpeed\Cache_GC::class, 'run' ) );
+		add_action( self::GC_STATIC_HOOK, array( \XSpeed\Cache_GC::class, 'run_static' ) );
 		// Not before init: wp_schedule_event() runs the cron_schedules filter,
 		// where WooCommerce translates its labels, which logs a "translation
 		// loading triggered too early" notice.
 		if ( did_action( 'init' ) ) {
-			\XSpeed\Cache_GC::ensure_scheduled();
+			self::ensure_gc_scheduled();
 		} else {
-			add_action( 'init', array( \XSpeed\Cache_GC::class, 'ensure_scheduled' ) );
+			add_action( 'init', array( self::class, 'ensure_gc_scheduled' ) );
 		}
+	}
+
+	/**
+	 * Schedule the collection events when one is missing.
+	 *
+	 * Runs on every request. Both events are nearly always scheduled, so it
+	 * checks them here and loads Cache_GC only to schedule one (#1180).
+	 */
+	public static function ensure_gc_scheduled(): void {
+		if ( wp_next_scheduled( self::GC_HOOK ) && wp_next_scheduled( self::GC_STATIC_HOOK ) ) {
+			return;
+		}
+		\XSpeed\Cache_GC::ensure_scheduled();
 	}
 
 	public function activate(): void {

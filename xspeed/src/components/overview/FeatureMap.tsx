@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Lock, ArrowRight } from 'lucide-react';
+import { Lock, ArrowRight, AlertTriangle } from 'lucide-react';
 import { ModuleIcon } from '../ModuleIcon';
 import { AddonTag } from '../AddonTag';
 import { useProState } from '../../upsell/useTier';
@@ -19,7 +19,7 @@ const CURATED_PER_GROUP = 3;
  */
 const CURATED_GROUP_IDS = ['cache', 'performance', 'network', 'tools'];
 
-type FeatureState = 'on' | 'off' | 'locked' | 'needs' | null;
+type FeatureState = 'on' | 'off' | 'locked' | 'needs' | 'fault' | null;
 
 function featureState(m: ModuleDescriptor, proUnlicensed: boolean): FeatureState {
   if (m.locked) return 'locked';
@@ -30,6 +30,7 @@ function featureState(m: ModuleDescriptor, proUnlicensed: boolean): FeatureState
   // own page header already shows this in place of On/Off; the row has to
   // agree with it, or a module that cannot run yet reads as merely "Off".
   if (m.status_label) return 'needs';
+  if (m.active !== true && m.fault) return 'fault';
   // Same source as the sidebar's "N on" badge: the descriptor's `active`,
   // which each module computes server-side. Reading `settings.enabled` here
   // showed no pill at all for page caching, Minify, Lazy and MCP — none of
@@ -39,7 +40,7 @@ function featureState(m: ModuleDescriptor, proUnlicensed: boolean): FeatureState
   return null;
 }
 
-function StatePill({ state }: { state: FeatureState }) {
+function StatePill({ state, fault }: { state: FeatureState; fault?: string | null }) {
   if (state === 'locked') {
     return (
       <span className="inline-flex items-center gap-1 text-[11px] text-ink-soft">
@@ -58,6 +59,14 @@ function StatePill({ state }: { state: FeatureState }) {
   }
   if (state === 'off') {
     return <span className="text-[11px] text-muted">{__('Off')}</span>;
+  }
+  if (state === 'fault') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] text-warning">
+        <AlertTriangle size={11} aria-hidden="true" />
+        {fault}
+      </span>
+    );
   }
   return null;
 }
@@ -158,7 +167,7 @@ export function FeatureMap({
                         <span className="flex-1 min-w-0 truncate text-[13px] text-ink-soft">
                           {m.label}
                         </span>
-                        <StatePill state={featureState(m, proUnlicensed)} />
+                        <StatePill state={featureState(m, proUnlicensed)} fault={m.fault} />
                       </>
                     )}
                   </button>

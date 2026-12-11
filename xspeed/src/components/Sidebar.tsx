@@ -202,7 +202,9 @@ export function Sidebar({
   const onCount = (slugs: string[]): number =>
     slugs.reduce((n, slug) => {
       const m = modules.find((mod) => mod.slug === slug);
-      return n + (m?.active === true ? 1 : 0);
+      // A module switched on but failing (its `fault`) still counts: the
+      // admin turned it on, and the badge dropping read as it being off. (#1071)
+      return n + (m?.active === true || m?.fault ? 1 : 0);
     }, 0);
 
   /*

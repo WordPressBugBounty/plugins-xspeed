@@ -103,6 +103,9 @@ if ( ! function_exists( 'xspeed_oc_config' ) ) {
 			'servers'    => array( 'XSPEED_OC_SERVERS', 'WP_REDIS_CLUSTER', 'WP_REDIS_SERVERS' ),
 			'service'    => array( 'XSPEED_OC_SENTINEL', 'WP_REDIS_SENTINEL' ),
 			'client'     => array( 'XSPEED_OC_CLIENT', 'WP_REDIS_CLIENT' ),
+			// Memory (#935): Redis Object Cache's names answer too.
+			'maxttl'     => array( 'XSPEED_OC_MAXTTL', 'WP_REDIS_MAXTTL' ),
+			'serializer' => array( 'XSPEED_OC_SERIALIZER', 'WP_REDIS_IGBINARY' ),
 		);
 		/*
 		 * This drop-in's short keys mapped to the schema field names the
@@ -129,6 +132,8 @@ if ( ! function_exists( 'xspeed_oc_config' ) ) {
 			'servers'    => 'redis_servers',
 			'service'    => 'redis_sentinel_service',
 			'client'     => 'redis_client',
+			'maxttl'     => 'maxttl',
+			'serializer' => 'serializer',
 		);
 
 		/*
@@ -375,6 +380,7 @@ if ( ! function_exists( 'xspeed_oc_constant_readers' ) ) {
 			'servers'    => 'read_servers',
 			'service'    => 'read_service',
 			'client'     => 'read_client',
+			'serializer' => 'read_serializer',
 		);
 	}
 }
@@ -547,28 +553,16 @@ if ( ! function_exists( 'xspeed_oc_sidecar' ) ) {
 	}
 }
 
-if ( ! function_exists( 'xspeed_oc_salt' ) ) {
+if ( ! function_exists( 'xspeed_oc_seed' ) ) {
 	/**
-	 * Resolve the salt that namespaces this site's keys.
+	 * What a derived salt is made from: the site URL, database and table
+	 * prefix, or the install path when no URL is defined.
 	 *
-	 * Normally the salt constant is written into wp-config.php on enable. When
-	 * wp-config is NOT writable (some managed hosts) the drop-in still gets
-	 * installed, so without a fallback every key would come out as
-	 * `:{blog}:{group}:{key}` — identical on every install. Two sites sharing a
-	 * Redis/Memcached server would then read each other's blog-details /
-	 * blog-lookup entries and the second site would redirect to the first.
+	 * Object_Cache::seed() builds the same string.
 	 *
-	 * Derived the same way Object_Cache::derive_salt() does, so a site keeps
-	 * the same namespace whether the constant is present or not.
-	 *
-	 * @return string Non-empty salt.
+	 * @return string
 	 */
-	function xspeed_oc_salt() {
-		$salt = (string) xspeed_oc_config( 'salt', '' );
-		if ( '' !== $salt ) {
-			return $salt;
-		}
-
+	function xspeed_oc_seed() {
 		global $table_prefix;
 
 		$url = '';
@@ -601,7 +595,67 @@ if ( ! function_exists( 'xspeed_oc_salt' ) ) {
 			$seed = 'xspeed';
 		}
 
-		return 'xs' . substr( md5( $seed ), 0, 12 );
+		return $seed;
+	}
+}
+
+if ( ! function_exists( 'xspeed_oc_salt' ) ) {
+	/**
+	 * Resolve the salt that namespaces this site's keys, as every drop-in
+	 * up to #1181 did: the configured salt, else `xs` and 12 hex digits
+	 * derived from the site. A drop-in from before the update running
+	 * against the same Redis uses this value, so the long keys and their
+	 * counter stay under it (see xspeed_oc_key_salt()).
+	 *
+	 * Normally the salt constant is written into wp-config.php on enable. When
+	 * wp-config is NOT writable (some managed hosts) the drop-in still gets
+	 * installed, so without a fallback every key would come out as
+	 * `:{blog}:{group}:{key}` — identical on every install. Two sites sharing a
+	 * Redis/Memcached server would then read each other's blog-details /
+	 * blog-lookup entries and the second site would redirect to the first.
+	 *
+	 * Derived the same way Object_Cache::legacy_derived_salt() does, so a
+	 * site keeps the same namespace whether the constant is present or not.
+	 *
+	 * @return string Non-empty salt.
+	 */
+	function xspeed_oc_salt() {
+		$salt = (string) xspeed_oc_config( 'salt', '' );
+		if ( '' !== $salt ) {
+			return $salt;
+		}
+		return 'xs' . substr( md5( xspeed_oc_seed() ), 0, 12 );
+	}
+}
+
+if ( ! function_exists( 'xspeed_oc_key_salt' ) ) {
+	/**
+	 * The salt of the short Redis keys (#1181): the derived salt in 8
+	 * base-36 characters where xspeed_oc_salt() gives the derived 14, and
+	 * any salt a host or admin chose exactly as it is, since an ACL host
+	 * grants `~{salt}:*` and nothing else.
+	 *
+	 * A written XSPEED_OC_SALT counts as derived when it is the value this
+	 * site derives: enable() wrote that value, so on most sites the
+	 * constant holds it. The line itself stays, so a drop-in from before
+	 * the update keeps naming the same long keys.
+	 *
+	 * 8 base-36 characters are 36^8 = 2.8e12 values (41.4 bits). Among n
+	 * sites sharing one Redis the chance any two match is about
+	 * n^2 / (2 * 36^8): 1.8e-9 for 100 sites, 1.8e-7 for 1,000, 1.8e-5 for
+	 * 10,000. Object_Cache::short_salt() applies the same rule.
+	 *
+	 * @param string $salt xspeed_oc_salt().
+	 * @return string
+	 */
+	function xspeed_oc_key_salt( $salt ) {
+		$seed = xspeed_oc_seed();
+		if ( 'xs' . substr( md5( $seed ), 0, 12 ) !== $salt ) {
+			return $salt;
+		}
+		// 11 hex digits (44 bits) folded into 36^8, exact in a float.
+		$n = fmod( (float) hexdec( substr( md5( $seed ), 0, 11 ) ), 2821109907456.0 );
+		return str_pad( base_convert( sprintf( '%.0f', $n ), 10, 36 ), 8, '0', STR_PAD_LEFT );
 	}
 }
 
@@ -1200,8 +1254,17 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 */
 		public $degraded = false;
 
-		/** @var string Key salt / prefix. */
+		/** @var string Key salt / prefix (xspeed_oc_key_salt()). */
 		private $salt = '';
+
+		/**
+		 * @var string The salt a drop-in from before #1181 uses on this site
+		 * (xspeed_oc_salt()). The long keys, their counter and a flush in
+		 * the long layout stay under it, so both drop-ins see each other's
+		 * writes and flushes during a rolling deploy. The same as $salt
+		 * unless the salt is derived, on Redis without Cluster.
+		 */
+		private $lsalt = '';
 
 		/**
 		 * @var string Why the backend is not in use, '' while it is: one of
@@ -1316,18 +1379,66 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		/** Option row holding the last refused write, read by status. */
 		const REFUSAL_OPTION = 'xspeed_oc_write_refused';
 
-		/** Option holding the generation floor (see generation_floor()). */
+		/** Option holding Memcached's generation floor (see generation_floor()). */
 		const GENERATION_OPTION = 'xspeed_oc_generation';
 
 		/**
-		 * Suffix of the Redis generation counter, `{salt}:generation`. No key
-		 * shape a flush, sweep or cleanup deletes can match it: those all
-		 * need a digit or `g` plus digits after `{salt}:`.
+		 * Option holding Redis's generation floor. Its own row since the
+		 * short keys (#1181): the counter they number from starts again
+		 * at 1, below the millisecond values the old counter reached.
 		 */
-		const REDIS_COUNTER_SUFFIX = ':generation';
+		const REDIS_FLOOR_OPTION = 'xspeed_oc_gen';
+
+		/**
+		 * Suffix of the Redis generation counter, `{salt}:gen`. No value key
+		 * can match it: those carry an uppercase letter after `{salt}:`.
+		 */
+		const REDIS_COUNTER_SUFFIX = ':gen';
+
+		/**
+		 * Suffix of the counter the long keys (`{salt}:g{n}:{blog}:`) used
+		 * up to #1181. Only the upgrade and the reclaim touch it.
+		 */
+		const LEGACY_COUNTER_SUFFIX = ':generation';
+
+		/**
+		 * What follows a neighbouring salt in its keys, after its `:`: a
+		 * value key, a counter or a stats key. A salt may contain `:` and
+		 * `.` (`{salt}:g5:3`, `{salt}:B.shop`), so its keys can start with a
+		 * head of this salt. NEIGHBOUR keeps them out of a match, but only
+		 * where the keys matched are already dead: the long keys while the
+		 * short ones are in use, and the flat 1.4.4 keys, in
+		 * redis_flush_by_delete(). A flush of keys still in use (the current
+		 * generation in it, flush_group(), flush_blog()) takes no lookahead:
+		 * it deletes every key of this salt whatever its name, and a
+		 * neighbour whose salt starts with the head only gets a miss (#1182).
+		 * Same as the plugin's Object_Cache::NEIGHBOUR_TAIL.
+		 */
+		const NEIGHBOUR_TAIL = '(?:[A-Z]+(?:[1-9][0-9]*)?\.[^:]*:|g[0-9]+:[0-9]+:[^:]*:|stats:[^:]*\z|gen\z|generation\z)';
+
+		/** NEIGHBOUR_TAIL as a lookahead after a head that ends in `:`. */
+		const NEIGHBOUR = '(?!(?s:.*:)?' . self::NEIGHBOUR_TAIL . ')';
 
 		/** Cron hook that deletes Redis keys from earlier generations. */
 		const RECLAIM_HOOK = 'xspeed_oc_reclaim';
+
+		/** Seconds the end of a flushing request may spend deleting the generation it retired. */
+		const SHUTDOWN_RECLAIM_BUDGET = 0.25;
+
+		/**
+		 * Lifetime cap when none is set: none, as Redis Object Cache and
+		 * Object Cache Pro ship. An expiry costs Redis memory on every key
+		 * (about 25 bytes), which a warm site never gets back.
+		 */
+		const DEFAULT_MAXTTL = 0;
+
+		/**
+		 * First byte of a value written with igbinary. serialize() output
+		 * starts with a letter, a stored int with a digit or `-`, a codec's
+		 * wrap with "\0"; igbinary's own output starts with "\0" too, so it
+		 * carries this byte instead.
+		 */
+		const IGBINARY_MARK = "\x01";
 
 		/**
 		 * @var int|null Namespace generation, read once per request and
@@ -1358,6 +1469,30 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * Reads miss without a command until a write resolves it.
 		 */
 		private $generation_pending = false;
+
+		/**
+		 * @var bool True while the request numbers its keys from the
+		 * counter up to #1181, `{salt}:generation`, in the long layout
+		 * `{salt}:g{n}:{blog}:`. That counter exists only while a drop-in
+		 * from before #1181 may still run against this Redis, as on a
+		 * rolling deploy: in the same keys and counter as that drop-in,
+		 * each sees the other's flush, flush_group() and flush_blog().
+		 * The reclaim deletes the counter once no request writes it, and
+		 * every request moves to the short keys (see generation_moved()).
+		 */
+		private $long_mode = false;
+
+		/**
+		 * @var int Highest short-layout generation this request used, so a
+		 * counter it seeds again starts above it (generation_seed()).
+		 */
+		private $short_gen = 0;
+
+		/** @var int|null Generation $bid_head was built for. */
+		private $bid_gen = null;
+
+		/** @var string `{salt}:{token}` for $bid_gen (see bid()). */
+		private $bid_head = '';
 
 		/** @var int Current blog id (multisite prefixing). */
 		private $blog_prefix = 0;
@@ -1438,6 +1573,17 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		/** @var array<string,array{0:string,1:int}> group_lifetime() caps by group. */
 		private $ext_ttl = array();
 
+		/**
+		 * @var int Longest lifetime of a stored key in seconds, 0 for none.
+		 *          A key set without an expiry, or with a longer one, gets
+		 *          this one, so values nothing deletes leave Redis on their
+		 *          own (#935).
+		 */
+		private $maxttl = 0;
+
+		/** @var bool True when values are written with igbinary instead of serialize() (#935). */
+		private $igbinary = false;
+
 		/** @var array<string,array<string,int>> connection_options() by owner. */
 		private $ext_conn = array();
 
@@ -1468,8 +1614,21 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		public function __construct() {
 			$this->multisite   = function_exists( 'is_multisite' ) && is_multisite();
 			$this->blog_prefix = $this->multisite ? (int) get_current_blog_id() : 0;
-			$this->salt        = xspeed_oc_salt();
+			$this->lsalt       = xspeed_oc_salt();
 			$this->backend     = strtolower( (string) xspeed_oc_config( 'backend', 'redis' ) );
+			// Memcached keeps the salt it always had: it cannot list keys,
+			// so neither the old namespace nor its counter could be cleared.
+			// Cluster keeps it too: both counters are read in one MGET, which
+			// must not cross hash slots.
+			$this->salt = 'redis' === $this->backend && 'cluster' !== (string) xspeed_oc_config( 'topology', 'standalone' )
+				? xspeed_oc_key_salt( $this->lsalt )
+				: $this->lsalt;
+			$this->maxttl      = max( 0, (int) xspeed_oc_config( 'maxttl', self::DEFAULT_MAXTTL ) );
+			// Only a PHP that can write igbinary looks the setting up. One
+			// that cannot still reads serialize() values and takes an
+			// igbinary one as a miss (decode()), which the next write replaces.
+			$this->igbinary = function_exists( 'igbinary_serialize' ) && function_exists( 'igbinary_unserialize' )
+				&& 'igbinary' === strtolower( (string) xspeed_oc_config( 'serializer', 'php' ) );
 
 			// Non-persistent groups. We deliberately DO persist `options`
 			// (incl. the autoloaded `alloptions` blob), `comment`, and
@@ -1502,7 +1661,8 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			// was never stored on Cluster).
 			if ( 'redis' === $this->backend && 'cluster' === (string) xspeed_oc_config( 'topology', 'standalone' )
 				&& xspeed_oc_plugin_class( '\\XSpeed\\Redis_Topology', 'class-redis-topology.php' ) ) {
-				$this->salt = \XSpeed\Redis_Topology::cluster_salt( $this->salt );
+				$this->salt  = \XSpeed\Redis_Topology::cluster_salt( $this->salt );
+				$this->lsalt = $this->salt;
 			}
 			// Before connect(), so connection options apply to this request.
 			$extensions = xspeed_oc_extension_list( $expires );
@@ -1624,8 +1784,9 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 						if ( 'cluster' === $mode ) {
 							// One hash slot for the whole site: its MGETs and
 							// the generation counter never cross slots.
-							$this->salt = \XSpeed\Redis_Topology::cluster_salt( $this->salt );
-							$db         = 0;
+							$this->salt  = \XSpeed\Redis_Topology::cluster_salt( $this->salt );
+							$this->lsalt = $this->salt;
+							$db          = 0;
 						}
 						$this->conn_args = array( $timeout, $read_timeout, $persist, $db, $user, $pass );
 						if ( '' !== $this->client && 'standalone' !== $mode ) {
@@ -1945,7 +2106,20 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 					return null;
 				}
 				if ( '' !== $service ) {
-					$found = \XSpeed\Redis_Topology::sentinel_reply( $this->node_raw( $conn, array( 'SENTINEL', 'get-master-addr-by-name', $service ) ) );
+					$found = $this->sentinel_primary( $conn, $service );
+					// A sentinel with requirepass answers NOAUTH until it
+					// gets a password: the Redis login, as Object Cache Pro
+					// sends it, or the password alone when the sentinel has
+					// no such user. A sentinel without one is asked first,
+					// so it never sees an AUTH it would refuse. (#1130)
+					if ( null === $found && '' !== $pass
+						&& ( $this->node_login( $conn, $user, $pass, 0, false ) || ( '' !== $user && $this->node_login( $conn, '', $pass, 0, false ) ) ) ) {
+						$found = $this->sentinel_primary( $conn, $service );
+						if ( null !== $found ) {
+							// The NOAUTH from the first ask is not why anything failed.
+							$this->reason_detail = '';
+						}
+					}
 					if ( null !== $found && $this->wants_replicas() ) {
 						$found['replicas'] = \XSpeed\Redis_Topology::sentinel_replicas( $this->node_raw( $conn, array( 'SENTINEL', 'replicas', $service ) ) );
 					}
@@ -1977,6 +2151,21 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		}
 
 		/** Run a command the client has no method for. */
+		/**
+		 * The primary a sentinel names for $service, or null; an error reply
+		 * is kept as the reason, not thrown.
+		 *
+		 * @return array{host:string,port:int}|null
+		 */
+		private function sentinel_primary( $conn, $service ) {
+			try {
+				return \XSpeed\Redis_Topology::sentinel_reply( $this->node_raw( $conn, array( 'SENTINEL', 'get-master-addr-by-name', $service ) ) );
+			} catch ( \Throwable $e ) {
+				$this->reason_detail = $this->short_detail( $e->getMessage() );
+				return null;
+			}
+		}
+
 		private function node_raw( $conn, array $args ) {
 			if ( 'builtin' === $this->client ) {
 				return $conn->raw( $args );
@@ -2263,11 +2452,11 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 					break;
 				}
 				try {
-					$gen = $conn->get( $this->generation_key() );
+					$gen = $this->counter_reading( $conn->mget( $this->counter_keys() ) );
 				} catch ( \Throwable $e ) {
-					$gen = false;
+					$gen = null;
 				}
-				if ( ! $this->is_generation_value( $gen ) ) {
+				if ( null === $gen ) {
 					// No counter on the replica: its keys could be from any
 					// generation, so none of them is safe to read.
 					try {
@@ -2277,7 +2466,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 					}
 					break;
 				}
-				$this->generation   = (int) $gen;
+				$this->set_generation( $gen[1], $gen[0] );
 				$this->ro_deadline  = ( null === $dirty ? time() : (int) ( $dirty['since'] ?? 0 ) ) + (int) $this->tuning( 'window' );
 				$this->ro           = $conn;
 				$this->replica_node = $node['host'] . ':' . $node['port'];
@@ -2761,14 +2950,15 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * open, a timeout or a dropped socket closes it and trips the
 		 * breaker.
 		 *
-		 * @param \Throwable $e     The exception.
-		 * @param bool       $write True when the call carried a write.
+		 * @param \Throwable $e        The exception.
+		 * @param bool       $write    True when the call carried a write.
+		 * @param array[]    $commands The commands the call carried.
 		 * @return void
 		 */
-		private function redis_failed( $e, $write ) {
+		private function redis_failed( $e, $write, array $commands = array() ) {
 			if ( $this->connection_alive() ) {
 				if ( $write ) {
-					$this->note_refusal( $e->getMessage() );
+					$this->note_refusal( $e->getMessage(), $commands );
 				}
 				return;
 			}
@@ -2911,9 +3101,18 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		/**
 		 * Record that Redis answered a write with an error.
 		 *
-		 * @param string $message Redis's error reply.
+		 * A refused write leaves the old copy in Redis when the DEL that
+		 * retires it is refused too: always on a read-only replica (a
+		 * failover or managed-Redis maintenance), and on any refused DEL.
+		 * The database has the new value, so the lost-write marker makes the
+		 * next page that connects move to a new generation before it reads,
+		 * as after an outage. While Redis is still read-only that move is
+		 * refused as well, and the page uses its own cache. (#1079)
+		 *
+		 * @param string  $message  Redis's error reply.
+		 * @param array[] $commands The refused commands, when known.
 		 */
-		private function note_refusal( $message ) {
+		private function note_refusal( $message, array $commands = array() ) {
 			$message = (string) $message;
 			if ( '' === $message ) {
 				return;
@@ -2933,10 +3132,23 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			}
 			unset( $this->refusal_reasons[ $this->write_refusal ] );
 			$this->refusal_reasons[ $this->write_refusal ] = true;
+			if ( 'readonly' === $this->write_refusal || $this->has_delete( $commands ) ) {
+				$this->leave_lost_marker();
+			}
 			if ( ! $this->refusal_queued && function_exists( 'add_action' ) ) {
 				$this->refusal_queued = true;
 				add_action( 'shutdown', array( $this, 'report_refusal' ), 1 );
 			}
+		}
+
+		/** Whether a DEL or HDEL is among $commands. */
+		private function has_delete( array $commands ) {
+			foreach ( $commands as $cmd ) {
+				if ( is_array( $cmd ) && isset( $cmd[0] ) && ( 'DEL' === $cmd[0] || 'HDEL' === $cmd[0] || 'UNLINK' === $cmd[0] ) ) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		/** The reason Redis gave for the last refused write in this request, or ''. */
@@ -2989,12 +3201,15 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				$reclaim = isset( $reasons['oom'] ) && 'redis' === $this->backend && (int) ( $prev['reclaimed'] ?? 0 ) < $now - 60;
 				// A new latest reason is saved even when nothing is logged,
 				// so status names the reason Redis gives now.
-				if ( empty( $due ) && ! $reclaim && ( $prev['reason'] ?? '' ) === $this->write_refusal ) {
+				// The server is kept so status can tell a refusal from another
+				// server than the one the site uses now. (#1071)
+				if ( empty( $due ) && ! $reclaim && ( $prev['reason'] ?? '' ) === $this->write_refusal && ( $prev['server'] ?? '' ) === $this->node ) {
 					return;
 				}
 				$row = array(
 					'reason'    => $this->write_refusal,
 					'at'        => $now,
+					'server'    => $this->node,
 					'logged_by' => $logged,
 					'reclaimed' => $reclaim ? $now : (int) ( $prev['reclaimed'] ?? 0 ),
 				);
@@ -3114,10 +3329,22 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		/**
 		 * The backend key for a runtime id.
 		 *
-		 * Redis: `{salt}:g{n}:{blog}:{group}:{key}` for every generation, so
-		 * a flush only has to move the counter (#801). The `g` keeps these
-		 * apart from the flat `{salt}:{blog}:` keys earlier versions wrote,
-		 * and from a neighbour whose salt ends in `:<digits>`.
+		 * Redis: `{salt}:{G}{blog}.{group}:{key}`. `{G}` is the generation
+		 * as uppercase letters (gen_token(): A for 1, Z for 26, AA for 27),
+		 * and `{blog}` the site id on a network, left out for 0 (a single
+		 * site, and the network-wide groups). The `.` ends the head, so a
+		 * group named in capitals (`ACF`, `WC2`) is never read as part of
+		 * it, and every pattern that deletes these keys matches them
+		 * whatever the group is called. A flush only has to move the
+		 * counter (#801). Letters then digits split one way only, so no
+		 * generation and site can name another's keys, and an uppercase
+		 * letter after `{salt}:` is what keeps these apart from every key
+		 * shape earlier versions wrote (`{salt}:g{n}:{blog}:`, the flat
+		 * `{salt}:{blog}:`) and from the counters. Up to #1181 the
+		 * generation was `:g` and a millisecond time, 15 bytes more on
+		 * every key than Redis Object Cache's `{prefix}wp:`; on a single
+		 * site this one is as long as that for the first 26 generations
+		 * and one byte longer up to 702.
 		 *
 		 * Memcached: generation 1 keeps the historical shape, later ones are
 		 * `{salt}.g{n}:...`.
@@ -3126,12 +3353,27 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * @return string
 		 */
 		private function bid( $id ) {
-			$gen  = $this->generation();
-			$rest = (string) substr( $id, strlen( $this->salt ) );
+			$gen = $this->generation();
 			if ( 'redis' === $this->backend ) {
-				return $this->salt . ':g' . $gen . $rest;
+				if ( $this->long_mode ) {
+					return $this->long_salt() . ':g' . $gen . substr( $id, strlen( $this->salt ) );
+				}
+				if ( $gen !== $this->bid_gen ) {
+					$this->bid_gen  = $gen;
+					$this->bid_head = $this->salt . ':' . self::gen_token( $gen );
+				}
+				// The id is `{salt}:{blog}:{group}:{key}`; the blog runs from
+				// after the salt's colon to the next colon.
+				$from = strlen( $this->salt ) + 1;
+				$cut  = strpos( $id, ':', $from );
+				if ( false === $cut ) {
+					return $this->bid_head . '.' . substr( $id, $from );
+				}
+				$blog = substr( $id, $from, $cut - $from );
+				return $this->bid_head . ( '0' === $blog ? '' : $blog ) . '.' . substr( $id, $cut + 1 );
 			}
-			$key = 1 === $gen ? $id : $this->salt . '.g' . $gen . $rest;
+			$rest = (string) substr( $id, strlen( $this->salt ) );
+			$key  = 1 === $gen ? $id : $this->salt . '.g' . $gen . $rest;
 			// Memcached refuses a key over 250 bytes or with a space or a
 			// control character. The extension then never cached it; the
 			// bundled client hashed it its own way. Hashed here, both clients
@@ -3140,6 +3382,25 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				$key = $this->salt . '.h' . $gen . ':' . md5( $key );
 			}
 			return $key;
+		}
+
+		/**
+		 * A Redis generation as the letters its keys carry: bijective base
+		 * 26, A to Z, then AA. Never empty and never a digit, so the site id
+		 * that may follow it reads back unambiguously.
+		 *
+		 * @param int $gen Generation, 1 or more.
+		 * @return string
+		 */
+		public static function gen_token( $gen ) {
+			$gen = max( 1, (int) $gen );
+			$out = '';
+			while ( $gen > 0 ) {
+				--$gen;
+				$out = chr( 65 + $gen % 26 ) . $out;
+				$gen = intdiv( $gen, 26 );
+			}
+			return $out;
 		}
 
 		private function is_persistent_group( $group ) {
@@ -3429,7 +3690,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 					if ( is_object( $data ) ) {
 						$data = clone $data;
 					}
-					$expire         = $this->ext_ttl ? $this->ext_expire( $group, $expire ) : $expire;
+					$expire         = $this->lifetime( $group, $expire );
 					$payload        = $this->encode( $data );
 					$refused_before = $this->write_refusal_count;
 					$stored         = $this->backend_add( $id, $payload, (int) $expire );
@@ -3510,10 +3771,8 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				$stored         = false;
 				$threw          = false;
 				$refused_before = $this->write_refusal_count;
-				if ( $this->ext_ttl ) {
-					$expire = $this->ext_expire( $group, $expire );
-				}
-				$own = null === $this->ext_keys ? null : $this->ext_key( $key, $group );
+				$expire = $this->lifetime( $group, $expire );
+				$own    = null === $this->ext_keys ? null : $this->ext_key( $key, $group );
 				// A store sees its own key's writes; everyone else hears of them.
 				if ( null !== $this->ext_change && null === $own ) {
 					$this->ext_changed( $id );
@@ -3592,20 +3851,31 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		}
 
 		public function get( $key, $group = 'default', $force = false, &$found = null ) {
-			$db = $this->db_transient_group( $this->group( $group ) );
-			if ( '' !== $db ) {
-				return $this->db_transient_get( $key, $db, $force, $found );
+			/*
+			 * A page makes a few thousand of these calls, most of them answered
+			 * from this request's copy. On that path group(), full_key(),
+			 * in_runtime(), count_hit() and db_transient_group() cost more as
+			 * calls than the work they do, so it does the same work inline
+			 * (#1159). Keep them in step with those helpers.
+			 */
+			$g = '' === (string) $group ? 'default' : (string) $group;
+			if ( ! $this->persistent && ( 'transient' === $g || 'site-transient' === $g ) ) {
+				$db = $this->db_transient_group( $g );
+				if ( '' !== $db ) {
+					return $this->db_transient_get( $key, $db, $force, $found );
+				}
 			}
 			if ( null !== $this->ext_keycheck && $this->ext_key_refused( 'get', $key, $group, '' ) ) {
 				$found = false;
 				$this->count_miss( $group );
 				return false;
 			}
-			$id = $this->full_key( $key, $group );
+			$id = $this->salt . ':' . ( isset( $this->global_groups[ $g ] ) ? 0 : $this->blog_prefix ) . ':' . $g . ':' . $key;
 
-			if ( ! $force && $this->in_runtime( $id ) ) {
+			if ( ! $force && ( isset( $this->cache[ $id ] ) || array_key_exists( $id, $this->cache ) ) ) {
 				$found = true;
-				$this->count_hit( $group );
+				++$this->cache_hits;
+				$this->group_hits[ $group ] = ( $this->group_hits[ $group ] ?? 0 ) + 1;
 				$val = $this->cache[ $id ];
 				return is_object( $val ) ? clone $val : $val;
 			}
@@ -3752,14 +4022,17 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			$out     = array();
 			$missing = array(); // full id => caller's key.
 
+			// Inline for the reason get() gives. (#1159)
+			$g = '' === (string) $group ? 'default' : (string) $group;
 			foreach ( (array) $keys as $key ) {
 				if ( null !== $this->ext_keys && null !== $this->ext_key( $key, $group ) ) {
 					$out[ $key ] = $this->get( $key, $group, $force );
 					continue;
 				}
-				$id = $this->full_key( $key, $group );
-				if ( ! $force && $this->in_runtime( $id ) ) {
-					$this->count_hit( $group );
+				$id = $this->salt . ':' . ( isset( $this->global_groups[ $g ] ) ? 0 : $this->blog_prefix ) . ':' . $g . ':' . $key;
+				if ( ! $force && ( isset( $this->cache[ $id ] ) || array_key_exists( $id, $this->cache ) ) ) {
+					++$this->cache_hits;
+					$this->group_hits[ $group ] = ( $this->group_hits[ $group ] ?? 0 ) + 1;
 					$val         = $this->cache[ $id ];
 					$out[ $key ] = is_object( $val ) ? clone $val : $val;
 					continue;
@@ -3871,9 +4144,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				return $out;
 			}
 
-			if ( $this->ext_ttl ) {
-				$expire = $this->ext_expire( $group, $expire );
-			}
+			$expire      = $this->lifetime( $group, $expire );
 			$out         = array();
 			$payloads    = array();
 			$caller_keys = array();
@@ -3966,9 +4237,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				return $out;
 			}
 
-			if ( $this->ext_ttl ) {
-				$expire = $this->ext_expire( $group, $expire );
-			}
+			$expire  = $this->lifetime( $group, $expire );
 			$pending = array(); // full id => array( key, value ).
 			foreach ( $data as $key => $value ) {
 				if ( null !== $this->ext_keys && null !== $this->ext_key( $key, $group ) ) {
@@ -4316,6 +4585,17 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 					$this->topology_cache_set( $this->readonly_id(), array( 'since' => time() ), 86400 );
 				}
 			}
+			$this->leave_lost_marker();
+		}
+
+		/**
+		 * Write the lost-write marker now and again at the end of the
+		 * request. Also used while Redis is in use, for a write it refused
+		 * whose old copy it kept (see note_refusal()).
+		 *
+		 * @return void
+		 */
+		private function leave_lost_marker() {
 			if ( $this->lost_noted || '' === $this->lost_marker ) {
 				return;
 			}
@@ -4782,6 +5062,29 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			$this->ext_in_command = false;
 		}
 
+		/**
+		 * The lifetime a write in $group is stored with: capped by an
+		 * extension's group_lifetime(), then by maxttl. A cap gives a key
+		 * with no expiry (0) the cap itself.
+		 *
+		 * @param string $group  Cache group.
+		 * @param int    $expire Seconds the caller asked for, 0 for none.
+		 * @return int
+		 */
+		private function lifetime( $group, $expire ) {
+			$expire = (int) $expire;
+			if ( $this->ext_ttl ) {
+				$expire = $this->ext_expire( $group, $expire );
+			}
+			return $this->cap_lifetime( $expire );
+		}
+
+		/** @return int $expire capped by maxttl. */
+		private function cap_lifetime( $expire ) {
+			$expire = (int) $expire;
+			return ( $this->maxttl > 0 && ( $expire <= 0 || $expire > $this->maxttl ) ) ? $this->maxttl : $expire;
+		}
+
 		/** The lifetime of a write in $group, capped by group_lifetime(). */
 		private function ext_expire( $group, $expire ) {
 			$group = $this->group( $group );
@@ -4956,6 +5259,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			if ( ! $this->persistent || null === $this->conn ) {
 				return false;
 			}
+			$ttl = $this->cap_lifetime( $ttl );
 			try {
 				if ( 'redis' === $this->backend ) {
 					$cmd     = $ttl > 0
@@ -5055,8 +5359,41 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			if ( is_int( $data ) ) {
 				return (string) $data;
 			}
-			$payload = serialize( $data ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Cache payload, read back by decode().
+			if ( $this->igbinary ) {
+				// Smaller than serialize() for arrays and objects with
+				// repeated keys, as WordPress's are. (#935)
+				$payload = self::IGBINARY_MARK . igbinary_serialize( $data );
+			} else {
+				$payload = serialize( $data ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- Cache payload, read back by decode().
+			}
 			return null === $this->ext_codec ? $payload : $this->ext_encode( $payload );
+		}
+
+		/**
+		 * The value of an igbinary payload (IGBINARY_MARK and igbinary's
+		 * bytes), or a miss through $ok when this PHP has no igbinary or the
+		 * bytes do not read. Every PHP reads both formats it can, so a
+		 * changed setting, or WP-CLI beside PHP-FPM, needs no flush; a value
+		 * this PHP cannot read is replaced by its next write, add() included
+		 * ($unreadable).
+		 *
+		 * @param string $raw Stored payload.
+		 * @param bool   $ok  Set to false when $raw cannot be read.
+		 * @return mixed
+		 */
+		private function igbinary_decode( $raw, &$ok ) {
+			if ( ! function_exists( 'igbinary_unserialize' ) ) {
+				$ok = false;
+				return false;
+			}
+			$value = @igbinary_unserialize( (string) substr( $raw, 1 ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Bytes that do not read are a miss, not a warning on the page.
+			// igbinary answers null or false for bytes it cannot read; a
+			// stored null or false reads back to exactly these bytes.
+			if ( ( null === $value || false === $value ) && self::IGBINARY_MARK . igbinary_serialize( $value ) !== $raw ) {
+				$ok = false;
+				return false;
+			}
+			return $value;
 		}
 
 		/**
@@ -5081,6 +5418,11 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 						$ok = false;
 						return false;
 					}
+					if ( self::IGBINARY_MARK === $raw[0] ) {
+						return $this->igbinary_decode( $raw, $ok );
+					}
+				} elseif ( self::IGBINARY_MARK === $raw[0] ) {
+					return $this->igbinary_decode( $raw, $ok );
 				} elseif ( (string) (int) $raw === $raw ) {
 					return (int) $raw;
 				} elseif ( ' ' === substr( $raw, -1 ) ) {
@@ -5510,7 +5852,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			if ( ! is_array( $vals ) ) {
 				return array();
 			}
-			$counter = array_pop( $vals );
+			$counter = array_splice( $vals, -2 );
 			if ( $this->generation_moved( $counter ) ) {
 				$vals = $this->redis_mget( $ids, false, $primary );
 				if ( ! is_array( $vals ) ) {
@@ -5534,7 +5876,9 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				$keys[] = $this->bid( $id );
 			}
 			if ( $with_counter ) {
-				$keys[] = $this->generation_key();
+				// Both counters: a drop-in from before #1181 still running
+				// against this Redis flushes only the old one ($long_mode).
+				$keys = array_merge( $keys, $this->counter_keys() );
 			}
 			if ( null !== $this->replica_nodes && ! $this->wrote && ! $primary ) {
 				$timed = microtime( true );
@@ -5666,11 +6010,12 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * @param mixed $value Counter reply.
 		 * @return bool True when the generation changed.
 		 */
-		private function adopt_generation( $value ) {
-			if ( ! $this->is_generation_value( $value ) || (int) $value === $this->generation ) {
+		private function adopt_generation( $value, $long = null ) {
+			$long = null === $long ? $this->long_mode : (bool) $long;
+			if ( ! $this->is_generation_value( $value ) || ( (int) $value === $this->generation && $long === $this->long_mode ) ) {
 				return false;
 			}
-			$this->generation         = (int) $value;
+			$this->set_generation( (int) $value, $long );
 			$this->generation_private = false;
 			if ( null !== $this->ext_change ) {
 				$this->ext_changed( null );
@@ -5694,17 +6039,26 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * @return bool True when the generation changed.
 		 */
 		private function generation_moved( $value ) {
-			if ( $this->is_generation_value( $value ) ) {
+			if ( is_array( $value ) ) {
+				// Both counters, read together (counter_keys()).
+				$reading = $this->counter_reading( $value );
+				if ( null !== $reading ) {
+					$this->retire_short_counter( $value );
+					return $this->adopt_generation( $reading[1], $reading[0] );
+				}
+			} elseif ( $this->is_generation_value( $value ) ) {
 				return $this->adopt_generation( $value );
 			}
 			if ( $this->generation_private ) {
 				return false;
 			}
-			$fresh = $this->resolve_redis_generation();
-			if ( $fresh === $this->generation ) {
+			$was_gen  = $this->generation;
+			$was_long = $this->long_mode;
+			$fresh    = $this->resolve_redis_generation();
+			if ( $fresh === $was_gen && $this->long_mode === $was_long ) {
 				return false;
 			}
-			$this->generation = $fresh;
+			$this->set_generation( $fresh, $this->long_mode );
 			if ( null !== $this->ext_change ) {
 				$this->ext_changed( null );
 			}
@@ -5721,9 +6075,9 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		private function refresh_generation() {
 			$gen = $this->generation();
 			if ( 'redis' === $this->backend ) {
-				$counter = $this->redis_command( array( 'GET', $this->generation_key() ) );
-				if ( null !== $this->conn ) {
-					$this->generation_moved( $counter );
+				$counters = $this->redis_mget( array(), true, true );
+				if ( null !== $this->conn && is_array( $counters ) ) {
+					$this->generation_moved( $counters );
 				}
 			}
 			return null === $this->generation ? $gen : $this->generation;
@@ -5805,7 +6159,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			} catch ( \Throwable $e ) {
 				// phpredis throws for an error reply inside a pipeline as
 				// well as for a timeout; the open socket tells them apart.
-				$this->redis_failed( $e, $this->has_write( $commands ) );
+				$this->redis_failed( $e, $this->has_write( $commands ), $commands );
 				return false;
 			}
 			if ( $this->builtin_dropped() ) {
@@ -5822,12 +6176,12 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				$this->backoff_clear();
 			}
 			$out     = array();
-			$refused = false;
+			$refused = array();
 			foreach ( $commands as $i => $cmd ) {
 				$r   = $raw[ $i ];
 				$bad = false === $r && $this->false_is_refusal( $cmd );
 				if ( $bad ) {
-					$refused = true;
+					$refused[] = $cmd;
 				}
 				switch ( $cmd[0] ) {
 					case 'SET':
@@ -5859,7 +6213,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				}
 			}
 			if ( $refused ) {
-				$this->note_refusal( $this->client_error() );
+				$this->note_refusal( $this->client_error(), $refused );
 			}
 			return $out;
 		}
@@ -6045,7 +6399,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				if ( 0 !== $start ) {
 					$this->ext_command_event( array( $cmd ), $start, false );
 				}
-				$this->redis_failed( $e, 'GET' !== $cmd[0] );
+				$this->redis_failed( $e, 'GET' !== $cmd[0], array( $cmd ) );
 				return false;
 			}
 			if ( 0 !== $start ) {
@@ -6056,7 +6410,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				return false;
 			}
 			if ( false === $r && $this->false_is_refusal( $cmd ) ) {
-				$this->note_refusal( $this->client_error() );
+				$this->note_refusal( $this->client_error(), array( $cmd ) );
 			}
 			return $r;
 		}
@@ -6121,9 +6475,23 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * @return bool
 		 */
 		private function redis_flush() {
+			// Both counters first: while the old one exists, a drop-in from
+			// before #1181 may be reading it, and only moving that one
+			// reaches it ($long_mode).
+			$current = $this->refresh_generation();
 			$key     = $this->generation_key();
-			$current = $this->generation();
 			$new     = $this->redis_incr( $key, 1 );
+
+			if ( $this->long_mode && false !== $new && $new <= $current ) {
+				// The old counter was gone, so no request still follows it
+				// (a drop-in from before #1181 seeds it from the clock, far
+				// above). Take back the one this increment created and flush
+				// the short keys instead.
+				$this->redis_command( array( 'DEL', $key ) );
+				$this->long_mode  = false;
+				$this->generation = null;
+				return $this->redis_flush();
+			}
 
 			if ( false !== $new && $new <= $current ) {
 				$target = max( $current + 1, $this->generation_seed() );
@@ -6145,7 +6513,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				return $this->redis_flush_by_delete();
 			}
 
-			$this->generation         = $new;
+			$this->set_generation( $new, $this->long_mode );
 			$this->generation_private = false;
 			$this->persist_generation_floor( $new );
 			$this->queue_reclaim();
@@ -6154,21 +6522,33 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 
 		/**
 		 * Delete every key this site owns in every generation, for when the
-		 * counter cannot be moved. Covers the current `{salt}:g{n}:{blog}:`
-		 * shape, the flat `{salt}:{blog}:` shape of 1.4.4 and earlier, and the
-		 * `{salt}|g{n}:` keys and `{salt}.xspeed-oc-gen` counter of the build
-		 * QA tested before #813. The lookaheads keep a neighbouring salt such
-		 * as `{salt}:3` or `{salt}:g5:3` out of the match. The counter itself
-		 * is kept.
+		 * counter cannot be moved. Covers the current `{salt}:{G}{blog}.`
+		 * shape, the `{salt}:g{n}:{blog}:` shape before #1181, the flat
+		 * `{salt}:{blog}:` shape of 1.4.4 and earlier, and the `{salt}|g{n}:`
+		 * keys and `{salt}.xspeed-oc-gen` counter of the build QA tested
+		 * before #813. The counters themselves are kept, so the generation in
+		 * use stays: every short key goes whatever its name (in long mode,
+		 * every long key too), and a neighbouring salt that starts with such
+		 * a head (`{salt}:B.shop`) gets a miss, never a wrong value. The
+		 * shapes no request reads any more keep NEIGHBOUR, so a salt such as
+		 * `{salt}:3` or `{salt}:g5:3` keeps its keys (#1182).
 		 *
 		 * @return bool True only when every matching key was deleted.
 		 */
 		private function redis_flush_by_delete() {
-			$salt = preg_quote( $this->salt, '/' );
-			return -1 !== $this->delete_redis_pattern(
-				$this->escape_glob( $this->salt ) . '*',
-				'/\A' . $salt . '(?::g[0-9]+:[0-9]+:(?!g[0-9]+:[0-9]+:|generation\z)|:[0-9]+:(?!g[0-9]+:[0-9]+:|generation\z)|\|g[0-9]+:[0-9]+:|\.xspeed-oc-gen\z)/'
-			);
+			// The old salt's keys too (see $lsalt): a drop-in from before
+			// #1181 may still read them.
+			foreach ( array_unique( array( $this->salt, $this->long_salt() ) ) as $salt ) {
+				$quoted = preg_quote( $salt, '/' );
+				$long   = $this->long_mode ? '' : self::NEIGHBOUR;
+				if ( -1 === $this->delete_redis_pattern(
+					$this->escape_glob( $salt ) . '*',
+					'/\A' . $quoted . '(?::[A-Z]+(?:[1-9][0-9]*)?\.|:g[0-9]+:[0-9]+:' . $long . '|:[0-9]+:' . self::NEIGHBOUR . '|\|g[0-9]+:[0-9]+:|\.xspeed-oc-gen\z)/'
+				) ) {
+					return false;
+				}
+			}
+			return true;
 		}
 
 		/**
@@ -6182,16 +6562,19 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		}
 
 		/**
-		 * Value for a new Redis counter: the current time in milliseconds,
-		 * and never below the database floor. Either guard alone stops an
-		 * evicted counter from coming back at a generation an earlier flush
-		 * already retired: the floor holds even if the clock went back, and
-		 * the clock holds even if a floor write was lost.
+		 * Value for a new Redis counter: one past the database floor, which
+		 * every flush raises to the generation it moved to, and one past the
+		 * generation this request was on, if any. So a counter Redis evicted
+		 * comes back above every generation a flush retired and above what
+		 * this request may have read, and the generations stay small enough
+		 * to cost one or two letters a key (#1181). Up to #1181 it was also
+		 * never below the current time in milliseconds, which made every key
+		 * 13 bytes longer.
 		 *
 		 * @return int
 		 */
 		private function generation_seed() {
-			return max( $this->generation_floor() + 1, (int) floor( microtime( true ) * 1000 ) );
+			return max( $this->generation_floor(), $this->short_gen, $this->long_mode ? 0 : (int) $this->generation ) + 1;
 		}
 
 		/**
@@ -6205,24 +6588,41 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * @return int
 		 */
 		private function resolve_redis_generation( $missing = false ) {
-			$key = $this->generation_key();
+			$key = $this->salt . self::REDIS_COUNTER_SUFFIX;
+			if ( $this->long_mode ) {
+				// The old counter's value is a millisecond time: a short
+				// counter seeded past it would carry nine letters on every
+				// key for good. A short seed stays above the floor and the
+				// short generations this request used (generation_seed()).
+				$this->long_mode  = false;
+				$this->generation = null;
+			}
 			try {
 				$this->generation_private = false;
 				// A counter this request already found missing is seeded
 				// straight away: SET NX followed by GET adopts the one another
-				// request may have created since.
-				$val = $missing ? null : $this->redis_command( array( 'GET', $key ) );
+				// request may have created since. Otherwise both counters are
+				// read in one MGET: the old one, while it exists, is the one
+				// this request follows (see $long_mode).
+				$vals = $missing ? array( null, null ) : $this->redis_mget( array(), true, true );
 				if ( null === $this->conn ) {
 					// The breaker tripped: nothing is read or written again
 					// this request, so any generation will do.
+					$this->long_mode          = false;
 					$this->generation_private = true;
 					return $this->generation_seed();
 				}
-				if ( $this->is_generation_value( $val ) ) {
-					return (int) $val;
+				if ( is_array( $vals ) ) {
+					$reading = $this->counter_reading( $vals );
+					if ( null !== $reading ) {
+						$this->retire_short_counter( $vals );
+						$this->long_mode = $reading[0];
+						return $reading[1];
+					}
 				}
-				$seed    = $this->generation_seed();
-				$replies = $this->redis_pipeline(
+				$this->long_mode = false;
+				$seed            = $this->generation_seed();
+				$replies         = $this->redis_pipeline(
 					array(
 						array( 'SET', $key, (string) $seed, 'NX' ),
 						array( 'GET', $key ),
@@ -6237,8 +6637,82 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				// Unreadable counter: a fresh generation nobody else uses
 				// misses every read, which is safe, where guessing an old one
 				// could serve values a flush retired.
+				$this->long_mode          = false;
 				$this->generation_private = true;
 				return $this->generation_seed();
+			}
+		}
+
+		/**
+		 * The two Redis counters: the short keys' `{salt}:gen` and the long
+		 * keys' `{salt}:generation` (see $long_mode).
+		 *
+		 * @return string[]
+		 */
+		private function counter_keys() {
+			return array( $this->salt . self::REDIS_COUNTER_SUFFIX, $this->long_salt() . self::LEGACY_COUNTER_SUFFIX );
+		}
+
+		/**
+		 * Which counter a pair of counter replies (counter_keys() order)
+		 * names: the old one while it exists, since a drop-in from before
+		 * #1181 may still flush it, else the short keys' one.
+		 *
+		 * @param mixed $vals Replies for counter_keys().
+		 * @return array{0:bool,1:int}|null Long layout or not, and the
+		 *                                  generation; null when neither
+		 *                                  counter holds a generation.
+		 */
+		private function counter_reading( $vals ) {
+			if ( ! is_array( $vals ) ) {
+				return null;
+			}
+			$vals = array_values( $vals );
+			if ( $this->is_generation_value( $vals[1] ?? null ) ) {
+				return array( true, (int) $vals[1] );
+			}
+			if ( $this->is_generation_value( $vals[0] ?? null ) ) {
+				return array( false, (int) $vals[0] );
+			}
+			return null;
+		}
+
+		/**
+		 * Delete the short keys' counter when the old counter is back beside
+		 * it, after raising its floor to the generation it held.
+		 *
+		 * The old counter comes back only when a drop-in from before #1181
+		 * runs again against this Redis. Its flushes move only the old
+		 * counter, so the short generation in use before must never be read
+		 * again: with the counter gone and the floor above it, the next
+		 * short generation is a new one, whatever was flushed meanwhile.
+		 *
+		 * @param mixed $vals Replies for counter_keys().
+		 * @return void
+		 */
+		private function retire_short_counter( $vals ) {
+			$vals = is_array( $vals ) ? array_values( $vals ) : array();
+			if ( ! $this->is_generation_value( $vals[1] ?? null ) || ! $this->is_generation_value( $vals[0] ?? null ) ) {
+				return;
+			}
+			$this->persist_floor_row( self::REDIS_FLOOR_OPTION, (int) $vals[0] );
+			$this->short_gen = max( $this->short_gen, (int) $vals[0] );
+			$this->redis_command( array( 'DEL', $this->salt . self::REDIS_COUNTER_SUFFIX ) );
+		}
+
+		/**
+		 * Switch this request to a generation, and to the key layout of the
+		 * counter it came from.
+		 *
+		 * @param int  $gen  Generation.
+		 * @param bool $long True for the long layout (see $long_mode).
+		 * @return void
+		 */
+		private function set_generation( $gen, $long ) {
+			$this->generation = (int) $gen;
+			$this->long_mode  = (bool) $long;
+			if ( ! $this->long_mode ) {
+				$this->short_gen = max( $this->short_gen, (int) $gen );
 			}
 		}
 
@@ -6255,9 +6729,14 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		}
 
 		/**
-		 * Schedule the plugin's reclaim of old Redis generations, unless one
-		 * is already pending. The event carries no arguments, so
-		 * wp_next_scheduled() sees an event queued by any earlier flush.
+		 * At the end of a request that flushed: delete what the flush
+		 * retired for up to SHUTDOWN_RECLAIM_BUDGET seconds, then make sure
+		 * the reclaim event is due within 30 seconds for whatever is left.
+		 *
+		 * The event carries no arguments, so wp_next_scheduled() sees one
+		 * queued by any earlier flush. One due later (the upgrade queues one
+		 * five minutes out) is moved forward: core refuses a second event
+		 * within ten minutes of it, so the flush used to wait for it (#935).
 		 *
 		 * @return void
 		 */
@@ -6269,12 +6748,57 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			if ( defined( 'WP_CONTENT_DIR' ) && ! file_exists( WP_CONTENT_DIR . '/object-cache.php' ) ) {
 				return;
 			}
+			$this->shutdown_reclaim();
 			try {
-				if ( ! wp_next_scheduled( self::RECLAIM_HOOK ) ) {
-					wp_schedule_single_event( time() + 30, self::RECLAIM_HOOK );
+				$due  = time() + 30;
+				$next = wp_next_scheduled( self::RECLAIM_HOOK );
+				if ( false !== $next && $next > $due && function_exists( 'wp_unschedule_event' ) && true === wp_unschedule_event( $next, self::RECLAIM_HOOK ) ) {
+					$next = false;
+				}
+				if ( false === $next ) {
+					wp_schedule_single_event( $due, self::RECLAIM_HOOK );
 				}
 			} catch ( \Throwable $e ) {
 				// The keys stay unreachable either way; the next flush retries.
+				unset( $e );
+			}
+		}
+
+		/**
+		 * One bounded slice of the plugin's reclaim, in the request that
+		 * flushed. Without it the retired generation stayed whole until
+		 * WP-Cron ran, which on a site with WP-Cron off or no traffic is a
+		 * long time, and on a `noeviction` Redis fills it. Only while this
+		 * request still uses Redis: never after the breaker tripped, in the
+		 * backoff or under the disable constant.
+		 *
+		 * @return void
+		 */
+		private function shutdown_reclaim() {
+			if ( 'redis' !== $this->backend || ! $this->persistent || null === $this->conn || '' !== $this->disabled_by ) {
+				return;
+			}
+			if ( ! class_exists( '\\XSpeed\\Object_Cache' ) || ! method_exists( '\\XSpeed\\Object_Cache', 'reclaim' ) ) {
+				return;
+			}
+			$budget = self::SHUTDOWN_RECLAIM_BUDGET;
+			if ( function_exists( 'apply_filters' ) ) {
+				/**
+				 * Seconds the request that flushed the object cache may spend
+				 * deleting the values the flush retired, at shutdown. 0 leaves
+				 * them all to the reclaim event. At most 5.
+				 *
+				 * @param float $budget Seconds, 0.25 by default.
+				 */
+				$budget = (float) apply_filters( 'xspeed_oc_shutdown_reclaim_budget', $budget );
+			}
+			if ( $budget <= 0 ) {
+				return;
+			}
+			try {
+				\XSpeed\Object_Cache::reclaim( null, min( 5.0, $budget ) );
+			} catch ( \Throwable $e ) {
+				// The event below deletes what this slice could not.
 				unset( $e );
 			}
 		}
@@ -6347,11 +6871,20 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 */
 		private function generation_key() {
 			if ( 'redis' === $this->backend ) {
-				return $this->salt . self::REDIS_COUNTER_SUFFIX;
+				return $this->long_mode ? $this->long_salt() . self::LEGACY_COUNTER_SUFFIX : $this->salt . self::REDIS_COUNTER_SUFFIX;
 			}
 			// Memcached keeps the key it has always used, so an upgrade does
 			// not lose the generation a site is on.
 			return $this->salt . '.xspeed-oc-gen';
+		}
+
+		/**
+		 * The option row holding this backend's generation floor.
+		 *
+		 * @return string
+		 */
+		private function floor_option() {
+			return 'redis' === $this->backend ? self::REDIS_FLOOR_OPTION : self::GENERATION_OPTION;
 		}
 
 		/**
@@ -6427,7 +6960,7 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				$val = $wpdb->get_var(
 					$wpdb->prepare(
 						"SELECT option_value FROM {$table} WHERE option_name = %s LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is derived from $wpdb, never user input.
-						self::GENERATION_OPTION
+						$this->floor_option()
 					)
 				);
 				if ( is_numeric( $val ) && (int) $val > 1 ) {
@@ -6464,19 +6997,21 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				return false;
 			}
 			try {
-				$val = $this->redis_command( array( 'GET', $this->generation_key() ) );
+				$vals = $this->redis_mget( array(), true, true );
 			} catch ( \Throwable $e ) {
 				return false;
 			}
-			if ( null === $this->conn ) {
+			if ( null === $this->conn || ! is_array( $vals ) ) {
 				return false;
 			}
-			if ( $this->is_generation_value( $val ) ) {
+			$reading = $this->counter_reading( $vals );
+			if ( null !== $reading ) {
+				$this->retire_short_counter( $vals );
 				$this->generation_private = false;
-				$this->generation         = (int) $val;
+				$this->set_generation( $reading[1], $reading[0] );
 				return false;
 			}
-			if ( null !== $val && false !== $val ) {
+			if ( ( null !== $vals[0] && false !== $vals[0] ) || ( null !== $vals[1] && false !== $vals[1] ) ) {
 				// Not a counter: leave it to resolve_redis_generation().
 				return false;
 			}
@@ -6526,10 +7061,10 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * @return void
 		 */
 		private function take_floor( $key, $data, $group ) {
-			if ( 'alloptions' !== $key || 'options' !== $group || ! is_array( $data ) || ! array_key_exists( self::GENERATION_OPTION, $data ) || ! $this->floor_in_alloptions() ) {
+			if ( 'alloptions' !== $key || 'options' !== $group || ! is_array( $data ) || ! array_key_exists( $this->floor_option(), $data ) || ! $this->floor_in_alloptions() ) {
 				return;
 			}
-			$val                    = $data[ self::GENERATION_OPTION ];
+			$val                    = $data[ $this->floor_option() ];
 			$this->generation_floor = is_numeric( $val ) && (int) $val > 1 ? (int) $val : 1;
 		}
 
@@ -6544,14 +7079,33 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 * @return void
 		 */
 		private function persist_generation_floor( $generation ) {
-			if ( ! isset( $GLOBALS['wpdb'] ) ) {
+			if ( $this->long_mode ) {
+				// The old counter's floor, read by a drop-in from before
+				// #1181 when it seeds that counter again.
+				$this->persist_floor_row( self::GENERATION_OPTION, $generation );
 				return;
+			}
+			if ( $this->persist_floor_row( $this->floor_option(), $generation ) ) {
+				$this->generation_floor = max( (int) $this->generation_floor, (int) $generation );
+			}
+		}
+
+		/**
+		 * Raise a generation floor row to $generation, never lower it.
+		 *
+		 * @param string $option     Option name.
+		 * @param int    $generation Generation.
+		 * @return bool True when the query ran.
+		 */
+		private function persist_floor_row( $option, $generation ) {
+			if ( ! isset( $GLOBALS['wpdb'] ) ) {
+				return false;
 			}
 
 			$wpdb  = $GLOBALS['wpdb'];
 			$table = $this->generation_table( $wpdb );
 			if ( '' === $table || ! method_exists( $wpdb, 'query' ) ) {
-				return;
+				return false;
 			}
 
 			try {
@@ -6563,16 +7117,15 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 						"INSERT INTO {$table} (option_name, option_value, autoload)
 						 VALUES (%s, %s, 'yes')
 						 ON DUPLICATE KEY UPDATE autoload = 'yes', option_value = IF( CAST( option_value AS UNSIGNED ) < CAST( VALUES(option_value) AS UNSIGNED ), VALUES(option_value), option_value )", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is derived from $wpdb, never user input.
-						self::GENERATION_OPTION,
+						$option,
 						(string) (int) $generation
 					)
 				);
-				$this->generation_floor = max( (int) $this->generation_floor, (int) $generation );
+				return true;
 			} catch ( \Throwable $e ) {
 				// Best effort: the cached counter still carries the flush for
-				// as long as it survives, and a re-seeded Redis counter starts
-				// from the clock.
-				return;
+				// as long as it survives.
+				return false;
 			}
 		}
 
@@ -6589,7 +7142,8 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			if ( 'redis' === $this->backend ) {
 				$missing                  = $this->generation_pending;
 				$this->generation_pending = false;
-				$this->generation         = $this->persistent && $this->conn ? $this->resolve_redis_generation( $missing ) : 1;
+				$this->long_mode = false;
+				$this->set_generation( $this->persistent && $this->conn ? $this->resolve_redis_generation( $missing ) : 1, $this->long_mode );
 				return $this->generation;
 			}
 
@@ -6752,9 +7306,13 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			// targeted invalidation (core or third-party calling
 			// wp_cache_flush_group) stops serving stale data — previously this
 			// was a runtime-only no-op against the backend. The key layout is
-			// salt:g{gen}:{prefix}:{group}:{key}, so match
-			// salt:g{gen}:*:{group}:* to cover both blog-prefixed and global
-			// groups for this site's namespace.
+			// salt:{G}{blog}.{group}:{key}, so match salt:{G}*.{group}:* and
+			// keep the keys whose part after {G} is a site id or nothing, to
+			// cover both blog-prefixed and global groups for this site's
+			// namespace. Every key of the group goes, whatever its name: one
+			// left would be served after its flush. A salt that starts with
+			// this head (`{salt}:B.shop` for the group `shop`) loses its keys
+			// too, which only costs it a miss (#1182).
 			// (FBS-83119)
 			// Only the current generation holds live values; older ones are
 			// already unreachable and the reclaim event deletes them. The
@@ -6763,11 +7321,19 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 			// scan retires the whole generation, this group included.
 			if ( $this->is_persistent_group( $group ) && 'redis' === $this->backend && '' !== $this->salt && $this->conn ) {
 				try {
-					$gen     = $this->refresh_generation();
-					$deleted = -1 !== $this->delete_redis_pattern(
-						$this->escape_glob( $this->salt ) . ':g' . $gen . ':*:' . $this->escape_glob( $group ) . ':*',
-						'/\A' . preg_quote( $this->salt, '/' ) . ':g' . $gen . ':[0-9]+:' . preg_quote( $group, '/' ) . ':/'
-					);
+					$gen = $this->refresh_generation();
+					if ( $this->long_mode ) {
+						$deleted = -1 !== $this->delete_redis_pattern(
+							$this->escape_glob( $this->long_salt() ) . ':g' . $gen . ':*:' . $this->escape_glob( $group ) . ':*',
+							'/\A' . preg_quote( $this->long_salt(), '/' ) . ':g' . $gen . ':[0-9]+:' . preg_quote( $group, '/' ) . ':/'
+						);
+					} else {
+						$token   = self::gen_token( $gen );
+						$deleted = -1 !== $this->delete_redis_pattern(
+							$this->escape_glob( $this->salt ) . ':' . $token . '*.' . $this->escape_glob( $group ) . ':*',
+							'/\A' . preg_quote( $this->salt, '/' ) . ':' . $token . '(?:[1-9][0-9]*)?\.' . preg_quote( $group, '/' ) . ':/'
+						);
+					}
 				} catch ( \Throwable $e ) {
 					$deleted = false;
 				}
@@ -6830,10 +7396,11 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 				return false;
 			}
 			try {
-				$gen = $this->refresh_generation();
+				$gen  = $this->refresh_generation();
+				$head = $this->long_mode ? $this->long_salt() . ':g' . $gen . ':' . $blog . ':' : $this->salt . ':' . self::gen_token( $gen ) . $blog . '.';
 				return -1 !== $this->delete_redis_pattern(
-					$this->escape_glob( $this->salt ) . ':g' . $gen . ':' . $blog . ':*',
-					'/\A' . preg_quote( $this->salt, '/' ) . ':g' . $gen . ':' . $blog . ':/'
+					$this->escape_glob( $head ) . '*',
+					'/\A' . preg_quote( $head, '/' ) . '/'
 				);
 			} catch ( \Throwable $e ) {
 				if ( ! $this->connection_alive() ) {
@@ -6954,6 +7521,21 @@ if ( ! class_exists( 'XSpeed_Object_Cache' ) ) {
 		 */
 		public function stats_key( $bucket ) {
 			return $this->salt . ':stats:' . $bucket;
+		}
+
+		/**
+		 * The salt of the long keys before #1181 and their counter (see
+		 * $lsalt); the stats key's salt when the two are the same.
+		 *
+		 * @return string
+		 */
+		public function legacy_salt() {
+			return $this->long_salt();
+		}
+
+		/** $lsalt, or $salt when none was set. */
+		private function long_salt() {
+			return '' !== $this->lsalt ? $this->lsalt : $this->salt;
 		}
 
 		/**

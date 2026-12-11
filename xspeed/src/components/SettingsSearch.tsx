@@ -2,7 +2,6 @@ import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useSta
 import type { ModuleDescriptor } from '../types';
 import { hostTargetFor } from './hostMap';
 import { __ } from '../i18n';
-import { useProLicensed } from '../upsell/useTier';
 
 /**
  * Read-only context for the current search query. Lets any nested
@@ -176,10 +175,7 @@ export function matchModules(modules: ModuleDescriptor[], query: string, hiddenT
  */
 export function useSettingsSearch(modules: ModuleDescriptor[]) {
   const [query, setQuery] = useState('');
-  // Health drops its PageSpeed tab without a licensed Pro (#465).
-  const licensed = useProLicensed();
-  const hiddenTabs = useMemo(() => new Set(licensed ? [] : ['health/pagespeed']), [licensed]);
-  const results = useMemo(() => matchModules(modules, query, hiddenTabs), [modules, query, hiddenTabs]);
+  const results = useMemo(() => matchModules(modules, query), [modules, query]);
   return { query, setQuery, results };
 }
 

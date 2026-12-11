@@ -24,9 +24,8 @@ import type { ModuleDescriptor } from '../../types';
  * MCP implementation, no duplicated markup, and no client-selection layer above
  * the CLI / JSON / prompt / OAuth tabs the panel already owns.
  *
- * Status is fetched here rather than lifted out of `McpPanel`, matching how
- * `SpeedTestCard` already works on this page. It costs one extra admin GET and
- * keeps the blast radius entirely outside the working MCP implementation.
+ * Status is fetched here rather than lifted out of `McpPanel`. It costs one
+ * extra admin GET and keeps the blast radius entirely outside the working MCP implementation.
  *
  * NOTHING sensitive is rendered here. `/mcp/connection` returns the token, the
  * endpoint and the ready-to-paste config; this card reads exactly one field
@@ -60,7 +59,7 @@ function readConnected(payload: unknown): boolean | null {
  */
 function capabilities() {
   return [
-    { Icon: Gauge, title: __('Improve performance'), body: __('PageSpeed & Core Web Vitals') },
+    { Icon: Gauge, title: __('Improve performance'), body: __('Core Web Vitals & xSpeed Scan') },
     {
       Icon: SlidersHorizontal,
       title: __('Optimize automatically'),
@@ -195,8 +194,7 @@ export function AiControlCard({ modules }: { modules: ModuleDescriptor[] }) {
   }, [readStatus]);
 
   // The MCP module can be absent (deactivated, or filtered out by tier). A
-  // card whose only action 404s is worse than no card — same rule SpeedTestCard
-  // follows when the Hub can't serve a test.
+  // card whose only action 404s is worse than no card.
   if (!mcp) return null;
 
   const openDrawer = () => setOpen(true);

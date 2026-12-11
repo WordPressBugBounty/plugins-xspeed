@@ -258,11 +258,67 @@ final class Asset_Combiner {
 		// speed plugin should ship. Bucketing by group is the same move
 		// combine_styles() already makes for media types. (#289, PR #290 review)
 		foreach ( self::split_by_group( $wp_scripts, $bucket ) as $group => $group_bucket ) {
-			if ( count( $group_bucket ) < 2 ) {
-				continue; // nothing to gain from combining a single file.
+			foreach ( self::split_into_runs( $wp_scripts, (int) $group, $group_bucket ) as $run ) {
+				if ( count( $run ) < 2 ) {
+					continue; // nothing to gain from combining a single file.
+				}
+				self::combine_script_group( $wp_scripts, (int) $group, $run );
 			}
-			self::combine_script_group( $wp_scripts, (int) $group, $group_bucket );
 		}
+	}
+
+	/**
+	 * Cut a group's bucket wherever a script that stays out of it would
+	 * print between two members.
+	 *
+	 * One bundle per group rides on its first member's slot, so every later
+	 * member ran ahead of a script left out in between: a, per-post, b, c ran
+	 * as a+b+c, then per-post, and c read page config that did not exist yet
+	 * (#999). Each contiguous run gets its own bundle instead, so the page
+	 * executes in the order WordPress would print it.
+	 *
+	 * Async and defer scripts don't cut a run: their place in the queue does
+	 * not decide when they execute relative to the synchronous ones.
+	 *
+	 * @param int                        $group  0 = head, 1 = footer.
+	 * @param array<string,array<mixed>> $bucket handle => info map for this group, in dependency order.
+	 * @return array<int,array<string,array<mixed>>> Runs, in print order.
+	 */
+	private static function split_into_runs( \WP_Scripts $wp_scripts, int $group, array $bucket ): array {
+		$runs    = array();
+		$current = array();
+		$done    = (array) $wp_scripts->done;
+
+		foreach ( self::expand_with_deps( $wp_scripts ) as $handle ) {
+			if ( isset( $bucket[ $handle ] ) ) {
+				$current[ $handle ] = $bucket[ $handle ];
+				continue;
+			}
+			$reg = $wp_scripts->registered[ $handle ] ?? null;
+			if ( ! $reg instanceof \_WP_Dependency || '' === (string) ( $reg->src ?? '' ) ) {
+				continue; // an alias prints no code.
+			}
+			if ( in_array( $handle, $done, true ) ) {
+				continue; // already ran, ahead of everything still queued.
+			}
+			$its_group = isset( $wp_scripts->groups[ $handle ] ) ? (int) $wp_scripts->groups[ $handle ] : 0;
+			if ( $its_group !== $group ) {
+				continue;
+			}
+			$strategy = $reg->extra['strategy'] ?? '';
+			if ( 'async' === $strategy || 'defer' === $strategy ) {
+				continue;
+			}
+			if ( ! empty( $current ) ) {
+				$runs[]  = $current;
+				$current = array();
+			}
+		}
+		if ( ! empty( $current ) ) {
+			$runs[] = $current;
+		}
+
+		return $runs;
 	}
 
 	/**
@@ -461,6 +517,25 @@ final class Asset_Combiner {
 	}
 
 	/**
+	 * Script handles already folded into a combined bundle on this request:
+	 * each carrier and the handles it absorbed. Dequeuing one of these after
+	 * combine_scripts() ran drops its inline data and leaves its code in the
+	 * bundle, so callers that trim the queue late must leave them alone.
+	 *
+	 * @return string[]
+	 */
+	public static function bundled_handles(): array {
+		$out = array();
+		foreach ( self::$carriers as $carrier => $absorbed ) {
+			$out[] = (string) $carrier;
+			foreach ( (array) $absorbed as $handle ) {
+				$out[] = (string) $handle;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * Re-home inline payloads that arrived after the bundle was built.
 	 *
 	 * combine_scripts() runs on wp_enqueue_scripts, and combinable_script_info()
@@ -584,11 +659,17 @@ final class Asset_Combiner {
 		// for logged-in visitors. Expand deps first, then emit in dependency
 		// order. (#204)
 		$expanded = self::expand_with_deps( $wp_scripts );
+		$per_page = self::per_page_context();
 
 		$out = array();
 		foreach ( $expanded as $handle ) {
 			$info = self::combinable_script_info( $wp_scripts, $handle );
 			if ( null === $info ) {
+				continue;
+			}
+			// A builder's per-post script (Spectra `uag-js-<id>.js`) made
+			// every post's bundle a file of its own: the JS side of #741.
+			if ( self::is_per_page_part( (string) $info['path'], $per_page ) ) {
 				continue;
 			}
 			$out[ $handle ] = $info;
@@ -733,6 +814,96 @@ final class Asset_Combiner {
 		} while ( $dropped );
 
 		return $bucket;
+	}
+
+	/**
+	 * What is_per_page_part() needs, read once per document.
+	 *
+	 * The IDs are the queried post and the global post: on an archive,
+	 * builders key the file on the loop's first post, not on the term. A
+	 * term or author archive's queried ID is not a post's, so it is left
+	 * out: category 1 would otherwise claim every sheet numbered 1.
+	 *
+	 * Public because both combiners judge parts the same way: the CSS one on
+	 * the finished HTML, the JS one on the enqueue queue.
+	 *
+	 * @return array{bases:string[],ids:int[]}
+	 */
+	public static function per_page_context(): array {
+		$ids = array();
+		if ( function_exists( 'get_queried_object' ) ) {
+			$queried = get_queried_object();
+			if ( $queried instanceof \WP_Post ) {
+				$ids[] = (int) $queried->ID;
+			}
+		}
+		$post = $GLOBALS['post'] ?? null;
+		if ( is_object( $post ) && isset( $post->ID ) ) {
+			$ids[] = (int) $post->ID;
+		}
+		$ids = array_values( array_unique( array_filter( $ids ) ) );
+
+		$bases = array();
+		if ( ! empty( $ids ) && function_exists( 'wp_get_upload_dir' ) ) {
+			$uploads = wp_get_upload_dir();
+			$base    = rtrim( (string) ( $uploads['basedir'] ?? '' ), '/' );
+			if ( '' !== $base ) {
+				$bases[] = $base . '/';
+				$real    = realpath( $base );
+				if ( false !== $real && $real !== $base ) {
+					$bases[] = rtrim( $real, '/' ) . '/';
+				}
+			}
+		}
+
+		return array(
+			'bases' => $bases,
+			'ids'   => $ids,
+		);
+	}
+
+	/**
+	 * True for a file a builder generated for the page being rendered.
+	 *
+	 * Builders write per-post CSS and JS under uploads and name it by post ID
+	 * (Elementor `post-<id>.css`, Essential Blocks
+	 * `frontend-widget-<id>.min.css`, Spectra `uag-css-<id>.css` and
+	 * `uag-js-<id>.js`). The combined name includes each part's path, so a
+	 * bundle holding one was a bundle of its own on every page. On The Tech
+	 * Journal crawlers walking old archives wrote thousands an hour and
+	 * filled the disk (#741). Left out, the file keeps its own tag, and the
+	 * bundles either side are the same on every page.
+	 *
+	 * A number that only matches another post (a site-wide kit sheet) still
+	 * combines: it is the same file everywhere. Only the number that ends the
+	 * name counts, the way the builders write it: a version or a hash
+	 * elsewhere in the name (`lib-4.1.1.css` on post 1) is not an ID.
+	 *
+	 * @param string                          $path Absolute path of the part.
+	 * @param array{bases:string[],ids:int[]} $ctx  From per_page_context().
+	 */
+	public static function is_per_page_part( string $path, array $ctx ): bool {
+		if ( '' === $path || empty( $ctx['ids'] ) || empty( $ctx['bases'] ) ) {
+			return false;
+		}
+		// With minification on, a stylesheet's link points at min/<hash>.css,
+		// which names neither uploads nor the post. Judge the sheet it was
+		// built from.
+		$source = Minifier::css_source( $path );
+		if ( null !== $source ) {
+			$path = $source;
+		}
+		$under_uploads = false;
+		foreach ( $ctx['bases'] as $base ) {
+			if ( 0 === strpos( $path, $base ) ) {
+				$under_uploads = true;
+				break;
+			}
+		}
+		if ( ! $under_uploads || ! preg_match( '/[-_](\d+)(?:\.min)?\.(?:css|js)$/i', basename( $path ), $m ) ) {
+			return false;
+		}
+		return in_array( (int) $m[1], $ctx['ids'], true );
 	}
 
 	/**
@@ -1247,6 +1418,37 @@ final class Asset_Combiner {
 	private static float $patience_left = 15.0;
 
 	/**
+	 * Lock files whose holder outlasted a wait in this request.
+	 *
+	 * A holder that kept a lock for a whole wait is stuck (a frozen worker,
+	 * a stalled disk), not finishing. Every page linking the same file
+	 * waited for it again, so one stuck lock held a post save for the whole
+	 * 15 s budget while a visitor's request queued behind it (#1128).
+	 *
+	 * @var array<string,true>
+	 */
+	private static array $stuck = array();
+
+	/**
+	 * Lower the waiting this request may still do.
+	 *
+	 * A save purges as a side effect, and the person saving is waiting for
+	 * the editor, so it gives up sooner than a purge somebody asked for.
+	 *
+	 * @param float $seconds Most seconds left to wait, across every lock.
+	 */
+	public static function cap_patience( float $seconds ): void {
+		self::$patience_left = min( self::$patience_left, max( 0.0, $seconds ) );
+	}
+
+	/** Test seam: a fresh request's waiting budget. */
+	public static function reset_patience(): void {
+		self::$patience_left = 15.0;
+		self::$patience      = 0.0;
+		self::$stuck         = array();
+	}
+
+	/**
 	 * Run $action with locks that wait a little for their holder.
 	 *
 	 * A purge used to give up on any page whose lock a visitor held for a
@@ -1274,12 +1476,14 @@ final class Asset_Combiner {
 	 * Take the lock, waiting up to the current patience for its holder.
 	 *
 	 * @param resource $handle Open lock file.
+	 * @param string   $path   The lock file, to remember a stuck holder by.
 	 */
-	private static function acquire( $handle ): bool {
+	private static function acquire( $handle, string $path = '' ): bool {
 		if ( flock( $handle, LOCK_EX | LOCK_NB ) ) {
+			unset( self::$stuck[ $path ] );
 			return true;
 		}
-		$wait = min( self::$patience, self::$patience_left );
+		$wait = isset( self::$stuck[ $path ] ) ? 0.0 : min( self::$patience, self::$patience_left );
 		if ( $wait <= 0.0 ) {
 			return false;
 		}
@@ -1291,6 +1495,9 @@ final class Asset_Combiner {
 			$got = flock( $handle, LOCK_EX | LOCK_NB );
 		} while ( ! $got && microtime( true ) < $until );
 		self::$patience_left = max( 0.0, self::$patience_left - ( microtime( true ) - $start ) );
+		if ( ! $got && '' !== $path ) {
+			self::$stuck[ $path ] = true;
+		}
 		return $got;
 	}
 
@@ -1317,9 +1524,12 @@ final class Asset_Combiner {
 			$handle = @fopen( $path, 'c+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- flock needs a local handle; failure refuses the operation.
 			if ( false !== $handle && function_exists( 'chmod' ) ) { @chmod( $path, 0644 ); } // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- keeps the empty lock file readable to PHP.
 		}
+		if ( false === $handle ) {
+			$handle = self::open_spare_lock( $path );
+		}
 		if ( false === $handle ) { return false; }
 		try {
-			if ( ! self::acquire( $handle ) ) { return false; }
+			if ( ! self::acquire( $handle, $path ) ) { return false; }
 			self::$asset_lock_paths[ $stripe ] = array( $identity => true );
 			return (bool) $action();
 		} finally {
@@ -1327,5 +1537,53 @@ final class Asset_Combiner {
 			flock( $handle, LOCK_UN );
 			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- releases our asset lock handle.
 		}
+	}
+
+	/** Whether this request already logged an unopenable lock file. */
+	private static bool $spare_logged = false;
+
+	/**
+	 * Open a stand-in for a lock file PHP cannot open.
+	 *
+	 * A lock file left owned by another user with no read permission (a
+	 * deploy user, a restored backup) refused every purge that touched its
+	 * stripe, and since nearly every page links the same few files, that was
+	 * every page: Purge All left all of them served (#1128). The web server's
+	 * PHP processes all fail on the same file, so they all agree on the
+	 * stand-in and still exclude each other; only a process that can open the
+	 * original (root's WP-CLI) locks something else, and the collector's
+	 * age check still covers that rare overlap.
+	 *
+	 * @param string $path The lock file that could not be opened.
+	 * @return resource|false
+	 */
+	private static function open_spare_lock( string $path ) {
+		$spare  = substr( $path, 0, -5 ) . '.spare.lock';
+		$handle = @fopen( $spare, 'c+b' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen, WordPress.PHP.NoSilencedErrors.Discouraged -- flock needs a local handle; failure refuses the operation.
+		// Once an hour: every purge would otherwise add the same row.
+		if ( ! self::$spare_logged && class_exists( Activity_Log::class ) && false === get_transient( 'xspeed_spare_lock_logged' ) ) {
+			self::$spare_logged = true;
+			set_transient( 'xspeed_spare_lock_logged', 1, HOUR_IN_SECONDS );
+			Activity_Log::record(
+				'cache_lock_unreadable',
+				sprintf(
+					/* translators: %s: path of the lock file, relative to the WordPress folder. */
+					__( 'xSpeed cannot open its lock file %s (wrong owner or permissions), so it used a spare lock beside it. Delete the file or give it back to the web server user.', 'xspeed' ),
+					self::site_relative_path( $path )
+				),
+				Activity_Log::WARN
+			);
+		}
+		return $handle;
+	}
+
+	/**
+	 * A path the admin can find: relative to the WordPress folder when it is
+	 * inside it. The bare file name alone did not say which folder to open.
+	 */
+	private static function site_relative_path( string $path ): string {
+		$root = defined( 'ABSPATH' ) ? rtrim( str_replace( '\\', '/', (string) ABSPATH ), '/' ) . '/' : '';
+		$norm = str_replace( '\\', '/', $path );
+		return '' !== $root && 0 === strpos( $norm, $root ) ? substr( $norm, strlen( $root ) ) : $norm;
 	}
 }

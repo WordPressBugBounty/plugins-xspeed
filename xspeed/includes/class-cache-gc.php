@@ -957,12 +957,20 @@ final class Cache_GC {
 	 */
 	private static function files( string $dir, bool $recursive = true, ?bool &$complete = null ): \Generator {
 		if ( ! is_executable( $dir ) ) {
-			$complete = false;
+			// A folder a purge removed mid-walk holds nothing to miss. (#1128)
+			clearstatcache( true, $dir );
+			if ( file_exists( $dir ) || ! self::directory_path_searchable( dirname( $dir ) ) ) {
+				$complete = false;
+			}
 			return;
 		}
 		$entries = @scandir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- unreadable directory is not fatal; empty walk is the right answer.
 		if ( false === $entries ) {
-			$complete = false;
+			// A folder a purge removed mid-walk holds nothing to miss. (#1128)
+			clearstatcache( true, $dir );
+			if ( file_exists( $dir ) || ! self::directory_path_searchable( dirname( $dir ) ) ) {
+				$complete = false;
+			}
 			return;
 		}
 		// Walk in the order the resume cursor compares paths: a directory

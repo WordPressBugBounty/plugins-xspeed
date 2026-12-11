@@ -7,11 +7,9 @@
  * re-reconcile with the hub so the "Connected" state appears without a manual
  * reload).
  *
- * Consumed by BOTH surfaces so they can't drift:
- *   - The score panel's "connect to the Hub" modal
- *     (src/components/score/ConnectHubModal.tsx)
- *   - The onboarding wizard's first "Connect your account" step
- *     (src/onboarding/steps/Connect.tsx)
+ * Consumed by the onboarding wizard's first "Connect your account" step
+ * (src/onboarding/steps/Connect.tsx). The score panel's connect modal used
+ * it too until that panel was reduced to xSpeed Scan (#878).
  *
  * The Settings Hub card (src/components/settings/HubCard.tsx) is NOT one of
  * them — it carries its own copy of this lifecycle, which is why the

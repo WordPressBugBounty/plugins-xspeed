@@ -91,7 +91,7 @@ function useMediaQuery(query: string): boolean {
 
 /**
  * The miniature MCP session: a prompt, an analysis, three tasks clearing, and a
- * PageSpeed ring climbing 72 → 86 → 94 → 98.
+ * score ring climbing 72 → 86 → 94 → 98.
  *
  * Under `prefers-reduced-motion` it renders the settled frame and never starts
  * a timer — not merely "animates faster". Everything else on the card is
@@ -181,7 +181,7 @@ export function McpSessionDemo() {
       />
       {/*
         aria-hidden: this is an illustration of a feature, not information. A
-        screen reader announcing "Optimize my site for better PageSpeed,
+        screen reader announcing "Optimize my site for a better speed score,
         analyzing site, cache optimized, 98" would sound like a report on THIS
         site's actual state, which is exactly the misreading the visible
         "Example session" chip exists to prevent.
@@ -194,7 +194,7 @@ export function McpSessionDemo() {
             must not push the card past its height budget. */}
         <div className={`flex justify-end transition-all duration-[450ms] ${reveal(step >= 1)}`}>
           <span className="inline-block max-w-[92%] truncate rounded-[9px_9px_3px_9px] bg-primary-tint px-[9px] py-[5px] text-[11.5px] leading-[1.35] text-on-tint">
-            {__('Optimize my site for better PageSpeed.')}
+            {__('Optimize my site for a better speed score.')}
           </span>
         </div>
 
@@ -283,7 +283,7 @@ export function McpSessionDemo() {
               </span>
             </div>
             <span className="flex items-baseline gap-1 leading-none">
-              <span className="text-[9.5px] text-muted">{__('PageSpeed')}</span>
+              <span className="text-[9.5px] text-muted">{__('Score')}</span>
               <span
                 className={`font-mono text-[9.5px] text-success transition-opacity duration-[450ms] ${
                   step >= SETTLED_STEP ? 'opacity-100' : 'opacity-0'

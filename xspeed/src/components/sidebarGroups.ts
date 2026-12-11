@@ -111,8 +111,8 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
     id: 'tools',
     label: __('Tools'),
     icon: 'Sliders',
-    description: __('Database cleanup, migration and logs.'),
-    slugs: ['database', 'migration', 'logs'],
+    description: __('Database cleanup, migration, compatibility rules and logs.'),
+    slugs: ['database', 'migration', 'compat-rules', 'logs'],
   },
   {
     id: 'ai-agents',

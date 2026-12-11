@@ -343,7 +343,9 @@ final class Page_Cache_Detector {
 			return $state;
 		}
 
-		$state['hash'] = hash( 'sha256', $contents );
+		// An object-cache.php is often 100 KB or more and admin pages ask on
+		// every load; the sha256 is remembered by the bytes (#1159).
+		$state['hash'] = Object_Cache::content_sha256( $contents );
 		$owner         = self::object_dropin_owner( $contents, $state['hash'] );
 		if ( null !== $owner ) {
 			$entry           = Cache_Plugin_Catalog::get( $owner );
@@ -354,8 +356,8 @@ final class Page_Cache_Detector {
 		return $state;
 	}
 
-	/** Transient holding the last object-cache.php identification. */
-	const OBJECT_DROPIN_OWNER_TRANSIENT = 'xspeed_object_dropin_owner';
+	/** Durable_Memo entry holding the last object-cache.php identification. */
+	const OBJECT_DROPIN_OWNER_MEMO = 'object_dropin_owner';
 
 	/**
 	 * Who owns the object-cache.php with these contents.
@@ -365,22 +367,33 @@ final class Page_Cache_Detector {
 	 * of admin time. The answer depends only on the file and the catalog,
 	 * so it is kept until either one changes.
 	 *
+	 * It is kept in an option, not a transient: with a persistent object
+	 * cache a transient lives only in the cache, so every flush sent the
+	 * next admin page back through the tokenizer, about 120 ms of CPU on a
+	 * 1 vCPU host (#1187).
+	 *
 	 * @return string|null Plugin file of the owner, null when unknown.
 	 */
 	private static function object_dropin_owner( string $contents, string $hash ): ?string {
+		// xSpeed's own drop-in, byte for byte, has no other owner to find.
+		// Its catalog row carries no object-cache tokens, so the tokenizer
+		// answered null for it too; this skips the work, and the memo below.
+		if ( self::is_own_object_dropin( $contents ) ) {
+			return null;
+		}
 		try {
 			$id = $hash . ':' . md5( serialize( Cache_Plugin_Catalog::all() ) ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- fingerprint only, never unserialized.
 		} catch ( \Throwable $e ) {
 			// A filtered catalog entry holding a Closure cannot be serialized.
 			return Cache_Plugin_Catalog::identify_object_dropin( $contents );
 		}
-		$memo = get_transient( self::OBJECT_DROPIN_OWNER_TRANSIENT );
+		$memo = Durable_Memo::get( self::OBJECT_DROPIN_OWNER_MEMO );
 		if ( is_array( $memo ) && isset( $memo['id'], $memo['owner'] ) && $memo['id'] === $id ) {
 			return '' === $memo['owner'] ? null : (string) $memo['owner'];
 		}
 		$owner = Cache_Plugin_Catalog::identify_object_dropin( $contents );
-		set_transient(
-			self::OBJECT_DROPIN_OWNER_TRANSIENT,
+		Durable_Memo::set(
+			self::OBJECT_DROPIN_OWNER_MEMO,
 			array(
 				'id'    => $id,
 				'owner' => (string) $owner,
@@ -388,6 +401,20 @@ final class Page_Cache_Detector {
 			DAY_IN_SECONDS
 		);
 		return $owner;
+	}
+
+	/**
+	 * Whether these bytes are exactly the drop-in this xSpeed installs.
+	 *
+	 * Byte equality, not the drop-in tag: a file that only mentions the tag
+	 * is still identified, so nothing another plugin wrote is taken for ours.
+	 */
+	private static function is_own_object_dropin( string $contents ): bool {
+		if ( ! class_exists( Object_Cache::class ) ) {
+			return false;
+		}
+		$own = Object_Cache::dropin_source();
+		return '' !== $own && strlen( $own ) === strlen( $contents ) && $own === $contents;
 	}
 
 	/**

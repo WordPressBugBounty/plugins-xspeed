@@ -2,21 +2,21 @@
 # This file is distributed under the GPLv2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: xSpeed Cache 1.5.1\n"
+"Project-Id-Version: xSpeed Cache 1.5.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/xspeed\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-07T12:10:55+00:00\n"
+"POT-Creation-Date: 2026-12-10T13:07:25+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: xspeed\n"
 
 #. Plugin Name of the plugin
 #: xspeed.php
-#: includes/class-cache.php:14184
+#: includes/class-cache.php:7616
 #: includes/class-deactivation-feedback.php:189
 msgid "xSpeed Cache"
 msgstr ""
@@ -38,7 +38,7 @@ msgstr ""
 
 #: includes/class-admin.php:160
 #: includes/class-admin.php:258
-#: includes/class-cache.php:14198
+#: includes/class-cache.php:7630
 #: assets/admin.js:1
 msgid "Settings"
 msgstr ""
@@ -67,8 +67,14 @@ msgstr ""
 msgid "Loading…"
 msgstr ""
 
+#. translators: %s: path of the lock file, relative to the WordPress folder.
+#: includes/class-asset-combiner.php:1571
+#, php-format
+msgid "xSpeed cannot open its lock file %s (wrong owner or permissions), so it used a spare lock beside it. Delete the file or give it back to the web server user."
+msgstr ""
+
 #. translators: 1: cause of the sweep, 2: number of files removed.
-#: includes/class-cache-gc.php:1068
+#: includes/class-cache-gc.php:1076
 #, php-format
 msgid "Cache garbage collection (%1$s) — %2$d expired file(s) removed"
 msgstr ""
@@ -182,6 +188,241 @@ msgstr ""
 msgid "You are not allowed to do that."
 msgstr ""
 
+#. translators: 1: cause of the purge, 2: URL or path, 3: number of files removed.
+#: includes/class-cache-ops.php:2349
+#: includes/class-cache-ops.php:2557
+#, php-format
+msgid "Purged one URL (%1$s) — %2$s, %3$d file(s) removed"
+msgstr ""
+
+#. translators: 1: cause of the purge, 2: URL or path, 3: number of cached files or folders left.
+#: includes/class-cache-ops.php:2543
+#, php-format
+msgid "Purge of one URL (%1$s) incomplete: %2$s, %3$d cached file(s) or folder(s) left because a file could not be deleted, its linked files could not be checked, or its folder could not be searched. The page may still be served from cache."
+msgstr ""
+
+#. translators: 1: cause of the purge, 2: URL or path, 3: number of files removed, 4: caches the purge was sent to.
+#: includes/class-cache-ops.php:2564
+#, php-format
+msgid "Purged one URL (%1$s) — %2$s, %3$d file(s) removed, sent to %4$s"
+msgstr ""
+
+#. translators: 1: cause of the purge, 2: URL or path, 3: caches the purge was sent to.
+#: includes/class-cache-ops.php:2576
+#, php-format
+msgid "Purged one URL (%1$s): %2$s, 0 file(s) removed here, sent to %3$s"
+msgstr ""
+
+#. translators: 1: number of pages, 2: cause of the purge, 3: number of files removed.
+#: includes/class-cache-ops.php:2678
+#, php-format
+msgid "Purged %1$d page (%2$s), %3$d file(s) removed"
+msgid_plural "Purged %1$d pages (%2$s), %3$d file(s) removed"
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: object cache exception message.
+#: includes/class-cache-ops.php:3016
+#, php-format
+msgid "Object cache flush failed: %s"
+msgstr ""
+
+#: includes/class-cache-ops.php:3053
+msgid "On a multisite network this object cache can't delete one site's keys on their own, so flushing this site would flush every site, which needs a network administrator."
+msgstr ""
+
+#: includes/class-cache-ops.php:3054
+msgid "On a multisite network, flushing the whole object cache reaches every site, so it needs a network administrator."
+msgstr ""
+
+#. translators: %s: name of the plugin that owns the object cache, e.g. "Redis Object Cache".
+#: includes/class-cache-ops.php:3106
+#, php-format
+msgid "it belongs to %s and was left alone; flush it from that plugin instead"
+msgstr ""
+
+#: includes/class-cache-ops.php:3107
+msgid "it belongs to another plugin and was left alone; flush it from that plugin instead"
+msgstr ""
+
+#. translators: %s: name of the plugin that owns the object cache, e.g. "Redis Object Cache".
+#: includes/class-cache-ops.php:3125
+#, php-format
+msgid "Object cache not flushed: it belongs to %s, and flushing it can empty the whole Redis database. Flush it from that plugin if you need to."
+msgstr ""
+
+#: includes/class-cache-ops.php:3126
+msgid "Object cache not flushed: another plugin's object cache is in use, and flushing it can empty the whole Redis database. Flush it from that plugin if you need to."
+msgstr ""
+
+#. translators: 1: what asked for the purge, 2: number of files removed.
+#: includes/class-cache-ops.php:3365
+#: includes/class-purge-runner.php:431
+#, php-format
+msgid "Cache purge incomplete (%1$s) — %2$d file(s) removed, but some cached pages could not be removed and may still be served. A file was locked or could not be deleted; purge again, and check the cache folder's permissions if it keeps happening."
+msgstr ""
+
+#. translators: 1: what was purged, 2: cause of the purge.
+#: includes/class-cache-ops.php:4393
+#, php-format
+msgid "Purged %1$s (%2$s)"
+msgstr ""
+
+#. translators: 1: what was purged, 2: cause of the purge, 3: number of files removed.
+#: includes/class-cache-ops.php:4399
+#, php-format
+msgid "Purged %1$s (%2$s) — %3$d file(s) removed"
+msgstr ""
+
+#: includes/class-cache-ops.php:4899
+msgid "advanced-cache.php cannot be read, so xSpeed cannot tell whose page cache is installed."
+msgstr ""
+
+#. translators: %s: the page-caching plugin that owns advanced-cache.php.
+#: includes/class-cache-ops.php:4906
+#, php-format
+msgid "%s is serving the page cache. Turn the xSpeed cache off and on again to take it over."
+msgstr ""
+
+#: includes/class-cache-ops.php:4909
+msgid "Another plugin is serving the page cache. Turn the xSpeed cache off and on again to take it over."
+msgstr ""
+
+#: includes/class-cache-ops.php:4967
+msgid "On a multisite network the page cache files (advanced-cache.php, WP_CACHE and the .htaccess rules) serve every site, so turning the page cache on or off needs a network administrator."
+msgstr ""
+
+#: includes/class-cache-ops.php:4975
+msgid "Could not lock page-cache ownership. Try again."
+msgstr ""
+
+#: includes/class-cache-ops.php:4982
+msgid "Page-cache ownership changed while xSpeed was checking it. Nothing was changed; try again."
+msgstr ""
+
+#. translators: %s: the page-caching plugin that owns advanced-cache.php.
+#: includes/class-cache-ops.php:5125
+#, php-format
+msgid "%s owns advanced-cache.php, so xSpeed left it alone. Enable the cache from the xSpeed dashboard to take it over."
+msgstr ""
+
+#: includes/class-cache-ops.php:5128
+msgid "Another plugin owns advanced-cache.php, so xSpeed left it alone. Enable the cache from the xSpeed dashboard to take it over."
+msgstr ""
+
+#: includes/class-cache-ops.php:5158
+msgid "Could not write wp-content/advanced-cache.php. Check filesystem permissions."
+msgstr ""
+
+#: includes/class-cache-ops.php:5215
+msgid "wp-config.php is not writable and already contains define( 'WP_CACHE', false ). Change that line to true — adding a second one would leave the cache off and block xSpeed from changing it again."
+msgstr ""
+
+#: includes/class-cache-ops.php:5216
+msgid "xSpeed could not verify the complete page-cache write, and wp-config.php is not writable. Its changes were rolled back."
+msgstr ""
+
+#: includes/class-cache-ops.php:5218
+msgid "xSpeed could not verify the complete page-cache write. Its changes were rolled back."
+msgstr ""
+
+#: includes/class-cache-ops.php:5234
+msgid "xSpeed could not save the page-cache setting. Its file changes were rolled back."
+msgstr ""
+
+#: includes/class-cache-ops.php:5326
+msgid "xSpeed could not safely remove its WP_CACHE setting. The cache remains enabled."
+msgstr ""
+
+#: includes/class-cache-ops.php:5341
+msgid "xSpeed could not remove its page-cache drop-in. The cache remains enabled."
+msgstr ""
+
+#: includes/class-cache-ops.php:5342
+msgid "xSpeed could not remove its page-cache drop-in, and could not put WP_CACHE back. The cache is not serving; check wp-config.php before changing the page cache again."
+msgstr ""
+
+#: includes/class-cache-ops.php:5359
+msgid "xSpeed could not remove its rewrite rules from .htaccess, which would keep serving cached pages. Remove the xSpeed block from .htaccess by hand before turning the page cache off."
+msgstr ""
+
+#: includes/class-cache-ops.php:5377
+msgid "xSpeed could not remove its rewrite rules from .htaccess, which would keep serving cached pages. The cache remains enabled."
+msgstr ""
+
+#: includes/class-cache-ops.php:5378
+msgid "xSpeed could not remove its rewrite rules from .htaccess, and could not restore the drop-in it had just removed. The cache is not serving, and the site may still return stale cached pages until the xSpeed block is removed from .htaccess by hand."
+msgstr ""
+
+#: includes/class-cache-ops.php:5390
+msgid "xSpeed could not save the disabled state."
+msgstr ""
+
+#: includes/class-cache-ops.php:5394
+msgid "xSpeed could not save the disabled state. The page cache was restored."
+msgstr ""
+
+#. translators: 1: the refusal reason, 2: a page-caching plugin's name.
+#: includes/class-cache-ops.php:7149
+#, php-format
+msgid "%1$s %2$s is also active on this site — deactivate its page cache before enabling xSpeed."
+msgstr ""
+
+#. translators: 1: the refusal reason, 2: comma-separated page-caching plugin names.
+#: includes/class-cache-ops.php:7156
+#, php-format
+msgid "%1$s These page caches are also active on this site: %2$s. Deactivate them before enabling xSpeed."
+msgstr ""
+
+#. translators: %s: comma-separated list of page-caching plugin names.
+#: includes/class-cache-ops.php:7208
+#, php-format
+msgid "More than one page cache is active on this site (%s). Turn off the other page caches before enabling xSpeed."
+msgstr ""
+
+#. translators: %s: a page-caching plugin's name, e.g. LiteSpeed Cache.
+#: includes/class-cache-ops.php:7219
+#, php-format
+msgid "%s's page cache is on. Turn it off in that plugin's settings before enabling xSpeed's page cache. The plugin can stay active."
+msgstr ""
+
+#: includes/class-cache-ops.php:7224
+#, php-format
+msgid "%s is active or owns advanced-cache.php. Deactivate its page cache before enabling xSpeed."
+msgstr ""
+
+#: includes/class-cache-ops.php:7227
+msgid "WP_CACHE is true but no page-cache drop-in owner can be proved. xSpeed will not claim it."
+msgstr ""
+
+#: includes/class-cache-ops.php:7228
+msgid "wp-config.php defines WP_CACHE more than once. Remove the duplicate before enabling the cache."
+msgstr ""
+
+#: includes/class-cache-ops.php:7229
+msgid "WP_CACHE is set from an expression in wp-config.php. xSpeed will not rewrite it."
+msgstr ""
+
+#: includes/class-cache-ops.php:7230
+msgid "WP_CACHE is defined inside a conditional in wp-config.php, so xSpeed cannot tell what it will be. Move it to a plain define before enabling the cache."
+msgstr ""
+
+#: includes/class-cache-ops.php:7231
+msgid "wp-config.php cannot be read, so xSpeed cannot safely change page-cache ownership."
+msgstr ""
+
+#: includes/class-cache-ops.php:7232
+msgid "advanced-cache.php is occupied but its owner cannot be proved. xSpeed will not replace it."
+msgstr ""
+
+#: includes/class-cache-ops.php:7233
+msgid "advanced-cache.php cannot be read, so xSpeed cannot prove its owner."
+msgstr ""
+
+#: includes/class-cache-ops.php:7235
+msgid "The page-cache field is occupied or cannot be verified. xSpeed will not change it."
+msgstr ""
+
 #. translators: 1: URL host and path, 2: number of seconds, 3: number of renders that were not cached.
 #: includes/class-cache-write-hold.php:249
 #, php-format
@@ -206,264 +447,98 @@ msgstr ""
 msgid "Cached %1$s before its optimized version was ready: it was not ready after %2$d seconds. %3$d render(s) were sent uncached in that time. The page is purged again when the build lands."
 msgstr ""
 
-#. translators: 1: cause of the purge, 2: URL or path, 3: number of files removed.
-#: includes/class-cache.php:7566
-#: includes/class-cache.php:7812
-#, php-format
-msgid "Purged one URL (%1$s) — %2$s, %3$d file(s) removed"
-msgstr ""
-
-#. translators: 1: cause of the purge, 2: URL or path, 3: number of cached files or folders left.
-#: includes/class-cache.php:7798
-#, php-format
-msgid "Purge of one URL (%1$s) incomplete: %2$s, %3$d cached file(s) or folder(s) left because a file could not be deleted, its linked files could not be checked, or its folder could not be searched. The page may still be served from cache."
-msgstr ""
-
-#. translators: 1: cause of the purge, 2: URL or path, 3: number of files removed, 4: caches the purge was sent to.
-#: includes/class-cache.php:7819
-#, php-format
-msgid "Purged one URL (%1$s) — %2$s, %3$d file(s) removed, sent to %4$s"
-msgstr ""
-
-#. translators: 1: cause of the purge, 2: URL or path, 3: caches the purge was sent to.
-#: includes/class-cache.php:7831
-#, php-format
-msgid "Purged one URL (%1$s): %2$s, 0 file(s) removed here, sent to %3$s"
-msgstr ""
-
-#. translators: 1: number of pages, 2: cause of the purge, 3: number of files removed.
-#: includes/class-cache.php:7930
-#, php-format
-msgid "Purged %1$d page (%2$s), %3$d file(s) removed"
-msgid_plural "Purged %1$d pages (%2$s), %3$d file(s) removed"
-msgstr[0] ""
-msgstr[1] ""
-
-#. translators: %s: object cache exception message.
-#: includes/class-cache.php:8268
-#, php-format
-msgid "Object cache flush failed: %s"
-msgstr ""
-
-#: includes/class-cache.php:8308
-msgid "On a multisite network this object cache can't delete one site's keys on their own, so flushing this site would flush every site, which needs a network administrator."
-msgstr ""
-
-#: includes/class-cache.php:8309
-msgid "On a multisite network, flushing the whole object cache reaches every site, so it needs a network administrator."
-msgstr ""
-
-#. translators: %s: name of the plugin that owns the object cache, e.g. "Redis Object Cache".
-#: includes/class-cache.php:8361
-#, php-format
-msgid "it belongs to %s and was left alone; flush it from that plugin instead"
-msgstr ""
-
-#: includes/class-cache.php:8362
-msgid "it belongs to another plugin and was left alone; flush it from that plugin instead"
-msgstr ""
-
-#. translators: %s: name of the plugin that owns the object cache, e.g. "Redis Object Cache".
-#: includes/class-cache.php:8383
-#, php-format
-msgid "Object cache not flushed: it belongs to %s, and flushing it can empty the whole Redis database. Flush it from that plugin if you need to."
-msgstr ""
-
-#: includes/class-cache.php:8384
-msgid "Object cache not flushed: another plugin's object cache is in use, and flushing it can empty the whole Redis database. Flush it from that plugin if you need to."
-msgstr ""
-
-#: includes/class-cache.php:9295
+#: includes/class-cache.php:6029
 msgid "Purge All"
 msgstr ""
 
-#: includes/class-cache.php:9299
+#: includes/class-cache.php:6033
 msgid "Purge Page / Static Cache"
 msgstr ""
 
-#: includes/class-cache.php:9303
+#: includes/class-cache.php:6037
 msgid "Purge CSS / JS Cache"
 msgstr ""
 
-#: includes/class-cache.php:9307
+#: includes/class-cache.php:6041
 msgid "Purge Object Cache"
 msgstr ""
 
-#: includes/class-cache.php:9311
+#: includes/class-cache.php:6045
 msgid "Purge REST Cache"
 msgstr ""
 
-#. translators: 1: what was purged, 2: cause of the purge.
-#: includes/class-cache.php:9846
-#, php-format
-msgid "Purged %1$s (%2$s)"
-msgstr ""
-
-#. translators: 1: what was purged, 2: cause of the purge, 3: number of files removed.
-#: includes/class-cache.php:9852
-#, php-format
-msgid "Purged %1$s (%2$s) — %3$d file(s) removed"
-msgstr ""
-
-#: includes/class-cache.php:10353
-msgid "advanced-cache.php cannot be read, so xSpeed cannot tell whose page cache is installed."
-msgstr ""
-
-#. translators: %s: the page-caching plugin that owns advanced-cache.php.
-#: includes/class-cache.php:10360
-#, php-format
-msgid "%s is serving the page cache. Turn the xSpeed cache off and on again to take it over."
-msgstr ""
-
-#: includes/class-cache.php:10363
-msgid "Another plugin is serving the page cache. Turn the xSpeed cache off and on again to take it over."
-msgstr ""
-
-#: includes/class-cache.php:10441
-msgid "On a multisite network the page cache files (advanced-cache.php, WP_CACHE and the .htaccess rules) serve every site, so turning the page cache on or off needs a network administrator."
-msgstr ""
-
-#: includes/class-cache.php:10449
-msgid "Could not lock page-cache ownership. Try again."
-msgstr ""
-
-#: includes/class-cache.php:10456
-msgid "Page-cache ownership changed while xSpeed was checking it. Nothing was changed; try again."
-msgstr ""
-
-#. translators: %s: the page-caching plugin that owns advanced-cache.php.
-#: includes/class-cache.php:10599
-#, php-format
-msgid "%s owns advanced-cache.php, so xSpeed left it alone. Enable the cache from the xSpeed dashboard to take it over."
-msgstr ""
-
-#: includes/class-cache.php:10602
-msgid "Another plugin owns advanced-cache.php, so xSpeed left it alone. Enable the cache from the xSpeed dashboard to take it over."
-msgstr ""
-
-#: includes/class-cache.php:10632
-msgid "Could not write wp-content/advanced-cache.php. Check filesystem permissions."
-msgstr ""
-
-#: includes/class-cache.php:10689
-msgid "wp-config.php is not writable and already contains define( 'WP_CACHE', false ). Change that line to true — adding a second one would leave the cache off and block xSpeed from changing it again."
-msgstr ""
-
-#: includes/class-cache.php:10690
-msgid "xSpeed could not verify the complete page-cache write, and wp-config.php is not writable. Its changes were rolled back."
-msgstr ""
-
-#: includes/class-cache.php:10692
-msgid "xSpeed could not verify the complete page-cache write. Its changes were rolled back."
-msgstr ""
-
-#: includes/class-cache.php:10708
-msgid "xSpeed could not save the page-cache setting. Its file changes were rolled back."
-msgstr ""
-
-#: includes/class-cache.php:10800
-msgid "xSpeed could not safely remove its WP_CACHE setting. The cache remains enabled."
-msgstr ""
-
-#: includes/class-cache.php:10815
-msgid "xSpeed could not remove its page-cache drop-in. The cache remains enabled."
-msgstr ""
-
-#: includes/class-cache.php:10816
-msgid "xSpeed could not remove its page-cache drop-in, and could not put WP_CACHE back. The cache is not serving; check wp-config.php before changing the page cache again."
-msgstr ""
-
-#: includes/class-cache.php:10833
-msgid "xSpeed could not remove its rewrite rules from .htaccess, which would keep serving cached pages. Remove the xSpeed block from .htaccess by hand before turning the page cache off."
-msgstr ""
-
-#: includes/class-cache.php:10851
-msgid "xSpeed could not remove its rewrite rules from .htaccess, which would keep serving cached pages. The cache remains enabled."
-msgstr ""
-
-#: includes/class-cache.php:10852
-msgid "xSpeed could not remove its rewrite rules from .htaccess, and could not restore the drop-in it had just removed. The cache is not serving, and the site may still return stale cached pages until the xSpeed block is removed from .htaccess by hand."
-msgstr ""
-
-#: includes/class-cache.php:10864
-msgid "xSpeed could not save the disabled state."
-msgstr ""
-
-#: includes/class-cache.php:10868
-msgid "xSpeed could not save the disabled state. The page cache was restored."
-msgstr ""
-
 #. translators: 1: running drop-in version, 2: bundled drop-in version.
-#: includes/class-cache.php:13197
+#: includes/class-cache.php:7398
 #, php-format
 msgid "The page cache is serving with an older copy of its drop-in (v%1$d; this version of xSpeed ships v%2$d). Loading any wp-admin page replaces it."
 msgstr ""
 
-#. translators: 1: the refusal reason, 2: a page-caching plugin's name.
-#: includes/class-cache.php:13551
-#, php-format
-msgid "%1$s %2$s is also active on this site — deactivate its page cache before enabling xSpeed."
-msgstr ""
-
-#. translators: 1: the refusal reason, 2: comma-separated page-caching plugin names.
-#: includes/class-cache.php:13558
-#, php-format
-msgid "%1$s These page caches are also active on this site: %2$s. Deactivate them before enabling xSpeed."
-msgstr ""
-
-#. translators: %s: comma-separated list of page-caching plugin names.
-#: includes/class-cache.php:13613
-#, php-format
-msgid "More than one page cache is active on this site (%s). Turn off the other page caches before enabling xSpeed."
-msgstr ""
-
-#. translators: %s: a page-caching plugin's name, e.g. LiteSpeed Cache.
-#: includes/class-cache.php:13624
-#, php-format
-msgid "%s's page cache is on. Turn it off in that plugin's settings before enabling xSpeed's page cache. The plugin can stay active."
-msgstr ""
-
-#: includes/class-cache.php:13629
-#, php-format
-msgid "%s is active or owns advanced-cache.php. Deactivate its page cache before enabling xSpeed."
-msgstr ""
-
-#: includes/class-cache.php:13632
-msgid "WP_CACHE is true but no page-cache drop-in owner can be proved. xSpeed will not claim it."
-msgstr ""
-
-#: includes/class-cache.php:13633
-msgid "wp-config.php defines WP_CACHE more than once. Remove the duplicate before enabling the cache."
-msgstr ""
-
-#: includes/class-cache.php:13634
-msgid "WP_CACHE is set from an expression in wp-config.php. xSpeed will not rewrite it."
-msgstr ""
-
-#: includes/class-cache.php:13635
-msgid "WP_CACHE is defined inside a conditional in wp-config.php, so xSpeed cannot tell what it will be. Move it to a plain define before enabling the cache."
-msgstr ""
-
-#: includes/class-cache.php:13636
-msgid "wp-config.php cannot be read, so xSpeed cannot safely change page-cache ownership."
-msgstr ""
-
-#: includes/class-cache.php:13637
-msgid "advanced-cache.php is occupied but its owner cannot be proved. xSpeed will not replace it."
-msgstr ""
-
-#: includes/class-cache.php:13638
-msgid "advanced-cache.php cannot be read, so xSpeed cannot prove its owner."
-msgstr ""
-
-#: includes/class-cache.php:13640
-msgid "The page-cache field is occupied or cannot be verified. xSpeed will not change it."
-msgstr ""
-
-#: includes/class-cache.php:14267
+#: includes/class-cache.php:7699
 #: includes/class-purge-ui.php:280
-#: includes/class-purge-ui.php:705
+#: includes/class-purge-ui.php:749
 msgid "Unauthorized."
+msgstr ""
+
+#: includes/class-compat-rules.php:580
+msgid "This server cannot check signatures (PHP sodium is missing), so no file is used."
+msgstr ""
+
+#: includes/class-compat-rules.php:581
+msgid "The rules address is not HTTPS, so it was not contacted."
+msgstr ""
+
+#: includes/class-compat-rules.php:582
+msgid "The rules server could not be reached."
+msgstr ""
+
+#: includes/class-compat-rules.php:583
+msgid "The rules server redirected the request. Redirects are not followed, so nothing was downloaded."
+msgstr ""
+
+#: includes/class-compat-rules.php:584
+msgid "The file's version number is higher than any real version and the file was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:585
+msgid "The file was larger than allowed and was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:586
+msgid "The file was not signed and was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:587
+msgid "The file was signed with a key this site does not trust and was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:588
+msgid "The file's signature did not match and the file was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:589
+msgid "The file could not be read and was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:590
+msgid "The file needs a newer version of xSpeed and was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:591
+msgid "The file is older than the rules this site already has and was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:592
+msgid "The file changed without a new version number and was ignored."
+msgstr ""
+
+#: includes/class-compat-rules.php:593
+msgid "The file contained a rule this site cannot accept and was ignored."
+msgstr ""
+
+#. translators: %s: HTTP status code.
+#: includes/class-compat-rules.php:600
+#, php-format
+msgid "The rules server answered HTTP %s."
 msgstr ""
 
 #. translators: %s: conflicting plugin name
@@ -562,7 +637,7 @@ msgid "Contact our support team"
 msgstr ""
 
 #: includes/class-deactivation-feedback.php:226
-msgid "Your response is sent to WPDeveloper along with your site URL and plugin version. Choose “Skip & Deactivate” to leave without sharing anything."
+msgid "Your response is sent to WPDeveloper along with your site URL, plugin version and which plugin installed xSpeed. Choose “Skip & Deactivate” to leave without sharing anything."
 msgstr ""
 
 #: includes/class-deactivation-feedback.php:231
@@ -573,57 +648,57 @@ msgstr ""
 msgid "Submit & Deactivate"
 msgstr ""
 
-#: includes/class-health.php:753
+#: includes/class-health.php:769
 msgid " A Cloudflare Cache Rule whose Edge TTL is \"Ignore cache-control header and use this TTL\" can override origin headers; use \"Respect origin TTL\" on that rule."
 msgstr ""
 
-#: includes/class-health.php:757
+#: includes/class-health.php:773
 msgid "bypassed page"
 msgstr ""
 
-#: includes/class-health.php:758
+#: includes/class-health.php:774
 msgid "excluded request"
 msgstr ""
 
-#: includes/class-health.php:759
+#: includes/class-health.php:775
 msgid "first render"
 msgstr ""
 
-#: includes/class-health.php:760
+#: includes/class-health.php:776
 msgid "separate mobile cache"
 msgstr ""
 
-#: includes/class-health.php:761
+#: includes/class-health.php:777
 msgid "Markdown response"
 msgstr ""
 
-#: includes/class-health.php:762
+#: includes/class-health.php:778
 msgid "pending optimization"
 msgstr ""
 
-#: includes/class-health.php:763
+#: includes/class-health.php:779
 msgid "query variant"
 msgstr ""
 
-#: includes/class-health.php:764
+#: includes/class-health.php:780
 msgid "custom hold"
 msgstr ""
 
-#: includes/class-health.php:771
+#: includes/class-health.php:787
 msgid "PHP cache headers conflicted with an edge hold"
 msgstr ""
 
 #. translators: 1: fixed hold reason, 2: observation date and time, 3: site timezone.
-#: includes/class-health.php:773
+#: includes/class-health.php:789
 #, php-format
 msgid "A PHP header conflict was observed on %2$s (%3$s) for a held response (hold reason: %1$s). This does not show whether the CDN stored the response."
 msgstr ""
 
-#: includes/class-health.php:779
+#: includes/class-health.php:795
 msgid "Edge cache behavior is unverified"
 msgstr ""
 
-#: includes/class-health.php:780
+#: includes/class-health.php:796
 msgid "No current PHP header conflict is recorded. This check does not verify what the CDN stores or serves."
 msgstr ""
 
@@ -688,7 +763,7 @@ msgid "Page cache lifetime %1$ds cannot be expressed in whole hours — importin
 msgstr ""
 
 #: includes/class-migration.php:365
-#: includes/modules/ObjectCache/ObjectCacheModule.php:151
+#: includes/modules/ObjectCache/ObjectCacheModule.php:164
 msgid "Redis password"
 msgstr ""
 
@@ -755,109 +830,110 @@ msgstr ""
 msgid "WP Rocket's sitemap %s is not a full web address, so it was not imported. To use it, enter its full address, starting with https://, in Preloader."
 msgstr ""
 
-#: includes/class-module-registry.php:43
+#: includes/class-module-registry.php:77
+#: includes/class-module-registry.php:102
 msgid "Module is missing a SLUG constant."
 msgstr ""
 
-#: includes/class-module-registry.php:214
+#: includes/class-module-registry.php:510
 msgid "Circular module dependency detected; boot order is undefined for the offending modules."
 msgstr ""
 
 #. translators: %s: module slug.
-#: includes/class-module.php:223
-#: includes/class-module.php:416
+#: includes/class-module.php:234
+#: includes/class-module.php:427
 #, php-format
 msgid "\"%s\" is a Pro module and this site has no valid license, so its settings cannot be changed."
 msgstr ""
 
 #. translators: %s: setting key.
-#: includes/class-module.php:240
-#: includes/class-settings-manager.php:1177
+#: includes/class-module.php:251
+#: includes/class-settings-manager.php:1241
 #, php-format
 msgid "Unknown setting: %s"
 msgstr ""
 
 #. translators: %s: setting key.
-#: includes/class-module.php:255
+#: includes/class-module.php:266
 #, php-format
 msgid "\"%s\" is not defined in wp-config.php, so there is nothing to override."
 msgstr ""
 
 #. translators: 1: setting key, 2: module slug.
-#: includes/class-module.php:285
+#: includes/class-module.php:296
 #, php-format
 msgid "Overrode \"%1$s\" on \"%2$s\" — the wp-config.php value no longer applies."
 msgstr ""
 
 #. translators: 1: setting key, 2: module slug.
-#: includes/class-module.php:287
+#: includes/class-module.php:298
 #, php-format
 msgid "Reverted \"%1$s\" on \"%2$s\" to the value set in wp-config.php."
 msgstr ""
 
-#: includes/class-module.php:404
+#: includes/class-module.php:415
 msgid "On a multisite network these settings are written into files every site reads, so only a network administrator can change them. Nothing was changed."
 msgstr ""
 
 #. translators: %s: comma-separated list of "field (CONSTANT_NAME)" pairs.
-#: includes/class-module.php:454
+#: includes/class-module.php:465
 #, php-format
 msgid "These settings are defined in wp-config.php and cannot be changed here: %s. Edit the constant, or remove it to manage the setting from this screen."
 msgstr ""
 
 #. translators: %s: comma-separated list of "field (setting that holds it)" pairs.
-#: includes/class-module.php:476
+#: includes/class-module.php:487
 #: includes/modules/Mcp/Mcp_Tools.php:2594
 #, php-format
 msgid "These settings are held by another setting and cannot be changed here: %s. Turn that setting off to change them."
 msgstr ""
 
 #. translators: %s: comma-separated list of "setting (what it accepts)".
-#: includes/class-module.php:535
+#: includes/class-module.php:546
 #, php-format
 msgid "Nothing was saved. These values are not allowed: %s."
 msgstr ""
 
-#: includes/class-module.php:553
+#: includes/class-module.php:564
 msgid "text on one line, with no tabs or other control characters, so it can be written to wp-config.php as typed"
 msgstr ""
 
 #. translators: %s: comma-separated option values.
-#: includes/class-module.php:558
+#: includes/class-module.php:569
 #, php-format
 msgid "one of: %s"
 msgstr ""
 
 #. translators: 1: minimum, 2: maximum.
-#: includes/class-module.php:562
+#: includes/class-module.php:573
 #, php-format
 msgid "a whole number from %1$d to %2$d"
 msgstr ""
 
-#: includes/class-module.php:564
+#: includes/class-module.php:575
 msgid "a whole number"
 msgstr ""
 
-#: includes/class-module.php:566
+#: includes/class-module.php:577
 msgid "true or false"
 msgstr ""
 
-#: includes/class-module.php:568
+#: includes/class-module.php:579
 msgid "a list"
 msgstr ""
 
-#: includes/class-module.php:803
+#: includes/class-module.php:825
 msgid "This module has no single on/off switch. It counts as on when any of its settings is on, and none currently is."
 msgstr ""
 
 #. translators: %s: comma-separated list of setting labels that are switched on.
-#: includes/class-module.php:808
+#: includes/class-module.php:830
 #, php-format
 msgid "This module has no single on/off switch. It counts as on because these settings are on: %s."
 msgstr ""
 
 #. translators: %s: module slug.
-#: includes/class-module.php:1014
+#: includes/class-module.php:1049
 #, php-format
 msgid "Refused a settings write to the Pro module \"%s\" — no valid license."
 msgstr ""
@@ -913,7 +989,7 @@ msgstr ""
 #. translators: %s: plugin name.
 #: includes/class-object-cache-takeover.php:468
 #, php-format
-msgid "Object caching switched from %s to xSpeed, on the same Redis server. Its Redis keys are still there. Delete them from the Object Cache screen, or with wp xspeed objcache cleanup-previous, when you are ready. Its settings stay until you delete the plugin from the Plugins screen."
+msgid "Object caching switched from %s to xSpeed, on the same Redis server. Its Redis keys are still there. Delete them from the Object Cache screen, or with wp xspeed objcache cleanup-previous, when you are ready. Its settings stay. Its own uninstall can empty the whole Redis database, so on a database other sites or apps share, keep it installed and switched off."
 msgstr ""
 
 #. translators: %s: plugin name or file name.
@@ -961,220 +1037,272 @@ msgid "The object-cache.php of %s could not be put back (is wp-content writable?
 msgstr ""
 
 #. translators: 1: plugin name, 2: why Redis refused.
-#: includes/class-object-cache-takeover.php:577
-#: includes/class-object-cache-takeover.php:1371
+#: includes/class-object-cache-takeover.php:580
+#: includes/class-object-cache-takeover.php:1621
 #, php-format
 msgid "The values %1$s cached in Redis before the switch could not all be cleared, because %2$s."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:579
+#: includes/class-object-cache-takeover.php:582
 #, php-format
 msgid "The values %s cached in Redis before the switch could not all be cleared."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:582
+#: includes/class-object-cache-takeover.php:585
 msgid "xSpeed's object-cache.php could not be removed."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:587
+#: includes/class-object-cache-takeover.php:590
 #, php-format
 msgid "Restore did not go ahead. %s is off, xSpeed is running the object cache again, and the switch is kept, so you can restore again once this is fixed."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:591
+#: includes/class-object-cache-takeover.php:594
 msgid "xSpeed could not be put back either, so WordPress is using its built-in cache. The switch is kept. Turn the object cache on again, or restore again once this is fixed."
 msgstr ""
 
+#. translators: %s: plugin name.
+#: includes/class-object-cache-takeover.php:652
+#, php-format
+msgid "wp-content/object-cache.php was left by %s, whose object cache is turned off. Switch to xSpeed to replace it (a copy is kept in uploads/xspeed-backups/). Its other features keep running."
+msgstr ""
+
 #. translators: %s: plugin name or file name.
-#: includes/class-object-cache-takeover.php:647
+#: includes/class-object-cache-takeover.php:659
 #, php-format
 msgid "wp-content/object-cache.php was left by %s, which is not active. Switch to xSpeed to replace it (a copy is kept in uploads/xspeed-backups/)."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:653
+#: includes/class-object-cache-takeover.php:665
 #, php-format
 msgid "%s handles object caching on this site. Switch to xSpeed to take it over; Disable can put it back later."
 msgstr ""
 
 #. translators: %s: hosting platform name.
-#: includes/class-object-cache-takeover.php:793
+#: includes/class-object-cache-takeover.php:805
 #, php-format
 msgid "%s manages the object cache on this site and would put its own back. Turn it off in your hosting dashboard if you want xSpeed to handle it."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:807
+#: includes/class-object-cache-takeover.php:819
 #, php-format
 msgid "%s is installed as a must-use plugin, so it cannot be turned off from here and would put its object-cache.php back. Remove it from wp-content/mu-plugins (or ask your host), then switch."
 msgstr ""
 
 #. translators: 1: plugin name, 2: where its object cache setting is.
-#: includes/class-object-cache-takeover.php:835
+#: includes/class-object-cache-takeover.php:847
 #, php-format
 msgid "Turn off Object Cache in %1$s (%2$s) first, then enable it here. xSpeed does not change another plugin's settings, and %1$s would put its object-cache.php back while its object cache is on. Its page cache and other features keep running."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:845
+#: includes/class-object-cache-takeover.php:857
 #, php-format
 msgid "Turn off the object cache in %s first, then enable it here."
 msgstr ""
 
 #. translators: %s: must-use plugin file name.
-#: includes/class-object-cache-takeover.php:856
+#: includes/class-object-cache-takeover.php:868
 #, php-format
 msgid "The must-use plugin %s manages object-cache.php and would put it back. Ask your host before switching."
 msgstr ""
 
+#. translators: %s: WP_REDIS_CONFIG or OBJECTCACHE_CONFIG.
+#: includes/class-object-cache-takeover.php:899
+#, php-format
+msgid "Connect to the network's Redis server with the connection from %s."
+msgstr ""
+
 #. translators: 1: Redis server (host:port or socket path), 2: database number, 3: key prefix.
-#: includes/class-object-cache-takeover.php:884
+#: includes/class-object-cache-takeover.php:906
 #, php-format
 msgid "Connect to Redis at %1$s, database %2$d, and keep xSpeed's keys under %3$s."
 msgstr ""
 
 #. translators: %s: WP_REDIS_CONFIG or OBJECTCACHE_CONFIG.
-#: includes/class-object-cache-takeover.php:893
+#: includes/class-object-cache-takeover.php:914
 #, php-format
 msgid "Fields you never saved come from %s."
 msgstr ""
 
 #. translators: %s: WP_REDIS_CONFIG or OBJECTCACHE_CONFIG.
-#: includes/class-object-cache-takeover.php:897
+#: includes/class-object-cache-takeover.php:918
 #, php-format
 msgid "Your saved fields are used instead of %s where both are set."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:901
+#: includes/class-object-cache-takeover.php:942
 msgid "Test the connection to your cache server. Nothing changes if it fails."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:902
+#: includes/class-object-cache-takeover.php:943
 msgid "Back up the current object-cache.php to wp-content/uploads/xspeed-backups/."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:905
+#: includes/class-object-cache-takeover.php:946
 #, php-format
 msgid "Deactivate %s without letting it empty the Redis database or delete its object-cache.php, then remove that file (the backup keeps a copy)."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:908
+#: includes/class-object-cache-takeover.php:949
 #, php-format
 msgid "Deactivate %s. It removes its own object-cache.php as it goes."
 msgstr ""
 
+#. translators: %s: plugin name.
+#: includes/class-object-cache-takeover.php:952
+#, php-format
+msgid "Remove the object-cache.php left by %s, whose object cache is turned off."
+msgstr ""
+
 #. translators: %s: plugin name or file name.
-#: includes/class-object-cache-takeover.php:911
+#: includes/class-object-cache-takeover.php:955
 #, php-format
 msgid "Remove the object-cache.php left by %s, which is not active."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:913
+#: includes/class-object-cache-takeover.php:957
 msgid "Install xSpeed's object cache and check it is in place."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:914
+#: includes/class-object-cache-takeover.php:958
 msgid "If any step fails, put everything back as it was."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:1253
+#: includes/class-object-cache-takeover.php:1337
 #, php-format
 msgid "xSpeed did not record which Redis server and database %s used when it switched, so it cannot tell its keys apart and deleted nothing."
 msgstr ""
 
 #. translators: 1: plugin name, 2: server, 3: database number, 4: key prefix, 5: server, 6: database number, 7: key prefix.
-#: includes/class-object-cache-takeover.php:1265
+#: includes/class-object-cache-takeover.php:1349
 #, php-format
 msgid "%1$s used Redis at %2$s, database %3$d, prefix \"%4$s\" when xSpeed switched, but WP_REDIS_CONFIG now names %5$s, database %6$d, prefix \"%7$s\". xSpeed cannot tell which one holds its old keys, so it deleted nothing."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:1301
+#: includes/class-object-cache-takeover.php:1385
 #, php-format
 msgid "%s reads its Redis connection from WP_REDIS_CONFIG in wp-config.php, and there is no usable one now, so it was not put back and nothing was changed. Add WP_REDIS_CONFIG back, then disable again with restore."
 msgstr ""
 
 #. translators: 1: plugin name, 2: database number.
-#: includes/class-object-cache-takeover.php:1315
+#: includes/class-object-cache-takeover.php:1399
 #, php-format
-msgid "%1$s uses no key prefix, so xSpeed cannot tell its keys in Redis database %2$d from other keys and clear the values it cached before the switch. It was not put back and nothing was changed. Disable without restore, then turn it on yourself and flush its cache."
+msgid "%1$s uses no key prefix, so xSpeed cannot tell its keys in Redis database %2$d from other keys and clear the values it cached before the switch. It was not put back and nothing was changed. Disable without restore. Turn it on yourself only if nothing else uses Redis database %2$d, since its flush empties the whole database."
 msgstr ""
 
 #. translators: 1: plugin name, 2: server, 3: database number.
-#: includes/class-object-cache-takeover.php:1324
+#: includes/class-object-cache-takeover.php:1408
 #, php-format
 msgid "Could not reach Redis at %2$s, database %3$d, where %1$s keeps its cache. Its old values there could not be cleared, so it was not put back and nothing was changed."
 msgstr ""
 
 #. translators: 1: plugin name, 2: server, 3: database number, 4: why Redis refused.
-#: includes/class-object-cache-takeover.php:1341
+#: includes/class-object-cache-takeover.php:1425
 #, php-format
 msgid "Redis at %2$s, database %3$d, where %1$s keeps its cache, would not let xSpeed find and delete its old values, because %4$s. It was not put back and nothing was changed."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:1373
+#: includes/class-object-cache-takeover.php:1570
+#, php-format
+msgid "WordPress was updated since %s last ran"
+msgstr ""
+
+#: includes/class-object-cache-takeover.php:1572
+msgid "its contents cannot be read"
+msgstr ""
+
+#. translators: %s: a WP_REDIS_CONFIG field such as serializer or compression.
+#: includes/class-object-cache-takeover.php:1574
+#, php-format
+msgid "its %s setting is not the one in WP_REDIS_CONFIG now"
+msgstr ""
+
+#. translators: 1: plugin name, 2: Redis key name, 3: database number, 4: what changed.
+#: includes/class-object-cache-takeover.php:1577
+#, php-format
+msgid "The metadata key %2$s of %1$s no longer matches: %4$s. %1$s then empties the whole Redis database %3$d on its first load, deleting the keys of every other site or app that shares it. It was not put back and nothing was changed: xSpeed is still running the object cache. If nothing else uses database %3$d, disable without restore and turn %1$s on yourself; otherwise give %1$s a database of its own first."
+msgstr ""
+
+#. translators: 1: plugin name, 2: Redis key name, 3: database number.
+#: includes/class-object-cache-takeover.php:1587
+#, php-format
+msgid "xSpeed could not check that the metadata key %2$s of %1$s is still in Redis database %3$d. Without it, %1$s empties the whole database on its first load. It was not put back and nothing was changed."
+msgstr ""
+
+#. translators: 1: plugin name, 2: Redis key name, 3: database number.
+#: includes/class-object-cache-takeover.php:1595
+#, php-format
+msgid "The metadata key %2$s of %1$s is no longer in Redis database %3$d (evicted when Redis was full, lost in a restart, deleted, or WP_REDIS_CONFIG now names another prefix or database). Without it, %1$s empties the whole database on its first load, deleting the keys of every other site or app that shares it. It was not put back and nothing was changed: xSpeed is still running the object cache. If nothing else uses database %3$d, disable without restore and turn %1$s on yourself; otherwise give %1$s a database of its own first."
+msgstr ""
+
+#. translators: %s: plugin name.
+#: includes/class-object-cache-takeover.php:1623
 #, php-format
 msgid "The values %s cached in Redis before the switch could not all be cleared in time."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:1374
+#: includes/class-object-cache-takeover.php:1624
 msgid "It was not put back, and xSpeed is still running the object cache."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:1753
+#: includes/class-object-cache-takeover.php:2003
 msgid "There is no switch to clean up after."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:1759
+#: includes/class-object-cache-takeover.php:2009
 #, php-format
 msgid "%s is active again, so its Redis keys are its live cache and were left in place."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:1775
+#: includes/class-object-cache-takeover.php:2025
 #, php-format
 msgid "%s used no key prefix, so its Redis keys cannot be told apart from other keys in the database. Confirm that nothing else uses this Redis database to delete them."
 msgstr ""
 
 #. translators: 1: server, 2: database number, 3: Redis keys deleted by earlier runs.
-#: includes/class-object-cache-takeover.php:1799
+#: includes/class-object-cache-takeover.php:2049
 #, php-format
 msgid "Redis at %1$s, database %2$d, could not be reached, so no keys were deleted this time (%3$d were deleted before). Nothing else was changed. Try again later."
 msgstr ""
 
 #. translators: 1: server, 2: database number.
-#: includes/class-object-cache-takeover.php:1806
+#: includes/class-object-cache-takeover.php:2056
 #, php-format
 msgid "Redis at %1$s, database %2$d, could not be reached, so no keys were deleted. Nothing else was changed. Try again later."
 msgstr ""
 
 #. translators: 1: server, 2: database number, 3: why Redis refused, 4: keys deleted by this run, 5: keys deleted by every run, 6: plugin name, 7: key prefix.
-#: includes/class-object-cache-takeover.php:1814
+#: includes/class-object-cache-takeover.php:2064
 #, php-format
 msgid "The clean-up stopped. Redis at %1$s, database %2$d, refused to delete keys because %3$s. This run deleted %4$d keys (%5$d in total); the rest of %6$s's keys under %7$s: are still there. Nothing else was changed."
 msgstr ""
 
 #. translators: 1: Redis keys deleted, 2: plugin name.
-#: includes/class-object-cache-takeover.php:1826
+#: includes/class-object-cache-takeover.php:2076
 #, php-format
 msgid "Deleted %1$d Redis keys left by %2$s. None of its cached values are left."
 msgstr ""
 
 #. translators: %d: Redis keys deleted so far.
-#: includes/class-object-cache-takeover.php:1833
+#: includes/class-object-cache-takeover.php:2083
 #, php-format
 msgid "%d Redis keys deleted so far. There are more; run the clean-up again to continue."
 msgstr ""
 
 #. translators: 1: number of keys, 2: key prefix.
-#: includes/class-object-cache-takeover.php:1841
+#: includes/class-object-cache-takeover.php:2091
 #, php-format
 msgid "%1$d key under %2$s: was kept because it is xSpeed's own cache, which uses the same key prefix."
 msgid_plural "%1$d keys under %2$s: were kept because they are xSpeed's own cache, which uses the same key prefix."
@@ -1182,7 +1310,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of keys.
-#: includes/class-object-cache-takeover.php:1847
+#: includes/class-object-cache-takeover.php:2097
 #, php-format
 msgid "%d key was kept because it is xSpeed's own cache in the same database."
 msgid_plural "%d keys were kept because they are xSpeed's own cache in the same database."
@@ -1190,152 +1318,190 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: 1: plugin name, 2: Redis key.
-#: includes/class-object-cache-takeover.php:1854
+#: includes/class-object-cache-takeover.php:2104
 #, php-format
 msgid "Its metadata key %2$s was kept, because without it %1$s empties the whole Redis database the next time it starts."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:1860
+#: includes/class-object-cache-takeover.php:2110
 msgid "wp-content/redis-error.php is the error page it shows when Redis is down. xSpeed does not use it; delete it if you no longer need it."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:1984
+#: includes/class-object-cache-takeover.php:2247
 msgid "the connection to Redis dropped"
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:1987
+#: includes/class-object-cache-takeover.php:2250
 msgid "Redis could not be reached"
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:1994
+#: includes/class-object-cache-takeover.php:2257
 msgid "the Redis user it connects as is not allowed to list these keys (NOPERM)"
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:1996
+#: includes/class-object-cache-takeover.php:2259
 msgid "the Redis user it connects as is not allowed to delete these keys (NOPERM)"
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:1998
+#: includes/class-object-cache-takeover.php:2261
 msgid "the server is a read-only replica (READONLY)"
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:2000
+#: includes/class-object-cache-takeover.php:2263
 msgid "Redis is out of memory and refused the command (OOM)"
 msgstr ""
 
 #. translators: %s: Redis error code.
-#: includes/class-object-cache-takeover.php:2004
+#: includes/class-object-cache-takeover.php:2267
 #, php-format
 msgid "Redis did not accept the login (%s)"
 msgstr ""
 
 #. translators: %s: Redis error code.
-#: includes/class-object-cache-takeover.php:2007
+#: includes/class-object-cache-takeover.php:2270
 #, php-format
 msgid "Redis answered with an error (%s)"
 msgstr ""
 
 #. translators: 1: plugin name, 2: where its object cache setting is.
-#: includes/class-object-cache-takeover.php:2454
+#: includes/class-object-cache-takeover.php:2725
 #, php-format
 msgid "xSpeed's object cache is off. To use the object cache of %1$s again, turn it back on in %1$s (%2$s). xSpeed does not change another plugin's settings."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:2462
+#: includes/class-object-cache-takeover.php:2733
 #, php-format
 msgid "%s could not be turned back on (is it still installed?), so its object-cache.php was not put back. WordPress is using its built-in cache."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:2469
+#: includes/class-object-cache-takeover.php:2740
 #, php-format
 msgid "%s is on again, but its object-cache.php could not be put back (is wp-content writable?), so the site has no object cache. Turn its object cache on again from its settings."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:2476
+#: includes/class-object-cache-takeover.php:2747
 #, php-format
 msgid "The values %s cached in Redis before the switch could not be cleared, so it was left off: it would have started from them and read itself as inactive. WordPress is using its built-in cache."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/class-object-cache-takeover.php:2483
+#: includes/class-object-cache-takeover.php:2757
 #, php-format
 msgid "%s is on again, but Redis could not be reached to clear what was cached while it came back. Flush its cache from its own settings."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:2487
+#: includes/class-object-cache-takeover.php:2761
 msgid "xSpeed's object-cache.php could not be removed, so the previous plugin was not put back. Check that wp-content is writable."
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:2550
+#: includes/class-object-cache-takeover.php:2824
 msgid "LiteSpeed Cache > Cache > Object"
 msgstr ""
 
-#: includes/class-object-cache-takeover.php:2552
+#: includes/class-object-cache-takeover.php:2826
 msgid "Performance > General Settings > Object Cache"
 msgstr ""
 
 #. translators: %s: why no sentinel answered.
-#: includes/class-object-cache.php:1269
+#: includes/class-object-cache.php:1697
 #, php-format
 msgid "No sentinel named a primary for this service. %s"
 msgstr ""
 
 #. translators: %s: why no cluster node answered.
-#: includes/class-object-cache.php:1272
+#: includes/class-object-cache.php:1700
 #, php-format
 msgid "No cluster node said which server holds this site's keys. %s"
 msgstr ""
 
 #. translators: 1: host and port, 2: why the TLS connection failed.
-#: includes/class-object-cache.php:1282
+#: includes/class-object-cache.php:1710
 #, php-format
 msgid "Could not open a TLS connection to Redis at %1$s. %2$s Check the CA file and the host name on the certificate."
 msgstr ""
 
 #. translators: %s: host and port.
-#: includes/class-object-cache.php:1285
+#: includes/class-object-cache.php:1713
 #, php-format
 msgid "Could not connect to Redis at %s."
 msgstr ""
 
-#: includes/class-object-cache.php:1292
+#: includes/class-object-cache.php:1720
 msgid "Redis authentication failed. Check the Redis username and password (ACL)."
 msgstr ""
 
-#: includes/class-object-cache.php:1292
+#: includes/class-object-cache.php:1720
 msgid "Redis authentication failed. Check the password."
 msgstr ""
 
 #. translators: %d: database number.
-#: includes/class-object-cache.php:1299
+#: includes/class-object-cache.php:1727
 #, php-format
 msgid "Could not select Redis database %d."
 msgstr ""
 
-#: includes/class-object-cache.php:1309
+#: includes/class-object-cache.php:1754
 msgid "over TLS"
 msgstr ""
 
-#: includes/class-object-cache.php:1309
+#: includes/class-object-cache.php:1754
 msgid "without TLS"
 msgstr ""
 
-#. translators: 1: host and port, 2: "over TLS" or "without TLS".
-#: includes/class-object-cache.php:1311
+#. translators: 1: host and port, 2: "over TLS" or "without TLS", 3: Redis client name.
+#: includes/class-object-cache.php:1756
 #, php-format
-msgid "Connected to Redis at %1$s %2$s."
+msgid "Connected to Redis at %1$s %2$s (%3$s)."
+msgstr ""
+
+#: includes/class-object-cache.php:1765
+msgid "built-in client"
+msgstr ""
+
+#. translators: %s: the Redis client the site runs instead.
+#: includes/class-object-cache.php:1776
+#, php-format
+msgid "Relay is chosen but its PHP extension is not loaded, so the site uses %s."
+msgstr ""
+
+#: includes/class-object-cache.php:1779
+msgid "phpredis is chosen but its PHP extension is not loaded, so the site uses the built-in client."
+msgstr ""
+
+#. translators: 1: Redis client name, 2: host and port.
+#: includes/class-object-cache.php:1806
+#, php-format
+msgid "%1$s could not connect to Redis at %2$s, although the built-in client could. The site uses %1$s, so the cache would not work."
+msgstr ""
+
+#. translators: %s: Redis client name.
+#: includes/class-object-cache.php:1811
+#, php-format
+msgid "Redis authentication failed with %s. Check the Redis username and password."
+msgstr ""
+
+#. translators: 1: database number, 2: Redis client name.
+#: includes/class-object-cache.php:1816
+#, php-format
+msgid "Could not select Redis database %1$d with %2$s."
+msgstr ""
+
+#. translators: 1: Redis client name, 2: host and port, 3: the client's error.
+#: includes/class-object-cache.php:1828
+#, php-format
+msgid "%1$s could not use Redis at %2$s: %3$s"
 msgstr ""
 
 #. translators: 1: host and port, 2: why the TLS connection closed.
-#: includes/class-object-cache.php:1326
+#: includes/class-object-cache.php:1845
 #, php-format
 msgid "Redis at %1$s closed the TLS connection before login. %2$s Check the client certificate and key: the server did not accept them."
 msgstr ""
 
-#: includes/class-object-cache.php:1613
+#: includes/class-object-cache.php:2226
 msgid "On a multisite network the object cache drop-in and its wp-config.php settings serve every site, so turning the object cache on or off needs a network administrator."
 msgstr ""
 
@@ -1557,60 +1723,60 @@ msgstr ""
 msgid "The page got measurably slower: median render time %1$dms before, %2$dms after (+%3$d%%), beyond what run-to-run noise explains. The change was undone."
 msgstr ""
 
-#: includes/class-plugin.php:624
+#: includes/class-plugin.php:695
 msgid "After the security update, xSpeed could not delete every cached page, so some pages cached before the update may still be served. It tries again every hour. Check that the web server can delete files in wp-content/cache/xspeed and wp-content/cache/xspeed-static."
 msgstr ""
 
 #. translators: %s: Cloudflare zone ID awaiting a full purge.
-#: includes/class-plugin.php:630
+#: includes/class-plugin.php:701
 #, php-format
 msgid "After the security update, a full Cloudflare purge has not been confirmed for zone %s. Purge everything for this zone through xSpeed or the Cloudflare dashboard. Automatic purge preferences have not been changed."
 msgstr ""
 
-#: includes/class-plugin.php:635
+#: includes/class-plugin.php:706
 msgid "I have purged this zone in Cloudflare"
 msgstr ""
 
-#: includes/class-plugin.php:642
+#: includes/class-plugin.php:713
 msgid "You do not have permission to confirm this purge."
 msgstr ""
 
-#: includes/class-plugin.php:647
+#: includes/class-plugin.php:718
 msgid "This zone is not awaiting purge confirmation."
 msgstr ""
 
 #. translators: 1: number of URLs, 2: the sitemap failure detail.
-#: includes/class-preloader.php:522
+#: includes/class-preloader.php:523
 #, php-format
 msgid "Preloader queued %1$d URLs from the site content — %2$s"
 msgstr ""
 
 #. translators: %s: the sitemap failure detail.
-#: includes/class-preloader.php:530
+#: includes/class-preloader.php:531
 #, php-format
 msgid "Preloader could not start — %s"
 msgstr ""
 
 #. translators: 1: number of URLs, 2: plural suffix.
-#: includes/class-preloader.php:537
+#: includes/class-preloader.php:538
 #, php-format
 msgid "Preloader queued %1$d URL%2$s for warming."
 msgstr ""
 
 #. translators: %d: number of URLs left out of the crawl.
-#: includes/class-preloader.php:547
+#: includes/class-preloader.php:548
 #, php-format
 msgid "Skipped %d (excluded post types, cache exclusions, filters or the 5000-URL cap)."
 msgstr ""
 
 #. translators: 1: URLs warmed, 2: URLs in the crawl, 3: URLs that failed.
-#: includes/class-preloader.php:895
+#: includes/class-preloader.php:930
 #, php-format
 msgid "Preloader finished: %1$d of %2$d URLs warmed, %3$d failed."
 msgstr ""
 
 #. translators: %d: URLs that loaded but were not cached.
-#: includes/class-preloader.php:903
+#: includes/class-preloader.php:938
 #, php-format
 msgid "%d loaded but was not cached (the cache bypassed it)."
 msgid_plural "%d loaded but were not cached (the cache bypassed them)."
@@ -1618,7 +1784,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: URLs crawled before an update, with no recorded outcome.
-#: includes/class-preloader.php:911
+#: includes/class-preloader.php:946
 #, php-format
 msgid "%d was crawled before an update, so its outcome was not recorded."
 msgid_plural "%d were crawled before an update, so their outcome was not recorded."
@@ -1626,7 +1792,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: URLs that were tried a second time.
-#: includes/class-preloader.php:919
+#: includes/class-preloader.php:954
 #, php-format
 msgid "%d was retried after a timeout or server error."
 msgid_plural "%d were retried after a timeout or server error."
@@ -1634,37 +1800,37 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: 1: sitemap URL, 2: error detail.
-#: includes/class-preloader.php:1311
+#: includes/class-preloader.php:1346
 #, php-format
 msgid "Could not fetch the sitemap at %1$s — %2$s"
 msgstr ""
 
 #. translators: 1: sitemap URL, 2: HTTP status code.
-#: includes/class-preloader.php:1324
+#: includes/class-preloader.php:1359
 #, php-format
 msgid "Could not fetch the sitemap at %1$s — the server returned HTTP %2$d."
 msgstr ""
 
 #. translators: %s: sitemap URL.
-#: includes/class-preloader.php:1343
+#: includes/class-preloader.php:1378
 #, php-format
 msgid "The address %s did not return a sitemap."
 msgstr ""
 
 #. translators: 1: URLs crawled so far, 2: URLs in the crawl.
-#: includes/class-preloader.php:1416
+#: includes/class-preloader.php:1451
 #, php-format
 msgid "Scheduled preload skipped: a crawl is still running (%1$d/%2$d URLs crawled)."
 msgstr ""
 
 #. translators: 1: URLs crawled so far, 2: URLs in the crawl.
-#: includes/class-preloader.php:1430
+#: includes/class-preloader.php:1465
 #, php-format
 msgid "Preloader restarted a crawl that had stopped moving (%1$d/%2$d URLs crawled)."
 msgstr ""
 
 #. translators: 1: URLs crawled so far, 2: URLs in the crawl.
-#: includes/class-preloader.php:1482
+#: includes/class-preloader.php:1517
 #, php-format
 msgid "Preloader resumed a crawl that had stopped moving (%1$d/%2$d URLs crawled)."
 msgstr ""
@@ -1698,7 +1864,7 @@ msgid "Cloudflare Enterprise (xCloud)"
 msgstr ""
 
 #: includes/class-purge-runner.php:346
-#: includes/modules/Cdn/CdnModule.php:68
+#: includes/modules/Cdn/CdnModule.php:74
 #: includes/modules/Migration/MigrationModule.php:555
 msgid "CDN"
 msgstr ""
@@ -1710,43 +1876,43 @@ msgid "also sent the purge to %s"
 msgstr ""
 
 #. translators: 1: what asked for the purge, 2: number of files removed.
-#: includes/class-purge-runner.php:428
+#: includes/class-purge-runner.php:442
 #, php-format
 msgid "Cache purged (%1$s) — %2$d file(s) removed"
 msgstr ""
 
-#: includes/class-purge-runner.php:440
+#: includes/class-purge-runner.php:455
 #: includes/class-rest-api.php:612
 msgid "some cached pages could not be removed and may still be served"
 msgstr ""
 
-#: includes/class-purge-runner.php:462
+#: includes/class-purge-runner.php:477
 msgid "the object cache engine is unavailable"
 msgstr ""
 
-#: includes/class-purge-runner.php:466
+#: includes/class-purge-runner.php:481
 msgid "no persistent object cache drop-in is in use"
 msgstr ""
 
-#: includes/class-purge-runner.php:469
+#: includes/class-purge-runner.php:484
 msgid "the drop-in is installed but is not persisting anything"
 msgstr ""
 
 #. translators: %s: what asked for the purge.
-#: includes/class-purge-runner.php:503
+#: includes/class-purge-runner.php:518
 #, php-format
 msgid "Purged object cache (%s)"
 msgstr ""
 
-#: includes/class-purge-runner.php:514
+#: includes/class-purge-runner.php:529
 msgid "the backend refused the flush"
 msgstr ""
 
-#: includes/class-purge-runner.php:526
+#: includes/class-purge-runner.php:541
 msgid "the Cloudflare module is not available"
 msgstr ""
 
-#: includes/class-purge-runner.php:550
+#: includes/class-purge-runner.php:565
 msgid "no CDN with a purge API is configured — xSpeed's CDN module rewrites asset URLs and holds no cache of its own"
 msgstr ""
 
@@ -1759,8 +1925,8 @@ msgid "That URL is not on this site."
 msgstr ""
 
 #: includes/class-purge-ui.php:294
-#: includes/class-purge-ui.php:668
-#: includes/class-purge-ui.php:687
+#: includes/class-purge-ui.php:712
+#: includes/class-purge-ui.php:731
 msgid "admin"
 msgstr ""
 
@@ -1806,27 +1972,31 @@ msgid_plural "xSpeed: cleared the cache for %1$s (%2$d files)."
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/class-purge-ui.php:563
+#: includes/class-purge-ui.php:527
+msgid "xSpeed: the last purge could not remove every cached page, so visitors may still get old copies of some pages. A cache file was locked or could not be deleted. Purge again; if this keeps happening, check that the web server can write to wp-content/cache. Tools › Logs has the details."
+msgstr ""
+
+#: includes/class-purge-ui.php:607
 msgid "not cleared"
 msgstr ""
 
-#: includes/class-purge-ui.php:565
+#: includes/class-purge-ui.php:609
 msgid "cleared"
 msgstr ""
 
-#: includes/class-purge-ui.php:566
+#: includes/class-purge-ui.php:610
 msgid "was not cached"
 msgstr ""
 
-#: includes/class-purge-ui.php:601
+#: includes/class-purge-ui.php:645
 msgid "Purge this post"
 msgstr ""
 
-#: includes/class-purge-ui.php:611
+#: includes/class-purge-ui.php:655
 msgid "Purge this URL"
 msgstr ""
 
-#: includes/class-purge-ui.php:714
+#: includes/class-purge-ui.php:758
 msgid "That post does not exist."
 msgstr ""
 
@@ -1899,7 +2069,7 @@ msgid "Your hit ratio is %d%% — most visitors hit a cold cache. The preloader 
 msgstr ""
 
 #: includes/class-recommendations.php:162
-#: includes/modules/Preloader/PreloaderModule.php:84
+#: includes/modules/Preloader/PreloaderModule.php:92
 msgid "Enable preloader"
 msgstr ""
 
@@ -1943,30 +2113,34 @@ msgstr ""
 msgid "Unknown or no-longer-applicable recommendation."
 msgstr ""
 
-#: includes/class-redis-config-import.php:248
-msgid "It connects to a Redis Cluster. xSpeed does not support Redis Cluster yet."
+#: includes/class-redis-config-import.php:257
+msgid "It connects to a Redis Cluster. xSpeed can run a Redis Cluster, but cannot yet clear the old plugin's keys on every node, which a switch and a later restore need. Enter the cluster in the xSpeed object cache settings yourself instead."
 msgstr ""
 
-#: includes/class-redis-config-import.php:251
+#: includes/class-redis-config-import.php:278
+msgid "It lists replica servers (`servers`) xSpeed could not read."
+msgstr ""
+
+#: includes/class-redis-config-import.php:285
 msgid "It connects to a primary and replica servers (`servers`). xSpeed does not support replication yet."
 msgstr ""
 
-#: includes/class-redis-config-import.php:254
+#: includes/class-redis-config-import.php:288
 msgid "It connects through Redis Sentinel. xSpeed does not support Sentinel yet."
 msgstr ""
 
-#: includes/class-redis-config-import.php:257
+#: includes/class-redis-config-import.php:291
 msgid "It connects to Redis over TLS. xSpeed does not support TLS connections yet."
 msgstr ""
 
 #. translators: %d: Redis database number.
-#: includes/class-redis-config-import.php:261
+#: includes/class-redis-config-import.php:296
 #, php-format
 msgid "It uses Redis database %d. xSpeed supports databases 0 to 15."
 msgstr ""
 
 #. translators: 1: WP_REDIS_CONFIG or OBJECTCACHE_CONFIG, 2: reasons.
-#: includes/class-redis-config-import.php:373
+#: includes/class-redis-config-import.php:423
 #, php-format
 msgid "The Redis settings in %1$s cannot be used yet. %2$s Until then, keep the current object cache, or enter a single Redis server in the xSpeed object cache settings."
 msgstr ""
@@ -2039,11 +2213,11 @@ msgstr ""
 msgid "That is not a rules marker this site could have generated."
 msgstr ""
 
-#: includes/class-rest-manager.php:83
+#: includes/class-rest-manager.php:94
 msgid "No route was found matching the URL and request method."
 msgstr ""
 
-#: includes/class-rest-manager.php:145
+#: includes/class-rest-manager.php:156
 msgid "The request could not be completed due to a server error."
 msgstr ""
 
@@ -2096,18 +2270,32 @@ msgstr ""
 msgid "GTmetrix reported the test failed."
 msgstr ""
 
-#: includes/class-score.php:332
-msgid "GTmetrix requires an API key — there is no anonymous mode. Add one in the Score settings."
+#. translators: %s: a WP-CLI command.
+#: includes/class-score.php:334
+#, php-format
+msgid "GTmetrix needs your own API key, and none is saved. Switch back to Google PageSpeed Insights with: %s"
 msgstr ""
 
 #. translators: %d: HTTP status code.
-#: includes/class-score.php:361
+#: includes/class-score.php:372
 #, php-format
 msgid "GTmetrix returned HTTP %d. Check the API key."
 msgstr ""
 
-#: includes/class-score.php:414
+#: includes/class-score.php:422
 msgid "GTmetrix returned an unreadable response."
+msgstr ""
+
+#: includes/class-score.php:476
+msgid "GTmetrix answered with a redirect that could not be followed."
+msgstr ""
+
+#: includes/class-score.php:492
+msgid "GTmetrix sent the request to another host. It was not followed."
+msgstr ""
+
+#: includes/class-score.php:500
+msgid "GTmetrix redirected too many times."
 msgstr ""
 
 #. translators: %d: most URLs purged one by one.
@@ -2125,13 +2313,13 @@ msgid "an unidentified advanced-cache.php"
 msgstr ""
 
 #. translators: %s: setting key.
-#: includes/class-settings-manager.php:1190
+#: includes/class-settings-manager.php:1254
 #, php-format
 msgid "\"%s\" is not set in wp-config.php by your host, so there is nothing to revert to. Set it to the value you want instead."
 msgstr ""
 
 #. translators: 1: setting key, 2: module slug.
-#: includes/class-settings-manager.php:2144
+#: includes/class-settings-manager.php:2228
 #, php-format
 msgid "Changing who sets \"%1$s\" on \"%2$s\" needs the \"configure\" scope, which is off by default. Do this in the xSpeed dashboard or with WP-CLI on the server. An MCP client gets this scope only if it asks for \"configure\" by name when it connects and an admin approves it."
 msgstr ""
@@ -2173,123 +2361,139 @@ msgstr ""
 msgid "The text of the consent banner. Say plainly what you collect, such as page visits and speed data, and why."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:55
+#: includes/modules/Bloat/BloatModule.php:61
 msgid "Bloat Control"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:57
+#: includes/modules/Bloat/BloatModule.php:63
 msgid "Turns off WordPress features you do not use, so pages load less."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:67
+#: includes/modules/Bloat/BloatModule.php:73
 msgid "Disable emojis"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:68
+#: includes/modules/Bloat/BloatModule.php:74
 msgid "Remove the emoji detection script and its inline styles from every page. Modern browsers draw emojis natively, so visitors still see them. Saves a script and an inline stylesheet per page."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:73
+#: includes/modules/Bloat/BloatModule.php:79
 msgid "Remove Dashicons for visitors"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:74
+#: includes/modules/Bloat/BloatModule.php:80
 msgid "Removes the WordPress admin icon font for logged-out visitors. Most themes do not use it, and it saves about 45 KB."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:79
+#: includes/modules/Bloat/BloatModule.php:85
 msgid "Disable auto-embeds"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:80
+#: includes/modules/Bloat/BloatModule.php:86
 msgid "Removes the embed script, saving one request per page. A pasted YouTube link no longer turns into a player, so use an embed block."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:85
+#: includes/modules/Bloat/BloatModule.php:91
 msgid "Disable RSS feeds"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:86
+#: includes/modules/Bloat/BloatModule.php:92
 msgid "Feed addresses such as /feed/ return \"not found\". Use this if your site has no feed readers."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:91
+#: includes/modules/Bloat/BloatModule.php:97
 msgid "Disable XML-RPC"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:92
+#: includes/modules/Bloat/BloatModule.php:98
 msgid "Turns off the old xmlrpc.php file that attackers often target. Leave this off if you use Jetpack or the WordPress mobile app."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:97
+#: includes/modules/Bloat/BloatModule.php:103
 msgid "Remove jQuery Migrate"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:98
+#: includes/modules/Bloat/BloatModule.php:104
 msgid "Removes a script that old themes and plugins need, from pages visitors see. Saves about 10 KB and is safe on current themes."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:103
+#: includes/modules/Bloat/BloatModule.php:109
 msgid "Remove editor styles for visitors"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:104
+#: includes/modules/Bloat/BloatModule.php:110
 msgid "Removes block editor CSS that some plugins load on public pages by mistake, which can add hundreds of KB. Block styles for visitors stay."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:109
+#: includes/modules/Bloat/BloatModule.php:115
 msgid "Remove RSD link"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:110
+#: includes/modules/Bloat/BloatModule.php:116
 msgid "Drop the Really Simple Discovery link from the page head. Only old desktop blogging clients read it."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:115
+#: includes/modules/Bloat/BloatModule.php:121
 msgid "Remove shortlink"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:116
+#: includes/modules/Bloat/BloatModule.php:122
 msgid "Drop the ?p=123 shortlink tag and header from posts and pages. The shortlinks keep working; they are just no longer advertised."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:121
+#: includes/modules/Bloat/BloatModule.php:127
 msgid "Remove REST API links"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:122
+#: includes/modules/Bloat/BloatModule.php:128
 msgid "Drop the /wp-json/ discovery link tag and Link header. The REST API itself stays on; to block it, use the setting below."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:127
+#: includes/modules/Bloat/BloatModule.php:133
 msgid "Hide WordPress version"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:128
+#: includes/modules/Bloat/BloatModule.php:134
 msgid "Remove the WordPress generator tag from pages and feeds, so it no longer states the WordPress version. Other plugins print their own tags; those stay. Script and style URLs still carry ?ver= numbers."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:133
+#: includes/modules/Bloat/BloatModule.php:139
 msgid "Disable self-pingbacks"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:134
+#: includes/modules/Bloat/BloatModule.php:140
 msgid "Stop WordPress from sending a pingback to your own site when a post links to another of your posts. Pingbacks to other sites are not affected."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:139
+#: includes/modules/Bloat/BloatModule.php:145
 msgid "REST API for logged-in users only"
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:140
+#: includes/modules/Bloat/BloatModule.php:146
 msgid "Blocks /wp-json/ for logged-out visitors. This breaks WooCommerce checkout and many contact forms, so keep it off unless you are sure. MCP and OAuth sign-in routes stay open so AI assistants can still connect."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:413
+#: includes/modules/Bloat/BloatModule.php:159
+msgid "Load WooCommerce scripts and styles only on store pages"
+msgstr ""
+
+#: includes/modules/Bloat/BloatModule.php:160
+msgid "Removes WooCommerce's CSS and JavaScript from pages outside the store. Store pages, and pages that show a WooCommerce block, shortcode or widget, keep them."
+msgstr ""
+
+#: includes/modules/Bloat/BloatModule.php:161
+msgid "Store pages only"
+msgstr ""
+
+#: includes/modules/Bloat/BloatModule.php:162
+msgid "Order attribution stays on every page, so WooCommerce still knows where a shopper came from. A classic theme's header cart widget queues WooCommerce's cart fragments script while the page renders, so that script still loads and the count stays current. A WooCommerce widget, or a widget with a WooCommerce shortcode or block, in any sidebar keeps the assets on every page. Store markup that xSpeed cannot see, such as a page builder's product widget, needs the xspeed_woo_asset_pages filter."
+msgstr ""
+
+#: includes/modules/Bloat/BloatModule.php:468
 msgid "Feeds are disabled."
 msgstr ""
 
-#: includes/modules/Bloat/BloatModule.php:478
+#: includes/modules/Bloat/BloatModule.php:533
 msgid "This site only answers REST API requests from logged-in users."
 msgstr ""
 
@@ -2339,201 +2543,201 @@ msgstr ""
 msgid "Go to the snippet"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:181
+#: includes/modules/Cache/CacheModule.php:185
 #: includes/modules/Migration/MigrationModule.php:547
 msgid "Page Cache"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:183
+#: includes/modules/Cache/CacheModule.php:187
 msgid "Saves each page as a file and serves it to logged-out visitors."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:210
+#: includes/modules/Cache/CacheModule.php:214
 msgid "Cache expiry (hours)"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:212
+#: includes/modules/Cache/CacheModule.php:216
 msgid "How long a cached page is kept before xSpeed builds it again. 1 to 720 hours (30 days). When the web server serves cached pages itself (the nginx or Apache fast path), an hourly sweep deletes expired pages, so one is usually served for up to an hour past this time; a very large cache, or a site with little traffic (which runs scheduled tasks less often), can take longer."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:243
+#: includes/modules/Cache/CacheModule.php:247
 msgid "Excluded URLs"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:244
+#: includes/modules/Cache/CacheModule.php:248
 msgid "Pages whose URL matches a line here are never cached. Plain text matches anywhere (/cart). A pattern with * matches from the start of the path: /cart/* matches /cart/items but not /shop/cart/items. ~ starts a regex."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:253
+#: includes/modules/Cache/CacheModule.php:257
 msgid "Excluded cookies"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:254
+#: includes/modules/Cache/CacheModule.php:258
 msgid "Visitors with a cookie whose name matches a line here always get a fresh page. One per line; * and ~regex work."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:260
+#: includes/modules/Cache/CacheModule.php:264
 msgid "Excluded browsers and bots"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:261
+#: includes/modules/Cache/CacheModule.php:265
 msgid "Visitors whose user agent contains a line here always get a fresh page. Useful for screenshot bots and uptime monitors."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:272
+#: includes/modules/Cache/CacheModule.php:276
 msgid "Ignored query parameters"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:274
+#: includes/modules/Cache/CacheModule.php:278
 msgid "URL parameters to ignore, so /post?utm_source=x gets the same cached page as /post. Each line matches a whole parameter name."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:279
+#: includes/modules/Cache/CacheModule.php:283
 msgid "Clear cache after updates"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:280
+#: includes/modules/Cache/CacheModule.php:284
 msgid "Clear the page cache when a plugin, theme or WordPress is updated, so visitors never get old pages with broken asset links."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:285
+#: includes/modules/Cache/CacheModule.php:289
 msgid "Clear only the pages a change affects"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:286
+#: includes/modules/Cache/CacheModule.php:290
 msgid "When you publish, edit or delete a post, clear that post, the pages that list it and its feeds instead of the whole site. Pages with a post grid from a page builder, a block plugin or the theme are noted as they are built and cleared when the change can affect their list; turn this off if a grid still shows an old list."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:287
+#: includes/modules/Cache/CacheModule.php:291
 msgid "Which pages are cleared"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:288
-msgid "The post, its old address if it moved, the home page, the blog page, its categories, tags and author pages with every page of each, the date archives, feeds, the posts next to it, pages that show a Latest Posts or Query Loop block, directly or in a synced pattern, and pages noted running a post grid of their own (a page builder, block plugin, related-posts or theme list) that the change can affect. If your theme shows a list that can be on any page, and the change alters it, xSpeed clears the whole site instead: a Recent Posts, Archives or Calendar widget, a post list block, or a latest-posts grid from a page builder or plugin (usually a new post, or an edit to one of the newest few it shows), a page list or menu (a page published, withdrawn, renamed or moved), or a Categories or Tag Cloud list (a post moved to other categories or tags). While a widget from another plugin is active (an events list, for example), a change to a custom post type clears the whole site, and so does a change to a theme builder layout such as a Thrive symbol or template."
+#: includes/modules/Cache/CacheModule.php:292
+msgid "The post, its old address if it moved, the home page, the blog page, its categories, tags and author pages with every page of each, the date archives, feeds, the posts next to it, pages that show a Latest Posts or Query Loop block, directly or in a synced pattern, and pages noted running a post grid of their own (a page builder, block plugin, related-posts or theme list) that the change can affect. If your theme shows a list that can be on any page, and the change alters it, xSpeed clears the whole site instead: a Recent Posts, Archives or Calendar widget, a post list block, or a latest-posts grid from a page builder or plugin (usually a new post, or an edit to one of the newest few it shows), a page list or menu (a page published, withdrawn, renamed or moved), or a Categories or Tag Cloud list (a post moved to other categories or tags). While a widget from another plugin is active (an events list, for example), a change to a custom post type clears the whole site, and so does a change to a theme builder layout such as a Thrive symbol or template. WooCommerce blocks and widgets only list products, so saving other content never clears the whole site because of them. Saving a product clears the product, the shop, its categories and tags, and pages xSpeed has seen showing it, including other products' related products and upsells."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:293
+#: includes/modules/Cache/CacheModule.php:297
 msgid "Separate mobile cache"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:294
+#: includes/modules/Cache/CacheModule.php:298
 msgid "Keep a separate cached copy for phones. Turn on only if your theme or plugins show different pages on mobile."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:299
+#: includes/modules/Cache/CacheModule.php:303
 msgid "Separate tablet cache"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:300
+#: includes/modules/Cache/CacheModule.php:304
 msgid "Keep a third cached copy for tablets, so every tablet gets the same page. Without it, a tablet gets the phone or the desktop copy depending on its browser."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:302
+#: includes/modules/Cache/CacheModule.php:306
 msgid "Which devices count as tablets"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:303
+#: includes/modules/Cache/CacheModule.php:307
 msgid "iPads that report themselves as iPads, Android tablets, Kindle and PlayBook devices. iPads on iPadOS 13 or later identify as a Mac, so they get the desktop copy, as they do everywhere else. Each page is cached and warmed three times, and the tablet copy fills more slowly because fewer visitors use tablets."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:310
+#: includes/modules/Cache/CacheModule.php:314
 msgid "Desktop page"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:311
+#: includes/modules/Cache/CacheModule.php:315
 msgid "Phone page"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:313
+#: includes/modules/Cache/CacheModule.php:317
 msgid "Tablets get"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:314
+#: includes/modules/Cache/CacheModule.php:318
 msgid "The page WordPress builds for tablets. Most themes fit the desktop page to a tablet screen. Pick the phone page if your theme has a separate phone layout you want tablets to use."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:320
+#: includes/modules/Cache/CacheModule.php:324
 msgid "Cache Markdown versions"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:322
+#: includes/modules/Cache/CacheModule.php:326
 msgid "Some SEO plugins send AI agents a Markdown version of a page when they ask for one. Turn this on to cache that version separately from the HTML page. When it is off, those requests are never cached."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:354
+#: includes/modules/Cache/CacheModule.php:358
 msgid "CDN or proxy in front"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:355
+#: includes/modules/Cache/CacheModule.php:359
 msgid "Tells your CDN or proxy not to store pages xSpeed does not cache. Leave on Detect automatically unless you know your provider."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:357
+#: includes/modules/Cache/CacheModule.php:361
 msgid "Cache in front of this site"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:358
+#: includes/modules/Cache/CacheModule.php:362
 msgid "Naming your provider narrows the headers to the one it reads. Detect automatically works it out per request and otherwise sends a set every cache ignores unless it understands it, so it is safe not to know. Off stops the edge lifetime and cache tags. When an add-on that manages the edge, such as a Cloudflare Enterprise add-on, is active, the \"don't store\" headers for logged-in, cart and search pages still go out. Run \"wp xspeed cache edge\" to see what was detected and what gets sent."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:364
+#: includes/modules/Cache/CacheModule.php:368
 msgid "Custom CDN headers"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:367
+#: includes/modules/Cache/CacheModule.php:371
 msgid "One header per line, as Name: value, for example \"Surrogate-Control: no-store\". Lines starting with # are ignored."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:368
+#: includes/modules/Cache/CacheModule.php:372
 msgid "Custom edge headers"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:369
+#: includes/modules/Cache/CacheModule.php:373
 msgid "These replace the headers xSpeed would have picked for your CDN. Two baselines are still added underneath: a Cache-Control, and \"X-Accel-Expires: 0\" for a page cache running in nginx on your own server. Name either one yourself and yours is used instead. Values containing $, % or a backslash are dropped — the same pairs go into nginx and Apache directives, where those cannot be escaped safely. Content-Length, Content-Encoding, Content-Type, Transfer-Encoding, Set-Cookie and Location are refused."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:383
+#: includes/modules/Cache/CacheModule.php:387
 msgid "LiteSpeed static fast path"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:385
+#: includes/modules/Cache/CacheModule.php:389
 msgid "LiteSpeed serves cached pages without running PHP, which is faster on slow hosts. These visits are not counted in the dashboard hit ratio."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:399
+#: includes/modules/Cache/CacheModule.php:403
 msgid "Cache pages for shoppers with a cart"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:400
+#: includes/modules/Cache/CacheModule.php:404
 msgid "Keep serving cached pages after a visitor adds a product, with one copy per cart so the mini-cart stays right. Leave this off if your pages show anything else personal, such as prices by location."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:401
+#: includes/modules/Cache/CacheModule.php:405
 msgid "Cached pages for shoppers"
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:402
+#: includes/modules/Cache/CacheModule.php:406
 msgid "Two shoppers with the same cart get the same copy. Cart, checkout and account pages, logged-in customers and any other excluded cookie still get a fresh page. A page keeps at most 50 cart copies, and changing a product clears every cart copy. While this is on, the three WooCommerce cart cookies are not read from Excluded cookies."
 msgstr ""
 
-#: includes/modules/Cache/CacheModule.php:406
+#: includes/modules/Cache/CacheModule.php:410
 msgid "WooCommerce is set to Geolocate (with page caching support). Prices then follow the shopper's location, which a cart copy cannot tell apart, so this setting has no effect until you pick another Default customer location."
 msgstr ""
 
 #. translators: 1: number of files, 2: URL.
-#: includes/modules/Cache/CacheModule.php:914
+#: includes/modules/Cache/CacheModule.php:933
 #, php-format
 msgid "Removed %1$d other cache file(s) for %2$s."
 msgstr ""
 
 #. translators: 1: URL, 2: comma-separated list of edge targets.
-#: includes/modules/Cache/CacheModule.php:918
+#: includes/modules/Cache/CacheModule.php:937
 #, php-format
 msgid "Sent the purge for %1$s to %2$s."
 msgstr ""
 
 #. translators: 1: number of files or folders, 2: URL.
-#: includes/modules/Cache/CacheModule.php:921
+#: includes/modules/Cache/CacheModule.php:940
 #, php-format
 msgid "Left %1$d cached file(s) or folder(s) for %2$s: a page or sidecar file could not be deleted, its linked CSS and JS could not be checked, or its folder could not be searched, so the page may still be served from cache. Check that the web server can read, list and write wp-content/cache/xspeed."
 msgstr ""
@@ -2546,39 +2750,39 @@ msgstr ""
 msgid "Caches more page types: 404s, search, feeds and the REST API."
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:70
+#: includes/modules/Cdn/CdnModule.php:76
 msgid "Serve images, fonts, CSS and JS from a CDN such as BunnyCDN or KeyCDN."
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:80
+#: includes/modules/Cdn/CdnModule.php:86
 msgid "Enable CDN"
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:81
+#: includes/modules/Cdn/CdnModule.php:87
 msgid "Load static files from the CDN address below. Set up the CDN to pull files from this site first."
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:86
+#: includes/modules/Cdn/CdnModule.php:92
 msgid "CDN URL"
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:87
+#: includes/modules/Cdn/CdnModule.php:93
 msgid "The CDN address, for example cdn.example.com. xSpeed removes https:// and any trailing slash."
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:94
+#: includes/modules/Cdn/CdnModule.php:100
 msgid "File types to serve"
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:95
+#: includes/modules/Cdn/CdnModule.php:101
 msgid "Only files with these extensions load from the CDN. The defaults cover images, fonts, CSS, JS and common media."
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:102
+#: includes/modules/Cdn/CdnModule.php:108
 msgid "Excluded paths"
 msgstr ""
 
-#: includes/modules/Cdn/CdnModule.php:103
+#: includes/modules/Cdn/CdnModule.php:109
 msgid "Files whose path matches a pattern load from your server, not the CDN. Use * as a wildcard, for example /private/* or *.pdf."
 msgstr ""
 
@@ -2733,58 +2937,133 @@ msgstr ""
 msgid "The saved credentials could not verify this zone%s. Auto-purge will not work until this is fixed."
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:30
-#: includes/modules/ObjectCache/Site_Health.php:345
+#: includes/modules/CompatRules/CompatRulesModule.php:33
+msgid "Compatibility rules"
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:35
+msgid "Get fixes for scripts that break under Defer JS or Delay JS between plugin updates."
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:47
+msgid "Download compatibility rule updates"
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:48
+msgid "Once a week, and after each xSpeed update, downloads from app.xspeedcache.com a signed list of scripts that must never be deferred or delayed. Only the xSpeed version is sent. The list can only keep more scripts unchanged; the rules built into xSpeed always apply."
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:127
+#: includes/modules/CompatRules/CompatRulesModule.php:136
+#: includes/modules/CompatRules/CompatRulesModule.php:160
+msgid "Using the rules built into xSpeed"
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:128
+msgid "Nothing is downloaded. Turn on the switch below to receive fixes between updates."
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:137
+msgid "The first download runs in the background. Reload this page in a moment to see the result."
+msgstr ""
+
+#. translators: 1: rules version, 2: number of script rules, 3: when the file was accepted, 4: when the site last checked.
+#: includes/modules/CompatRules/CompatRulesModule.php:145
+#, php-format
+msgid "Version %1$d adds %2$d script rule to the built-in rules: matching scripts are never deferred or delayed. Accepted %3$s. Last checked %4$s."
+msgid_plural "Version %1$d adds %2$d script rules to the built-in rules: matching scripts are never deferred or delayed. Accepted %3$s. Last checked %4$s."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %s: when the site last checked.
+#: includes/modules/CompatRules/CompatRulesModule.php:152
+#, php-format
+msgid "No downloaded rules are in use; the built-in rules apply. Last checked %s."
+msgstr ""
+
+#. translators: %d: rules version.
+#: includes/modules/CompatRules/CompatRulesModule.php:159
+#, php-format
+msgid "Using downloaded rules, version %d"
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:167
+msgid "The last check was rejected"
+msgstr ""
+
+#. translators: %d: rules version still in use.
+#: includes/modules/CompatRules/CompatRulesModule.php:171
+#, php-format
+msgid "Version %d stays in use."
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:172
+msgid "The built-in rules stay in use."
+msgstr ""
+
+#: includes/modules/CompatRules/CompatRulesModule.php:186
+#: assets/admin.js:1
+msgid "never"
+msgstr ""
+
+#. translators: %s: human time difference, such as "5 mins".
+#: includes/modules/CompatRules/CompatRulesModule.php:189
+#, php-format
+msgid "%s ago"
+msgstr ""
+
+#: includes/modules/Database/DatabaseModule.php:38
+#: includes/modules/ObjectCache/Site_Health.php:340
 msgid "Database"
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:32
+#: includes/modules/Database/DatabaseModule.php:40
 msgid "Remove old revisions, spam and other leftovers, and optimize database tables."
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:50
+#: includes/modules/Database/DatabaseModule.php:58
 msgid "Automatic cleanup"
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:51
+#: includes/modules/Database/DatabaseModule.php:59
 msgid "How often xSpeed cleans the database on its own. Manual means it only cleans when you press the button."
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:57
+#: includes/modules/Database/DatabaseModule.php:65
 msgid "What to clean automatically"
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:58
+#: includes/modules/Database/DatabaseModule.php:66
 msgid "The items the scheduled cleanup removes. If you leave this empty, nothing is cleaned, even with a schedule set."
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:70
+#: includes/modules/Database/DatabaseModule.php:78
 msgid "Limit post revisions"
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:71
+#: includes/modules/Database/DatabaseModule.php:79
 msgid "Cap how many revisions WordPress keeps for each post. Cleanup removes revisions that already exist; this stops them piling up again."
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:78
+#: includes/modules/Database/DatabaseModule.php:86
 msgid "Revisions to keep"
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:79
+#: includes/modules/Database/DatabaseModule.php:87
 msgid "0 turns revisions off completely. Older revisions are trimmed the next time each post is saved; to remove the backlog now, clean Post Revisions above."
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:134
+#: includes/modules/Database/DatabaseModule.php:142
 msgid "The revision limit is set outside xSpeed"
 msgstr ""
 
 #. translators: %s: value of WP_POST_REVISIONS, e.g. 5 or false.
-#: includes/modules/Database/DatabaseModule.php:137
+#: includes/modules/Database/DatabaseModule.php:145
 #, php-format
 msgid "WP_POST_REVISIONS is set to %s, usually in wp-config.php, so Limit Post Revisions below has no effect. Remove that definition to manage the limit here."
 msgstr ""
 
-#: includes/modules/Database/DatabaseModule.php:274
+#: includes/modules/Database/DatabaseModule.php:282
 msgid "Provide at least one cleanup type."
 msgstr ""
 
@@ -2905,117 +3184,116 @@ msgstr ""
 msgid "xSpeed can only auto-configure GZIP on Apache and LiteSpeed (via .htaccess). Paste the snippet below into your server config and reload."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:76
+#: includes/modules/Health/HealthModule.php:77
 msgid "xSpeed static-rewrite cache"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:135
+#: includes/modules/Health/HealthModule.php:136
 msgid "xSpeed static-rewrite cache is active"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:138
-#: includes/modules/ObjectCache/Site_Health.php:63
-#: assets/admin.js:1
+#: includes/modules/Health/HealthModule.php:139
+#: includes/modules/ObjectCache/Site_Health.php:58
 msgid "Performance"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:141
+#: includes/modules/Health/HealthModule.php:142
 msgid "Cache hits bypass PHP for ~5-15ms TTFB."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:147
+#: includes/modules/Health/HealthModule.php:148
 msgid "xSpeed cache is disabled"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:149
+#: includes/modules/Health/HealthModule.php:150
 msgid "Enable the page cache in the xSpeed dashboard to start serving cached HTML for non-logged-in visitors."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:165
+#: includes/modules/Health/HealthModule.php:166
 msgid "xSpeed is serving cache hits through PHP (LiteSpeed)"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:167
+#: includes/modules/Health/HealthModule.php:168
 msgid "Caching is working — hits are served by the xSpeed drop-in and tagged X-XSpeed-Cache: HIT (php), so every hit is visible and counted. LiteSpeed's .htaccess engine cannot tag or log statically served files, so this is the default. To serve hits straight from the web server with no PHP (at the cost of that tagging and counting), turn on LiteSpeed Static Fast Path in xSpeed's Cache settings."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:169
+#: includes/modules/Health/HealthModule.php:170
 msgid "xSpeed is serving cache hits through PHP"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:171
+#: includes/modules/Health/HealthModule.php:172
 msgid "Caching is working — hits are served by the xSpeed drop-in and tagged X-XSpeed-Cache: HIT (php). The faster .htaccess fast path is off because Apache's mod_headers module is not loaded, without which a static hit could not be tagged or counted. Enable mod_headers (a2enmod headers on Debian/Ubuntu, then restart Apache) to shave roughly 20-30ms off each cache hit."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:173
-#: includes/modules/Health/HealthModule.php:212
+#: includes/modules/Health/HealthModule.php:174
+#: includes/modules/Health/HealthModule.php:213
 msgid "xSpeed static rewrite is off (Separate Mobile Cache)"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:175
-#: includes/modules/Health/HealthModule.php:214
+#: includes/modules/Health/HealthModule.php:176
+#: includes/modules/Health/HealthModule.php:215
 msgid "Separate Mobile Cache is on, so cache hits are served by the PHP drop-in to keep per-device HTML correct. Turn Separate Mobile Cache off if your site serves the same HTML to every device to regain the faster static path."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:179
+#: includes/modules/Health/HealthModule.php:180
 msgid "xSpeed .htaccess rewrite block is missing"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:181
+#: includes/modules/Health/HealthModule.php:182
 msgid "Without the static-rewrite block, cache hits go through the PHP drop-in (~85ms TTFB) instead of the web server (~5-15ms). Toggle Enable Cache off and on in xSpeed to reinstall the block."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:206
+#: includes/modules/Health/HealthModule.php:207
 msgid "xSpeed nginx static rewrite is active"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:208
+#: includes/modules/Health/HealthModule.php:209
 msgid "nginx is serving cache hits directly — PHP is bypassed (~5-15ms TTFB). No action needed."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:218
+#: includes/modules/Health/HealthModule.php:219
 msgid "xSpeed is serving cache hits through PHP (pages contain nonces)"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:220
+#: includes/modules/Health/HealthModule.php:221
 msgid "Your nginx config is correct, but pages are not reaching the static cache, so hits are served by PHP. They contain nonces, and a static file is served with no PHP — nothing could ever refresh them, so every anonymous form on the page would break once they expire. Keeping these pages on PHP is deliberate."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:229
+#: includes/modules/Health/HealthModule.php:230
 msgid "xSpeed could not verify the nginx static rewrite"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:236
+#: includes/modules/Health/HealthModule.php:237
 msgid "The test file was served without PHP, but the response had no X-XSpeed-Rules marker and no ETag, so xSpeed cannot tell whether nginx or PHP served it. Paste the current xSpeed snippet into your server { } block again and reload nginx, so nginx sends the marker."
 msgstr ""
 
 #. translators: %s: the reason the probe could not complete.
-#: includes/modules/Health/HealthModule.php:242
+#: includes/modules/Health/HealthModule.php:243
 #, php-format
 msgid "The check itself did not complete, so this is not evidence that your config is wrong — if you have already pasted the snippet it may well be working. Reason: %s"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:250
+#: includes/modules/Health/HealthModule.php:251
 msgid "xSpeed nginx server config required"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:252
+#: includes/modules/Health/HealthModule.php:253
 msgid "xSpeed can't write nginx config from PHP. Paste this snippet into your site's server { } block, then reload nginx so cache hits serve without booting PHP:"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:261
+#: includes/modules/Health/HealthModule.php:262
 msgid "xSpeed PHP drop-in cache active"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:263
+#: includes/modules/Health/HealthModule.php:264
 msgid "Static-rewrite caching needs Apache, LiteSpeed, or nginx. The PHP drop-in is still serving cache hits at ~85ms TTFB on this server."
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:269
+#: includes/modules/Health/HealthModule.php:270
 msgid "Health"
 msgstr ""
 
-#: includes/modules/Health/HealthModule.php:271
+#: includes/modules/Health/HealthModule.php:272
 msgid "Checks for problems and shows how often visitors get cached pages."
 msgstr ""
 
@@ -3367,98 +3645,98 @@ msgstr ""
 msgid "No plugin on this site can store an activated key for this item. Update the plugin that owns it, or activate the key with `licences activate`."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:166
+#: includes/modules/Mcp/McpModule.php:175
 #: assets/admin.js:1
 msgid "MCP Server"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:168
+#: includes/modules/Mcp/McpModule.php:177
 msgid "Let Claude or another AI assistant clear the cache, check stats and change settings."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:559
+#: includes/modules/Mcp/McpModule.php:611
 msgid "Another plugin now claims the site-wide OAuth discovery address, so xSpeed handed it over. Its own is /.well-known/oauth-protected-resource/xspeed/mcp — AI assistants already connected may ask for approval once more."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:1539
+#: includes/modules/Mcp/McpModule.php:1597
 msgid "Disconnecting is blocked while this site depends on the hub connection."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:1645
+#: includes/modules/Mcp/McpModule.php:1703
 msgid "Invalid or expired attach request."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:1770
+#: includes/modules/Mcp/McpModule.php:1828
 msgid "This authorization request is not valid. Start connecting again from your AI client."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:1792
+#: includes/modules/Mcp/McpModule.php:1850
 msgid "You must be an administrator to authorize an AI agent to control this site."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:1930
-#: includes/modules/Mcp/McpModule.php:1949
+#: includes/modules/Mcp/McpModule.php:1988
+#: includes/modules/Mcp/McpModule.php:2007
 msgid "The MCP tool payload is too large."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2048
+#: includes/modules/Mcp/McpModule.php:2106
 msgid "An AI agent"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2073
+#: includes/modules/Mcp/McpModule.php:2131
 msgid "Authorize AI access"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2075
+#: includes/modules/Mcp/McpModule.php:2133
 msgid "Connect to xSpeed"
 msgstr ""
 
 #. translators: %s: AI client name.
-#: includes/modules/Mcp/McpModule.php:2077
+#: includes/modules/Mcp/McpModule.php:2135
 #, php-format
 msgid "%s wants to manage the cache on this site."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2078
+#: includes/modules/Mcp/McpModule.php:2136
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:243
 msgid "Site"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2079
+#: includes/modules/Mcp/McpModule.php:2137
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:248
 msgid "Signed in as"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2081
+#: includes/modules/Mcp/McpModule.php:2139
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:249
 msgid "Access"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2087
+#: includes/modules/Mcp/McpModule.php:2145
 #: includes/modules/Mcp/Mcp_Approvals.php:543
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:257
 msgid "Deny"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2088
+#: includes/modules/Mcp/McpModule.php:2146
 #: includes/modules/Mcp/Mcp_Approvals.php:542
 #: includes/modules/Mcp/Mcp_Hub_Connect.php:258
 msgid "Approve"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2101
+#: includes/modules/Mcp/McpModule.php:2159
 msgid "Authorization error"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2104
+#: includes/modules/Mcp/McpModule.php:2162
 msgid "Could not authorize"
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2545
+#: includes/modules/Mcp/McpModule.php:2603
 msgid "An AI assistant is connected to this site. This module counts as on whenever a connection token exists, rather than having its own on/off setting."
 msgstr ""
 
-#: includes/modules/Mcp/McpModule.php:2546
+#: includes/modules/Mcp/McpModule.php:2604
 msgid "No AI assistant is connected. This module counts as on once you connect one."
 msgstr ""
 
@@ -3542,7 +3820,6 @@ msgid "Could not reach xSpeed Hub. Please try again."
 msgstr ""
 
 #: includes/modules/Mcp/Mcp_Hub.php:1803
-#: assets/admin.js:1
 msgid "The test could not be started."
 msgstr ""
 
@@ -3998,12 +4275,12 @@ msgid "Lazy Load"
 msgstr ""
 
 #: includes/modules/Migration/MigrationModule.php:550
-#: includes/modules/Preloader/PreloaderModule.php:38
+#: includes/modules/Preloader/PreloaderModule.php:46
 msgid "Preloader"
 msgstr ""
 
 #: includes/modules/Migration/MigrationModule.php:552
-#: includes/modules/ObjectCache/ObjectCacheModule.php:57
+#: includes/modules/ObjectCache/ObjectCacheModule.php:70
 msgid "Object Cache"
 msgstr ""
 
@@ -4276,380 +4553,400 @@ msgid "Minify purge incomplete: cached files could not be cleared or the rebuild
 msgstr ""
 
 #. translators: %s: plugin brand name.
-#: includes/modules/ObjectCache/Dashboard_Widget.php:52
+#: includes/modules/ObjectCache/Dashboard_Widget.php:47
 #, php-format
 msgid "%s: Object Cache"
 msgstr ""
 
 #. translators: 1: backend (Redis/Memcached), 2: client name.
-#: includes/modules/ObjectCache/Dashboard_Widget.php:81
+#: includes/modules/ObjectCache/Dashboard_Widget.php:76
 #, php-format
 msgid "Connected to %1$s (%2$s)"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:85
+#: includes/modules/ObjectCache/Dashboard_Widget.php:80
 msgid "Not connected: pages are built without the object cache"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:96
-#: includes/modules/ObjectCache/Query_Monitor.php:96
-#: includes/modules/ObjectCache/Query_Monitor.php:110
+#: includes/modules/ObjectCache/Dashboard_Widget.php:91
+#: includes/modules/ObjectCache/Query_Monitor.php:100
+#: includes/modules/ObjectCache/Query_Monitor.php:114
 #: assets/admin.js:1
 msgid "Hit ratio"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:101
+#: includes/modules/ObjectCache/Dashboard_Widget.php:96
 msgid "Keys"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:106
+#: includes/modules/ObjectCache/Dashboard_Widget.php:101
 msgid "Memory"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:111
+#: includes/modules/ObjectCache/Dashboard_Widget.php:106
 msgid "Policy"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:116
+#: includes/modules/ObjectCache/Dashboard_Widget.php:111
 msgid "Evicted / hour"
 msgstr ""
 
 #. translators: %d: number of hours.
-#: includes/modules/ObjectCache/Dashboard_Widget.php:161
+#: includes/modules/ObjectCache/Dashboard_Widget.php:156
 #, php-format
 msgid "Hit ratio, last %d hours"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:167
+#: includes/modules/ObjectCache/Dashboard_Widget.php:162
 msgid "Redis memory settings can stop the cache from storing new values. Tools → Site Health has the details."
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:169
+#: includes/modules/ObjectCache/Dashboard_Widget.php:164
 msgid "Redis is full and drops cached values before they expire. Raise maxmemory. Tools → Site Health has the details."
 msgstr ""
 
 #. translators: 1: sampled requests, 2: milliseconds per request, 3: Redis commands per request, 4: Redis round trips per request.
-#: includes/modules/ObjectCache/Dashboard_Widget.php:178
+#: includes/modules/ObjectCache/Dashboard_Widget.php:173
 #, php-format
 msgid "%1$s sampled requests · per request %2$s ms in Redis, %3$s commands in %4$s round trips"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:188
+#: includes/modules/ObjectCache/Dashboard_Widget.php:183
 msgid "Object Cache settings"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:212
+#: includes/modules/ObjectCache/Dashboard_Widget.php:207
 msgid "The chart fills in as visitors load pages. About 1 in 50 requests is sampled."
 msgstr ""
 
 #. translators: 1: time, 2: hit ratio, 3: sampled requests.
-#: includes/modules/ObjectCache/Dashboard_Widget.php:231
+#: includes/modules/ObjectCache/Dashboard_Widget.php:226
 #, php-format
 msgid "%1$s: %2$s%% hit ratio, %3$s samples"
 msgstr ""
 
-#: includes/modules/ObjectCache/Dashboard_Widget.php:247
+#: includes/modules/ObjectCache/Dashboard_Widget.php:242
 msgid "Object cache hit ratio over time"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:59
+#: includes/modules/ObjectCache/ObjectCacheModule.php:72
 msgid "Stores database query results in Redis or Memcached so pages build faster."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:92
+#: includes/modules/ObjectCache/ObjectCacheModule.php:105
 msgid "Cache server"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:93
+#: includes/modules/ObjectCache/ObjectCacheModule.php:106
 msgid "The cache server your host provides. Ask your host if you are not sure."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:113
+#: includes/modules/ObjectCache/ObjectCacheModule.php:126
 msgid "Redis host"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:114
+#: includes/modules/ObjectCache/ObjectCacheModule.php:127
 msgid "Address of the Redis server, or the path to its socket file if your host gave you one (for example /run/redis/redis.sock). Use 127.0.0.1 when Redis runs on the same server as your site."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:124
+#: includes/modules/ObjectCache/ObjectCacheModule.php:137
 msgid "Redis port"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:125
+#: includes/modules/ObjectCache/ObjectCacheModule.php:138
 msgid "The default Redis port is 6379. Not used when the host is a socket path."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:142
+#: includes/modules/ObjectCache/ObjectCacheModule.php:155
 msgid "Redis username"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:143
+#: includes/modules/ObjectCache/ObjectCacheModule.php:156
 msgid "Only needed if your host gave you a Redis username along with the password. Leave blank otherwise."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:152
+#: includes/modules/ObjectCache/ObjectCacheModule.php:165
 msgid "Leave blank if your Redis server has no password."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:164
+#: includes/modules/ObjectCache/ObjectCacheModule.php:177
 msgid "Redis database"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:165
+#: includes/modules/ObjectCache/ObjectCacheModule.php:178
 msgid "Database number, 0 to 15. If several sites share one Redis server, give each site its own number."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:183
+#: includes/modules/ObjectCache/ObjectCacheModule.php:196
 msgid "Encryption"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:184
+#: includes/modules/ObjectCache/ObjectCacheModule.php:197
 msgid "Choose TLS when your Redis provider requires encrypted connections (most managed Redis services do, often on a port other than 6379). A host written as tls://… or rediss://… also turns TLS on."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:193
+#: includes/modules/ObjectCache/ObjectCacheModule.php:206
 msgid "Verify the server certificate"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:194
+#: includes/modules/ObjectCache/ObjectCacheModule.php:207
 msgid "Check that the certificate is valid and names the Redis host. Turn off only for a server with a self-signed certificate on a network you trust."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:209
+#: includes/modules/ObjectCache/ObjectCacheModule.php:222
 msgid "CA certificate file"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:210
+#: includes/modules/ObjectCache/ObjectCacheModule.php:223
 msgid "Path on this server to the CA certificate your Redis provider gave you. Leave blank to use the server's own list of trusted authorities."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:225
+#: includes/modules/ObjectCache/ObjectCacheModule.php:238
 msgid "Client certificate file"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:226
+#: includes/modules/ObjectCache/ObjectCacheModule.php:239
 msgid "Only when your Redis server asks clients for a certificate: the path to this site's certificate (PEM)."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:241
+#: includes/modules/ObjectCache/ObjectCacheModule.php:254
 msgid "Client key file"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:242
+#: includes/modules/ObjectCache/ObjectCacheModule.php:255
 msgid "Path to the private key for the client certificate. Leave blank when the certificate file holds the key."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:267
+#: includes/modules/ObjectCache/ObjectCacheModule.php:280
 msgid "Redis setup"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:268
+#: includes/modules/ObjectCache/ObjectCacheModule.php:281
 msgid "One server for most sites. Primary with replicas reads from a replica and writes to the primary. Sentinel asks the sentinels which server is the primary. Cluster keeps all of this site's keys on one cluster node."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:278
+#: includes/modules/ObjectCache/ObjectCacheModule.php:291
 msgid "Servers"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:279
+#: includes/modules/ObjectCache/ObjectCacheModule.php:292
 msgid "host:port, separated by commas. Primary with replicas: the replicas (the Redis host above is the primary). Sentinel: the sentinels (port 26379 when none is given). Cluster: two or three cluster nodes to ask."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:299
+#: includes/modules/ObjectCache/ObjectCacheModule.php:312
 msgid "Sentinel service name"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:300
+#: includes/modules/ObjectCache/ObjectCacheModule.php:313
 msgid "The name the sentinels monitor the primary under. mymaster unless your host named it."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:320
+#: includes/modules/ObjectCache/ObjectCacheModule.php:333
 msgid "Redis client"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:321
+#: includes/modules/ObjectCache/ObjectCacheModule.php:334
 msgid "Automatic uses the phpredis extension when PHP has it and xSpeed's built-in client otherwise. Relay is used only when chosen here and its extension is loaded."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:351
+#: includes/modules/ObjectCache/ObjectCacheModule.php:364
 msgid "Memcached host"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:352
+#: includes/modules/ObjectCache/ObjectCacheModule.php:365
 msgid "Address of the Memcached server. Use 127.0.0.1 when it runs on the same server as your site."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:375
+#: includes/modules/ObjectCache/ObjectCacheModule.php:388
 msgid "Memcached port"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:376
+#: includes/modules/ObjectCache/ObjectCacheModule.php:389
 msgid "The default Memcached port is 11211."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:410
+#: includes/modules/ObjectCache/ObjectCacheModule.php:423
 msgid "Cache key prefix"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:411
+#: includes/modules/ObjectCache/ObjectCacheModule.php:424
 msgid "Leave blank and xSpeed picks a unique prefix for this site. Some managed Redis hosts, such as xCloud, give you a key to paste here, or nothing gets saved."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:421
+#: includes/modules/ObjectCache/ObjectCacheModule.php:434
 msgid "Connection timeout (seconds)"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:423
+#: includes/modules/ObjectCache/ObjectCacheModule.php:436
 msgid "How long to wait for the cache server. Keep it at 1 or 2 seconds so a broken cache server never holds up a page."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:432
+#: includes/modules/ObjectCache/ObjectCacheModule.php:445
 msgid "Read timeout (seconds)"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:434
+#: includes/modules/ObjectCache/ObjectCacheModule.php:447
 msgid "How long to wait for Redis to answer a command once connected. A Redis server that accepts connections but has stopped answering holds each page up for this long, once; later pages skip it until it answers again."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:442
+#: includes/modules/ObjectCache/ObjectCacheModule.php:457
+msgid "Longest key lifetime (seconds)"
+msgstr ""
+
+#: includes/modules/ObjectCache/ObjectCacheModule.php:459
+msgid "A value saved without an expiry, or with a longer one, expires after this long, so values nothing reads again leave the cache server on their own. 1209600 is 14 days. 0, the default, keeps them until the server evicts them."
+msgstr ""
+
+#: includes/modules/ObjectCache/ObjectCacheModule.php:472
+msgid "Serializer"
+msgstr ""
+
+#: includes/modules/ObjectCache/ObjectCacheModule.php:473
+msgid "igbinary stores arrays and objects in a smaller binary format. It needs the igbinary PHP extension; without it values are stored with PHP serialize. Switching needs no flush: values in either format keep being read."
+msgstr ""
+
+#: includes/modules/ObjectCache/ObjectCacheModule.php:480
 msgid "Persistent connections"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:443
+#: includes/modules/ObjectCache/ObjectCacheModule.php:481
 msgid "Keep the connection open between page loads. Turn off only if your cache server reports too many idle connections."
 msgstr ""
 
 #. translators: %s: plugin name or file name.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:943
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1005
 #, php-format
 msgid "xSpeed's object-cache.php was replaced by %s, so xSpeed is no longer the object cache on this site."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:948
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1010
 msgid "Review the object cache"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:997
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1014
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1059
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1076
 msgid "Could not update object-cache.php. Check file permissions."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:998
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1060
 msgid "Could not update the object cache key prefix configuration. Check file permissions."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1050
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1112
 msgid "No object-cache.php is installed; enable Object Cache to install it."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1053
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1115
 msgid "The installed object-cache.php is not xSpeed's, so xSpeed left it alone."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1061
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1123
 msgid "Object cache drop-in updated."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1067
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1129
 msgid "The object cache drop-in could not be updated."
 msgstr ""
 
 #. translators: %s: the connection test's message.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1345
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1407
 #, php-format
 msgid "The Redis username or password was not saved, because the connection test with them failed: %s Your other settings are unchanged."
 msgstr ""
 
 #. translators: 1: comma-separated setting keys, 2: the connection test's message.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1359
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1421
 #, php-format
 msgid "Nothing was saved. The object cache is on, and the connection test with the new values (%1$s) failed: %2$s The cache keeps running on its current settings. Fix the values, or turn the object cache off first to save values that cannot be reached yet."
 msgstr ""
 
 #. translators: %s: comma-separated setting keys.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1577
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1689
 #, php-format
 msgid "Type the Redis password again. These values point the connection somewhere new (%s), and xSpeed does not send the saved password to a different server. Nothing was tested or saved. On the command line, add --redis_password=<password> to the same set command. If wp-config.php sets the password, change the server there too."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1628
+#: includes/modules/ObjectCache/ObjectCacheModule.php:1740
 msgid "On a multisite network the object cache connection is shared by every site, so only a network administrator can change or test it. Nothing was changed."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1972
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2097
 msgid "flushing the object cache without `subsite: true`"
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1973
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2098
 msgid "Call flush_object_cache with `subsite: true` to flush only the site whose MCP address this call reached (`wp xspeed objcache flush --site` on the command line)."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1985
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2110
 msgid "Object cache update failed."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1988
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2113
 msgid "Next automatic retry: on the next admin or cron request."
 msgstr ""
 
 #. translators: %s: UTC retry time.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1991
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2116
 #, php-format
 msgid "Next automatic retry: %s UTC (on an admin or cron request)."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1994
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2119
 msgid "Run `wp xspeed objcache retry-sync` to retry now."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:1998
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2123
 msgid "Redis namespace cleanup failed. After fixing Redis access, run `wp option update xspeed_oc_namespace_cleanup pending`."
 msgstr ""
 
 #. translators: %s: Redis reclaim error.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:2003
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2128
 #, php-format
 msgid "Deleting old Redis generations failed: %s. The next flush retries; `wp cron event schedule xspeed_oc_reclaim now && wp cron event run xspeed_oc_reclaim` retries now."
 msgstr ""
 
 #. translators: %s: constant name.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:2022
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2147
 #, php-format
 msgid "%s is set in wp-config.php, so the object cache does not use Redis or Memcached. Remove it to turn the cache back on."
 msgstr ""
 
 #. translators: %s: plugin name.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:2050
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2175
 #, php-format
 msgid "xSpeed's object cache was replaced by %s. Run `wp xspeed objcache enable --takeover` to put it back."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:2051
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2176
 msgid "xSpeed's object-cache.php was removed. Run `wp xspeed objcache enable` to put it back."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:2440
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2567
+msgid "Not reachable"
+msgstr ""
+
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2578
 msgid "The object cache drop-in is installed and storing data. This is measured from the running cache, not from the settings on this page."
 msgstr ""
 
 #. translators: %s: constant name.
-#: includes/modules/ObjectCache/ObjectCacheModule.php:2444
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2582
 #, php-format
 msgid "%s is set in wp-config.php, so the object cache stores nothing. Remove it to turn the cache back on."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:2447
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2585
 msgid "The drop-in is installed but is not storing anything, so this counts as off. Check the connection settings below."
 msgstr ""
 
-#: includes/modules/ObjectCache/ObjectCacheModule.php:2449
+#: includes/modules/ObjectCache/ObjectCacheModule.php:2587
 msgid "No object cache is running. Entering a host below does not switch it on by itself -- the drop-in has to be installed and connect successfully."
 msgstr ""
 
 #: includes/modules/ObjectCache/Qm_Collector.php:24
 #: includes/modules/ObjectCache/Qm_Output.php:26
-#: includes/modules/ObjectCache/Site_Health.php:318
+#: includes/modules/ObjectCache/Site_Health.php:313
 msgid "xSpeed Object Cache"
 msgstr ""
 
@@ -4664,412 +4961,412 @@ msgid "The xSpeed object cache drop-in is not running on this request."
 msgstr ""
 
 #: includes/modules/ObjectCache/Qm_Output.php:62
-#: includes/modules/ObjectCache/Site_Health.php:334
+#: includes/modules/ObjectCache/Site_Health.php:329
 #: includes/modules/ResourceHints/Lcp_Choice.php:355
 #: assets/editor-lcp.js:103
 msgid "None"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:95
+#: includes/modules/ObjectCache/Query_Monitor.php:99
 msgid "This request"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:96
-#: includes/modules/ObjectCache/Query_Monitor.php:110
+#: includes/modules/ObjectCache/Query_Monitor.php:100
+#: includes/modules/ObjectCache/Query_Monitor.php:114
 msgid "Hits"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:96
-#: includes/modules/ObjectCache/Query_Monitor.php:110
+#: includes/modules/ObjectCache/Query_Monitor.php:100
+#: includes/modules/ObjectCache/Query_Monitor.php:114
 msgid "Misses"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:96
+#: includes/modules/ObjectCache/Query_Monitor.php:100
 msgid "Time in Redis"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:96
+#: includes/modules/ObjectCache/Query_Monitor.php:100
 msgid "Redis commands"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:96
+#: includes/modules/ObjectCache/Query_Monitor.php:100
 msgid "Redis round trips"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:109
+#: includes/modules/ObjectCache/Query_Monitor.php:113
 msgid "Lookups per group"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:110
+#: includes/modules/ObjectCache/Query_Monitor.php:114
 msgid "Group"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:126
+#: includes/modules/ObjectCache/Query_Monitor.php:130
 msgid "Flushes in this request"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:127
+#: includes/modules/ObjectCache/Query_Monitor.php:131
 msgid "Scope"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:127
+#: includes/modules/ObjectCache/Query_Monitor.php:131
 msgid "Result"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:127
+#: includes/modules/ObjectCache/Query_Monitor.php:131
 msgid "Caller"
 msgstr ""
 
-#: includes/modules/ObjectCache/Query_Monitor.php:127
+#: includes/modules/ObjectCache/Query_Monitor.php:131
 msgid "Trace"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:38
+#: includes/modules/ObjectCache/Site_Health.php:33
 msgid "xSpeed object cache connection"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:39
+#: includes/modules/ObjectCache/Site_Health.php:34
 msgid "xSpeed object cache drop-in"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:40
+#: includes/modules/ObjectCache/Site_Health.php:35
 msgid "Redis memory limit and eviction policy"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:41
-#: includes/modules/ObjectCache/Site_Health.php:192
+#: includes/modules/ObjectCache/Site_Health.php:36
+#: includes/modules/ObjectCache/Site_Health.php:187
 msgid "Redis response time"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:42
+#: includes/modules/ObjectCache/Site_Health.php:37
 msgid "Redis client version"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:43
+#: includes/modules/ObjectCache/Site_Health.php:38
 msgid "OPcache memory"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:76
+#: includes/modules/ObjectCache/Site_Health.php:71
 msgid "Open the Object Cache settings"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:88
+#: includes/modules/ObjectCache/Site_Health.php:83
 msgid "The object cache is connected"
 msgstr ""
 
 #. translators: 1: backend name (redis or memcached), 2: client name.
-#: includes/modules/ObjectCache/Site_Health.php:90
+#: includes/modules/ObjectCache/Site_Health.php:85
 #, php-format
 msgid "WordPress is storing objects in %1$s through %2$s."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:96
+#: includes/modules/ObjectCache/Site_Health.php:91
 msgid "The object cache is installed but not connected"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:97
+#: includes/modules/ObjectCache/Site_Health.php:92
 msgid "The xSpeed drop-in could not reach its backend, so each request keeps objects in memory only and every page goes back to the database. Check that Redis or Memcached is running and that the host, port and password are right."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:109
+#: includes/modules/ObjectCache/Site_Health.php:104
 msgid "The object cache drop-in is current"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:110
+#: includes/modules/ObjectCache/Site_Health.php:105
 msgid "wp-content/object-cache.php is the copy that ships with this version of xSpeed."
 msgstr ""
 
 #. translators: %s: the last update error.
-#: includes/modules/ObjectCache/Site_Health.php:116
+#: includes/modules/ObjectCache/Site_Health.php:111
 #, php-format
 msgid "The last update attempt failed: %s"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:121
+#: includes/modules/ObjectCache/Site_Health.php:116
 msgid "The object cache drop-in is out of date"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:122
+#: includes/modules/ObjectCache/Site_Health.php:117
 msgid "wp-content/object-cache.php differs from the copy in this version of xSpeed. xSpeed replaces it on the next admin or cron request; if that keeps failing, check that wp-content is writable."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:131
+#: includes/modules/ObjectCache/Site_Health.php:126
 msgid "Redis memory settings"
 msgstr ""
 
 #. translators: 1: used memory, 2: memory limit or "no limit", 3: eviction policy, 4: evicted key count.
-#: includes/modules/ObjectCache/Site_Health.php:138
+#: includes/modules/ObjectCache/Site_Health.php:133
 #, php-format
 msgid "Used: %1$s. Limit: %2$s. Policy: %3$s. Keys evicted since Redis started: %4$s."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:140
+#: includes/modules/ObjectCache/Site_Health.php:135
 msgid "no limit"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:141
+#: includes/modules/ObjectCache/Site_Health.php:136
 msgid "unknown"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:144
+#: includes/modules/ObjectCache/Site_Health.php:139
 msgid "Evicted in the last hour: not known yet; it needs sampled requests at least 5 minutes apart."
 msgstr ""
 
 #. translators: %s: keys evicted per hour.
-#: includes/modules/ObjectCache/Site_Health.php:146
+#: includes/modules/ObjectCache/Site_Health.php:141
 #, php-format
 msgid "Evicted in the last hour: %s."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:151
+#: includes/modules/ObjectCache/Site_Health.php:146
 msgid "Redis has a memory limit and evicts old keys"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:159
+#: includes/modules/ObjectCache/Site_Health.php:154
 msgid "Redis has no memory limit (maxmemory is 0), so it grows until the server runs out of memory."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:162
+#: includes/modules/ObjectCache/Site_Health.php:157
 msgid "The eviction policy is noeviction: once Redis is full it refuses new writes, and the cache stops storing anything. Set maxmemory-policy to allkeys-lru."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:165
+#: includes/modules/ObjectCache/Site_Health.php:160
 msgid "A volatile-* policy only evicts keys that have an expiry, and most cached objects have none, so Redis fills up as if eviction were off. Set maxmemory-policy to allkeys-lru."
 msgstr ""
 
 #. translators: %s: keys evicted per hour.
-#: includes/modules/ObjectCache/Site_Health.php:169
+#: includes/modules/ObjectCache/Site_Health.php:164
 #, php-format
 msgid "Redis evicted %s keys in the last hour. It is full, so cached values are dropped before they expire and pages go back to the database. Raise maxmemory."
 msgstr ""
 
 #. translators: %s: percent of maxmemory used.
-#: includes/modules/ObjectCache/Site_Health.php:173
+#: includes/modules/ObjectCache/Site_Health.php:168
 #, php-format
 msgid "Redis is using %s%% of its memory limit."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:180
+#: includes/modules/ObjectCache/Site_Health.php:175
 msgid "Redis memory settings can stop the object cache"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:183
+#: includes/modules/ObjectCache/Site_Health.php:178
 msgid "Ask your host to raise maxmemory in redis.conf."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:184
+#: includes/modules/ObjectCache/Site_Health.php:179
 msgid "Ask your host to set maxmemory and maxmemory-policy allkeys-lru in redis.conf."
 msgstr ""
 
 #. translators: 1: median milliseconds, 2: slowest milliseconds, 3: threshold in milliseconds.
-#: includes/modules/ObjectCache/Site_Health.php:198
+#: includes/modules/ObjectCache/Site_Health.php:193
 #, php-format
 msgid "Five PINGs: median %1$s ms, slowest %2$s ms. Redis runs on this server, so above %3$s ms is slow."
 msgstr ""
 
 #. translators: 1: median milliseconds, 2: slowest milliseconds, 3: threshold in milliseconds.
-#: includes/modules/ObjectCache/Site_Health.php:198
+#: includes/modules/ObjectCache/Site_Health.php:193
 #, php-format
 msgid "Five PINGs: median %1$s ms, slowest %2$s ms. Redis runs on another host, so above %3$s ms is slow."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:207
+#: includes/modules/ObjectCache/Site_Health.php:202
 msgid "Redis answers quickly"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:214
+#: includes/modules/ObjectCache/Site_Health.php:209
 msgid "Redis is slow to answer, so the object cache slows the site"
 msgstr ""
 
 #. translators: %s: threshold in milliseconds.
-#: includes/modules/ObjectCache/Site_Health.php:218
+#: includes/modules/ObjectCache/Site_Health.php:213
 #, php-format
 msgid "A page makes dozens of round trips to Redis. Above %s ms each, the cache can cost more time than the database queries it saves. Use a Redis on the same server or network, or a Unix socket."
 msgstr ""
 
 #. translators: %s: phpredis version.
-#: includes/modules/ObjectCache/Site_Health.php:231
+#: includes/modules/ObjectCache/Site_Health.php:226
 #, php-format
 msgid "The drop-in talks to Redis through the phpredis extension %s."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:232
+#: includes/modules/ObjectCache/Site_Health.php:227
 msgid "The drop-in talks to Redis through the client bundled with xSpeed."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:232
+#: includes/modules/ObjectCache/Site_Health.php:227
 msgid "The drop-in is not using a Redis client."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:234
+#: includes/modules/ObjectCache/Site_Health.php:229
 msgid "The Redis client is supported"
 msgstr ""
 
 #. translators: 1: installed phpredis version, 2: oldest supported version.
-#: includes/modules/ObjectCache/Site_Health.php:240
+#: includes/modules/ObjectCache/Site_Health.php:235
 #, php-format
 msgid "phpredis %1$s is older than %2$s, the oldest release xSpeed supports. Older releases have connection and pipeline bugs that can lose writes. Ask your host to update the PHP redis extension."
 msgstr ""
 
 #. translators: %s: path of the loaded file.
-#: includes/modules/ObjectCache/Site_Health.php:243
+#: includes/modules/ObjectCache/Site_Health.php:238
 #, php-format
 msgid "The bundled Redis client was loaded from %s, an older copy that differs from the one in this version of xSpeed. Remove the other copy, or deactivate the plugin that ships it."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:249
+#: includes/modules/ObjectCache/Site_Health.php:244
 msgid "The Redis client is older than xSpeed supports"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:259
+#: includes/modules/ObjectCache/Site_Health.php:254
 msgid "OPcache is off"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:259
+#: includes/modules/ObjectCache/Site_Health.php:254
 msgid "PHP compiles every file on every request. Turn on opcache.enable in php.ini, or ask your host to."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:260
+#: includes/modules/ObjectCache/Site_Health.php:255
 msgid "OPcache is full"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:260
+#: includes/modules/ObjectCache/Site_Health.php:255
 msgid "PHP has run out of OPcache memory or slots, so new files are compiled on every request. Raise opcache.memory_consumption or opcache.max_accelerated_files."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:261
+#: includes/modules/ObjectCache/Site_Health.php:256
 msgid "OPcache has room"
 msgstr ""
 
 #. translators: 1: percent of OPcache memory used, 2: cached scripts, 3: maximum scripts.
-#: includes/modules/ObjectCache/Site_Health.php:266
+#: includes/modules/ObjectCache/Site_Health.php:261
 #, php-format
 msgid "Memory used: %1$s%%. Scripts cached: %2$s of %3$s."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:299
+#: includes/modules/ObjectCache/Site_Health.php:294
 msgid "This check applies to Redis only."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:305
+#: includes/modules/ObjectCache/Site_Health.php:300
 msgid "Redis could not be asked, because the object cache is not connected."
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:329
+#: includes/modules/ObjectCache/Site_Health.php:324
 msgid "Yes"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:330
+#: includes/modules/ObjectCache/Site_Health.php:325
 msgid "No"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:331
+#: includes/modules/ObjectCache/Site_Health.php:326
 msgid "Set"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:331
+#: includes/modules/ObjectCache/Site_Health.php:326
 msgid "Not set"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:335
+#: includes/modules/ObjectCache/Site_Health.php:330
 msgid "Another plugin"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:338
+#: includes/modules/ObjectCache/Site_Health.php:333
 msgid "Drop-in"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:339
+#: includes/modules/ObjectCache/Site_Health.php:334
 msgid "Drop-in current"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:340
+#: includes/modules/ObjectCache/Site_Health.php:335
 #: assets/admin.js:1
 msgid "Connected"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:341
+#: includes/modules/ObjectCache/Site_Health.php:336
 msgid "Backend"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:342
+#: includes/modules/ObjectCache/Site_Health.php:337
 msgid "Client"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:343
+#: includes/modules/ObjectCache/Site_Health.php:338
 msgid "phpredis version"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:344
+#: includes/modules/ObjectCache/Site_Health.php:339
 msgid "Host"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:346
+#: includes/modules/ObjectCache/Site_Health.php:341
 msgid "Username"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:347
+#: includes/modules/ObjectCache/Site_Health.php:342
 msgid "Password"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:348
+#: includes/modules/ObjectCache/Site_Health.php:343
 msgid "Key prefix"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:348
+#: includes/modules/ObjectCache/Site_Health.php:343
 msgid "Custom"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:348
+#: includes/modules/ObjectCache/Site_Health.php:343
 msgid "Automatic"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:349
+#: includes/modules/ObjectCache/Site_Health.php:344
 msgid "Sampling"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:349
+#: includes/modules/ObjectCache/Site_Health.php:344
 #: assets/admin.js:1
 msgid "Off"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:356
+#: includes/modules/ObjectCache/Site_Health.php:351
 msgid "Redis version"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:357
+#: includes/modules/ObjectCache/Site_Health.php:352
 msgid "Memory used"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:358
+#: includes/modules/ObjectCache/Site_Health.php:353
 msgid "maxmemory"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:359
+#: includes/modules/ObjectCache/Site_Health.php:354
 msgid "maxmemory-policy"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:360
+#: includes/modules/ObjectCache/Site_Health.php:355
 msgid "Evicted keys"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:361
+#: includes/modules/ObjectCache/Site_Health.php:356
 msgid "Evicted keys, last hour"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:362
+#: includes/modules/ObjectCache/Site_Health.php:357
 msgid "Keys in database"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:365
+#: includes/modules/ObjectCache/Site_Health.php:360
 msgid "Hit ratio, last 6 hours (sampled)"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:366
+#: includes/modules/ObjectCache/Site_Health.php:361
 msgid "Redis commands per request (sampled)"
 msgstr ""
 
-#: includes/modules/ObjectCache/Site_Health.php:371
+#: includes/modules/ObjectCache/Site_Health.php:366
 msgid "Last flush"
 msgstr ""
 
@@ -5391,77 +5688,77 @@ msgstr ""
 msgid "WordPress could not write to the plugins folder."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:39
+#: includes/modules/Preloader/PreloaderModule.php:47
 msgid "Crawl Now"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:41
+#: includes/modules/Preloader/PreloaderModule.php:49
 msgid "Visits your pages ahead of time so visitors get fast cached pages."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:68
+#: includes/modules/Preloader/PreloaderModule.php:76
 msgid "Your server is blocking the xSpeed cache warmer"
 msgstr ""
 
 #. translators: 1: HTTP status code, 2: the user-agent xSpeed sends.
-#: includes/modules/Preloader/PreloaderModule.php:71
+#: includes/modules/Preloader/PreloaderModule.php:79
 #, php-format
 msgid "A warm request was refused with HTTP %1$d, which is how a firewall answers when it judges a request by its user-agent. Pages are not being warmed, so the first visitor to each new page waits for an uncached render. Allow the user-agent \"%2$s\" in your server's bad-bot rules — on xCloud this is the 8G firewall — or change it with the xspeed_preloader_user_agent filter. This notice clears itself once a warm gets through."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:85
+#: includes/modules/Preloader/PreloaderModule.php:93
 msgid "xSpeed visits every page in your sitemap on the schedule below, so each page is cached before a visitor asks for it."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:97
+#: includes/modules/Preloader/PreloaderModule.php:105
 msgid "Schedule"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:98
+#: includes/modules/Preloader/PreloaderModule.php:106
 msgid "How often to visit all pages again. Manual means you start it from the dashboard."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:106
+#: includes/modules/Preloader/PreloaderModule.php:114
 msgid "Pages per run"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:107
+#: includes/modules/Preloader/PreloaderModule.php:115
 msgid "How many pages are cached on each run. A higher number finishes sooner but puts more load on your server."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:115
+#: includes/modules/Preloader/PreloaderModule.php:123
 msgid "Sitemap URL (optional)"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:116
+#: includes/modules/Preloader/PreloaderModule.php:124
 msgid "Use a different sitemap than the WordPress one (/wp-sitemap.xml). Leave blank for the default."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:122
+#: includes/modules/Preloader/PreloaderModule.php:130
 msgid "Warm new content immediately"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:123
+#: includes/modules/Preloader/PreloaderModule.php:131
 msgid "Cache a post or page as soon as you publish it, so the first visitor gets the fast cached page."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:129
+#: includes/modules/Preloader/PreloaderModule.php:137
 msgid "Re-warm after comments"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:130
+#: includes/modules/Preloader/PreloaderModule.php:138
 msgid "A new comment clears the page from the cache. This caches the page again right away."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:137
+#: includes/modules/Preloader/PreloaderModule.php:145
 msgid "Skip these post types"
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:138
+#: includes/modules/Preloader/PreloaderModule.php:146
 msgid "Leave these post types out of the crawl, for example members-only lessons that a logged-out visitor only sees as a login prompt. Works with the WordPress, Yoast SEO, Rank Math, SEOPress and All in One SEO sitemaps; a sitemap named another way is crawled in full."
 msgstr ""
 
-#: includes/modules/Preloader/PreloaderModule.php:368
+#: includes/modules/Preloader/PreloaderModule.php:376
 msgid "Enable the preloader before starting a crawl."
 msgstr ""
 
@@ -5478,7 +5775,7 @@ msgid "Share usage data"
 msgstr ""
 
 #: includes/modules/Privacy/PrivacyModule.php:63
-msgid "When you turn this on, WPDeveloper receives your email address and display name. After that, once a day: the site URL and name, your WordPress and PHP versions, theme, plugins, server type and xSpeed settings. Never page content. Turn it off to stop all sending."
+msgid "When you turn this on, WPDeveloper receives your email address and display name. After that, once a day: the site URL and name, your WordPress and PHP versions, theme, plugins, server type, xSpeed settings and which plugin installed xSpeed. Never page content. Turn it off to stop all sending."
 msgstr ""
 
 #: includes/modules/ResourceHints/Lcp_Choice.php:333
@@ -5616,75 +5913,76 @@ msgid "One address per line, such as https://cdn.example.com. Use for a CDN or o
 msgstr ""
 
 #: includes/modules/Score/ScoreModule.php:58
-msgid "Speed Test"
+#: assets/admin.js:1
+msgid "xSpeed Scan"
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:64
-msgid "Run a PageSpeed Insights or GTmetrix test and keep a history of the scores."
+#: includes/modules/Score/ScoreModule.php:63
+msgid "Grade this site out of 100 across Core Web Vitals, caching, assets and platform, with the fix for each failing check."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:78
+#: includes/modules/Score/ScoreModule.php:77
 msgid "Allow speed tests"
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:84
-msgid "Turns on the first time you run a speed test. Switch it off and no feature, not even an optimize run, contacts a test provider."
+#: includes/modules/Score/ScoreModule.php:83
+msgid "Lets optimize runs, WP-CLI and connected MCP clients measure the site with an outside speed test. Switch it off and nothing contacts a test provider."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:99
+#: includes/modules/Score/ScoreModule.php:101
 msgid "Test provider"
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:100
+#: includes/modules/Score/ScoreModule.php:102
 msgid "PageSpeed Insights works without an API key. GTmetrix needs one."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:105
+#: includes/modules/Score/ScoreModule.php:108
 msgid "PageSpeed API key (optional)"
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:106
+#: includes/modules/Score/ScoreModule.php:109
 msgid "Only needed if Google starts refusing tests without a key. You can get a free key at cloud.google.com."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:119
+#: includes/modules/Score/ScoreModule.php:123
 msgid "GTmetrix API key"
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:120
+#: includes/modules/Score/ScoreModule.php:124
 msgid "GTmetrix does not run tests without a key. Find it in your GTmetrix account settings."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:129
+#: includes/modules/Score/ScoreModule.php:134
 msgid "URL to test"
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:130
+#: includes/modules/Score/ScoreModule.php:135
 msgid "Leave empty to test your home page."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:136
+#: includes/modules/Score/ScoreModule.php:142
 msgid "Device"
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:137
+#: includes/modules/Score/ScoreModule.php:143
 msgid "Test as a phone or a desktop visitor. Google ranks sites on the mobile result."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:342
-#: includes/modules/Score/ScoreModule.php:388
+#: includes/modules/Score/ScoreModule.php:348
+#: includes/modules/Score/ScoreModule.php:394
 msgid "Hub-run speed tests are not enabled on this site."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:451
+#: includes/modules/Score/ScoreModule.php:457
 msgid "No URL to test."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:548
+#: includes/modules/Score/ScoreModule.php:554
 msgid "xSpeed Hub accepted the test but returned no run id. Please try again."
 msgstr ""
 
-#: includes/modules/Score/ScoreModule.php:627
+#: includes/modules/Score/ScoreModule.php:633
 msgid "The audit did not produce a result."
 msgstr ""
 
@@ -5720,72 +6018,72 @@ msgstr ""
 msgid "The page the \"Open ticket\" button opens. Leave the default to reach xSpeed support."
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:45
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:46
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:67
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:68
 msgid "Third-party files"
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:48
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:70
 msgid "Copies CSS and JavaScript from other hosts onto your site."
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:58
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:80
 msgid "Copy third-party files to this site"
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:59
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:81
 msgid "Fetches the CSS and JavaScript files listed below from their hosts, keeps a copy on this site and loads the copy. Visitors stop connecting to those hosts, and the copies get this site's long cache lifetime. A file is copied a minute or so after a page that uses it is first built, so the first visit still loads the original. The host list starts with common library hosts, so copying starts as soon as this is on."
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:65
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:87
 msgid "Hosts to copy from"
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:66
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:88
 msgid "One host per line, such as cdn.example.com. Only files from these hosts are copied. The list starts with common library hosts such as cdnjs and jsDelivr. Remove any you don't want copied. An empty list copies nothing."
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:72
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:94
 msgid "Copy stylesheets"
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:73
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:95
 msgid "Stylesheets block the first paint, so copying them gives the largest gain. Font and image paths inside a copied stylesheet keep pointing at the original host. Turning this off also stops queued and scheduled downloads of stylesheets."
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:79
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:101
 msgid "Copy scripts"
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:80
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:102
 msgid "Copies plain scripts. A script that finds other files next to itself, such as a code-split bundle, is left on its host, because those files are never in the page and cannot be copied."
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:89
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:111
 msgid "Check for new versions every (days)"
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:90
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:112
 msgid "How often each copy is compared with the original. A copy that failed to refresh keeps serving until the next check succeeds."
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:99
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:121
 msgid "Largest file to copy (KB)"
 msgstr ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:100
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:122
 msgid "A file larger than this is left on its host."
 msgstr ""
 
 #. translators: %d: number of third-party files that could not be copied or refreshed.
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:252
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:278
 #, php-format
 msgid "%d third-party file could not be copied or refreshed"
 msgid_plural "%d third-party files could not be copied or refreshed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:255
+#: includes/modules/ThirdPartyAssets/ThirdPartyAssetsModule.php:281
 msgid "Pages keep loading these files from their original host, or from the last good copy. Run \"wp xspeed third-party-assets status\" for the reason on each."
 msgstr ""
 
@@ -5841,15 +6139,15 @@ msgstr ""
 msgid "Sections with any of these classes are always drawn right away. Add one here if part of a section gets cut off where it overlaps the next."
 msgstr ""
 
-#: xspeed.php:228
+#: xspeed.php:263
 msgid "is missing files and could not start, so no new pages are being cached. Pages already in the cache are still being served, and while the plugin is in this state nothing clears them automatically. Deactivating xSpeed empties the cache; reinstalling the plugin restores it. Deactivating alone will not repair the installation."
 msgstr ""
 
-#: xspeed.php:317
+#: xspeed.php:405
 msgid "xSpeed Cache could not start."
 msgstr ""
 
-#: xspeed.php:318
+#: xspeed.php:406
 msgid "Some of its files are missing, so it stopped rather than take the site down with it. No new pages are being cached, but pages already in the cache are still being served and nothing clears them while the plugin is in this state. Re-install or re-upload the plugin to restore it, then purge the cache."
 msgstr ""
 
@@ -5877,12 +6175,6 @@ msgstr ""
 #. Source: src/components/CfeOfferCard.tsx:53
 #: assets/admin.js:1
 msgid "/domain/mo"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:96
-#. Source: src/components/score/SpeedTestCard.tsx:135
-#: assets/admin.js:1
-msgid "%1$d of %2$d left"
 msgstr ""
 
 #. Source: src/components/migration/MigrationPanel.tsx:179
@@ -5946,8 +6238,8 @@ msgstr ""
 msgid "Action"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:553
-#. Source: src/components/Sidebar.tsx:574
+#. Source: src/components/Sidebar.tsx:555
+#. Source: src/components/Sidebar.tsx:576
 #. Source: src/upsell/LockedPanel.tsx:76
 #. Source: src/upsell/ProOverview.tsx:73
 #: assets/admin.js:1
@@ -5977,24 +6269,12 @@ msgstr ""
 msgid "Address not recorded"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:660
-#: assets/admin.js:1
-msgid "After"
-msgstr ""
-
 #. Source: src/components/cache/StatDrilldown.tsx:163
 #: assets/admin.js:1
 msgid "Age"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:202
-#. Source: src/components/score/ScorePanel.tsx:203
-#. Source: src/components/score/ScorePanel.tsx:204
-#: assets/admin.js:1
-msgid "ago"
-msgstr ""
-
-#. Source: src/components/overview/AiControlCard.tsx:237
+#. Source: src/components/overview/AiControlCard.tsx:235
 #: assets/admin.js:1
 msgid "AI connection active"
 msgstr ""
@@ -6090,11 +6370,6 @@ msgstr ""
 msgid "Avg saved"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:659
-#: assets/admin.js:1
-msgid "Before"
-msgstr ""
-
 #. Source: src/components/cache/CacheBenchmark.tsx:36
 #: assets/admin.js:1
 msgid "Benchmark failed"
@@ -6130,7 +6405,7 @@ msgstr ""
 msgid "Breadcrumb"
 msgstr ""
 
-#. Source: src/components/overview/FeatureMap.tsx:114
+#. Source: src/components/overview/FeatureMap.tsx:123
 #: assets/admin.js:1
 msgid "Browse all"
 msgstr ""
@@ -6235,7 +6510,7 @@ msgstr ""
 msgid "Cache status"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:67
+#. Source: src/components/overview/AiControlCard.tsx:66
 #: assets/admin.js:1
 msgid "Cache, compression & more"
 msgstr ""
@@ -6278,27 +6553,17 @@ msgstr ""
 msgid "CDN, your own Cloudflare zone and Cloudflare Enterprise."
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:661
-#: assets/admin.js:1
-msgid "Change"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:190
-#: assets/admin.js:1
-msgid "Change across the runs shown"
-msgstr ""
-
 #. Source: src/components/overview/WalkthroughVideo.tsx:20
 #: assets/admin.js:1
 msgid "Check your site's speed with xSpeed Scan"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:240
+#. Source: src/components/overview/AiControlCard.tsx:238
 #: assets/admin.js:1
 msgid "Checking your AI connection…"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:207
+#. Source: src/components/overview/ScoreCard.tsx:148
 #: assets/admin.js:1
 msgid "Checking your score"
 msgstr ""
@@ -6306,11 +6571,6 @@ msgstr ""
 #. Source: src/components/database/DatabaseCleanerPanel.tsx:355
 #: assets/admin.js:1
 msgid "Cleaning"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:652
-#: assets/admin.js:1
-msgid "Clear"
 msgstr ""
 
 #. Source: src/components/TopBar.tsx:227
@@ -6328,8 +6588,8 @@ msgstr ""
 msgid "Click \"Run benchmark\" to compare load times."
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:304
-#. Source: src/components/Sidebar.tsx:353
+#. Source: src/components/Sidebar.tsx:306
+#. Source: src/components/Sidebar.tsx:355
 #: assets/admin.js:1
 msgid "Close navigation"
 msgstr ""
@@ -6348,8 +6608,8 @@ msgstr ""
 msgid "Cloudflare Enterprise add-on"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:371
-#. Source: src/components/Sidebar.tsx:376
+#. Source: src/components/Sidebar.tsx:373
+#. Source: src/components/Sidebar.tsx:378
 #: assets/admin.js:1
 msgid "Collapse sidebar"
 msgstr ""
@@ -6359,19 +6619,9 @@ msgstr ""
 msgid "Command palette"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:724
-#: assets/admin.js:1
-msgid "Compare"
-msgstr ""
-
 #. Source: src/upsell/LockedPanel.tsx:214
 #: assets/admin.js:1
 msgid "Compare plans"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:754
-#: assets/admin.js:1
-msgid "Compare this run"
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:52
@@ -6382,11 +6632,6 @@ msgstr ""
 #. Source: src/components/overview/McpSessionDemo.tsx:229
 #: assets/admin.js:1
 msgid "Compression enabled"
-msgstr ""
-
-#. Source: src/components/score/ConnectHubModal.tsx:153
-#: assets/admin.js:1
-msgid "Connect"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:125
@@ -6402,11 +6647,6 @@ msgstr ""
 #. Source: src/components/TopBar.tsx:147
 #: assets/admin.js:1
 msgid "Connect Hub"
-msgstr ""
-
-#. Source: src/components/score/ConnectHubModal.tsx:115
-#: assets/admin.js:1
-msgid "Connect this site to xSpeed Hub to run GTmetrix tests from here."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:148
@@ -6425,7 +6665,7 @@ msgstr ""
 msgid "Connect to Hub"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:325
+#. Source: src/components/overview/AiControlCard.tsx:323
 #: assets/admin.js:1
 msgid "Connect with MCP"
 msgstr ""
@@ -6435,7 +6675,7 @@ msgstr ""
 msgid "Connect xSpeed Hub"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:291
+#. Source: src/components/overview/AiControlCard.tsx:289
 #: assets/admin.js:1
 msgid "Connect your AI agent through MCP — then just ask it to analyze and optimize your site."
 msgstr ""
@@ -6443,11 +6683,6 @@ msgstr ""
 #. Source: src/components/overview/WalkthroughVideo.tsx:24
 #: assets/admin.js:1
 msgid "Connect your AI assistant"
-msgstr ""
-
-#. Source: src/components/score/ConnectHubModal.tsx:106
-#: assets/admin.js:1
-msgid "Connected — starting your test…"
 msgstr ""
 
 #. Source: src/components/overview/HubCard.tsx:169
@@ -6475,7 +6710,7 @@ msgstr ""
 msgid "Containerized nginx detected — paste into your container config"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:286
+#. Source: src/components/overview/AiControlCard.tsx:284
 #: assets/admin.js:1
 msgid "Control and optimize your site with AI"
 msgstr ""
@@ -6490,7 +6725,7 @@ msgstr ""
 msgid "Control caching remotely, drive it from AI agents, and manage your sites in one place."
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:237
+#. Source: src/components/overview/AiControlCard.tsx:235
 #: assets/admin.js:1
 msgid "Control xSpeed with AI"
 msgstr ""
@@ -6508,6 +6743,11 @@ msgstr ""
 #. Source: src/components/score/ScanCard.tsx:85
 #: assets/admin.js:1
 msgid "Core Web Vitals"
+msgstr ""
+
+#. Source: src/components/overview/AiControlCard.tsx:62
+#: assets/admin.js:1
+msgid "Core Web Vitals & xSpeed Scan"
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:230
@@ -6530,14 +6770,9 @@ msgstr ""
 msgid "could not be applied"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:283
-#: assets/admin.js:1
-msgid "Could not check the test status."
-msgstr ""
-
 #. Source: src/components/sidebarGroups.ts:114
 #: assets/admin.js:1
-msgid "Database cleanup, migration and logs."
+msgid "Database cleanup, migration, compatibility rules and logs."
 msgstr ""
 
 #. Source: src/components/DefinedInConfig.tsx:71
@@ -6545,12 +6780,12 @@ msgstr ""
 msgid "Defined in wp-config.php as"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:197
+#. Source: src/components/overview/ScoreCard.tsx:138
 #: assets/admin.js:1
 msgid "desktop"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:93
+#. Source: src/components/overview/ScoreCard.tsx:52
 #. Source: src/components/score/ScanCard.tsx:311
 #: assets/admin.js:1
 msgid "Desktop"
@@ -6622,8 +6857,8 @@ msgstr ""
 msgid "Example session"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:371
-#. Source: src/components/Sidebar.tsx:376
+#. Source: src/components/Sidebar.tsx:373
+#. Source: src/components/Sidebar.tsx:378
 #: assets/admin.js:1
 msgid "Expand sidebar"
 msgstr ""
@@ -6658,24 +6893,14 @@ msgstr ""
 msgid "faster per page"
 msgstr ""
 
-#. Source: src/components/overview/FeatureMap.tsx:114
+#. Source: src/components/overview/FeatureMap.tsx:123
 #: assets/admin.js:1
 msgid "features"
-msgstr ""
-
-#. Source: src/components/score/ConnectHubModal.tsx:160
-#: assets/admin.js:1
-msgid "Finish in the tab that opened, then come back here."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:222
 #: assets/admin.js:1
 msgid "Free forever"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:466
-#: assets/admin.js:1
-msgid "Free tests included with your plan"
 msgstr ""
 
 #. Source: src/components/DefinedInConfig.tsx:50
@@ -6715,7 +6940,7 @@ msgstr ""
 msgid "Go to the dashboard"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:290
+#. Source: src/components/overview/ScoreCard.tsx:227
 #: assets/admin.js:1
 msgid "good"
 msgstr ""
@@ -6724,11 +6949,6 @@ msgstr ""
 #. Source: src/components/score/ScanCard.tsx:332
 #: assets/admin.js:1
 msgid "Grade"
-msgstr ""
-
-#. Source: src/components/score/SpeedTestCard.tsx:122
-#: assets/admin.js:1
-msgid "GTmetrix test"
 msgstr ""
 
 #. Source: src/components/sidebarGroups.ts:105
@@ -6827,7 +7047,7 @@ msgstr ""
 msgid "Imported — applied settings to %d modules."
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:63
+#. Source: src/components/overview/AiControlCard.tsx:62
 #: assets/admin.js:1
 msgid "Improve performance"
 msgstr ""
@@ -6842,11 +7062,6 @@ msgstr ""
 msgid "Install and activate the free version"
 msgstr ""
 
-#. Source: src/components/score/ConnectHubModal.tsx:118
-#: assets/admin.js:1
-msgid "It takes a few seconds."
-msgstr ""
-
 #. Source: src/components/migration/MigrationPanel.tsx:69
 #: assets/admin.js:1
 msgid "Its advanced-cache.php was saved as %s."
@@ -6857,14 +7072,9 @@ msgstr ""
 msgid "jump to the hit-ratio trend"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:71
+#. Source: src/components/overview/AiControlCard.tsx:70
 #: assets/admin.js:1
 msgid "Just ask"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:201
-#: assets/admin.js:1
-msgid "just now"
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:176
@@ -6892,7 +7102,7 @@ msgstr ""
 msgid "Last purged"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:192
+#. Source: src/components/overview/ScoreCard.tsx:135
 #: assets/admin.js:1
 msgid "Last report unreadable"
 msgstr ""
@@ -6928,7 +7138,7 @@ msgstr ""
 msgid "License, branding, multisite and support."
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:217
+#. Source: src/components/overview/ScoreCard.tsx:160
 #: assets/admin.js:1
 msgid "Lighthouse performance, from your latest xSpeed Scan."
 msgstr ""
@@ -6943,13 +7153,13 @@ msgstr ""
 msgid "LiteSpeed Static Fast Path is on: cache hits are served by the web server with no PHP, carry no X-XSpeed-Cache header, and are not counted here — so a low ratio reflects the trade you chose, not a broken cache."
 msgstr ""
 
-#. Source: src/components/GroupLanding.tsx:44
+#. Source: src/components/GroupLanding.tsx:54
 #: assets/admin.js:1
 msgid "Locked"
 msgstr ""
 
 #. Source: src/App.tsx:578
-#. Source: src/components/GroupLanding.tsx:91
+#. Source: src/components/GroupLanding.tsx:101
 #. Source: src/components/LogsView.tsx:35
 #: assets/admin.js:1
 msgid "Logs"
@@ -6965,7 +7175,7 @@ msgstr ""
 msgid "Manage license"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:249
+#. Source: src/components/overview/AiControlCard.tsx:247
 #: assets/admin.js:1
 msgid "Manage MCP"
 msgstr ""
@@ -6986,30 +7196,20 @@ msgstr ""
 msgid "Manage this site from the central xSpeed Hub dashboard"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:72
+#. Source: src/components/overview/AiControlCard.tsx:71
 #: assets/admin.js:1
 msgid "Manage xSpeed through conversation"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:524
-#. Source: src/components/Sidebar.tsx:531
+#. Source: src/components/Sidebar.tsx:526
+#. Source: src/components/Sidebar.tsx:533
 #: assets/admin.js:1
 msgid "Manage your license"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:242
+#. Source: src/components/overview/AiControlCard.tsx:240
 #: assets/admin.js:1
 msgid "MCP is connected and ready — your AI agent can purge, tune and benchmark this site."
-msgstr ""
-
-#. Source: src/components/overview/ScoreCard.tsx:223
-#: assets/admin.js:1
-msgid "Measured on your home page by an external audit."
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:658
-#: assets/admin.js:1
-msgid "Metric"
 msgstr ""
 
 #. Source: src/components/cache/ImpactHero.tsx:29
@@ -7022,26 +7222,26 @@ msgstr ""
 msgid "Minify, compress, lazy-load, fonts and hints."
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:197
+#. Source: src/components/overview/ScoreCard.tsx:138
 #. Source: src/components/score/ScanCard.tsx:324
 #: assets/admin.js:1
 msgid "mobile"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:94
+#. Source: src/components/overview/ScoreCard.tsx:53
 #. Source: src/components/score/ScanCard.tsx:311
 #: assets/admin.js:1
 msgid "Mobile"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:437
-#. Source: src/components/Sidebar.tsx:473
+#. Source: src/components/Sidebar.tsx:439
+#. Source: src/components/Sidebar.tsx:475
 #: assets/admin.js:1
 msgid "module on"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:438
-#. Source: src/components/Sidebar.tsx:474
+#. Source: src/components/Sidebar.tsx:440
+#. Source: src/components/Sidebar.tsx:476
 #: assets/admin.js:1
 msgid "modules on"
 msgstr ""
@@ -7056,7 +7256,7 @@ msgstr ""
 msgid "More options"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:322
+#. Source: src/components/Sidebar.tsx:324
 #: assets/admin.js:1
 msgid "Navigation"
 msgstr ""
@@ -7071,12 +7271,7 @@ msgstr ""
 msgid "Network"
 msgstr ""
 
-#. Source: src/components/overview/HeroStatus.tsx:87
-#: assets/admin.js:1
-msgid "never"
-msgstr ""
-
-#. Source: src/components/overview/ScoreCard.tsx:193
+#. Source: src/components/overview/ScoreCard.tsx:136
 #: assets/admin.js:1
 msgid "Never scanned"
 msgstr ""
@@ -7121,25 +7316,9 @@ msgstr ""
 msgid "No answer came back, so this change may not have been saved. Reload the page to check."
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:449
-#: assets/admin.js:1
-msgid "No audit run yet."
-msgstr ""
-
 #. Source: src/onboarding/steps/Connect.tsx:222
 #: assets/admin.js:1
 msgid "No card, no catch"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:193
-#. Source: src/components/score/ScorePanel.tsx:696
-#: assets/admin.js:1
-msgid "no change"
-msgstr ""
-
-#. Source: src/components/overview/ScoreCard.tsx:193
-#: assets/admin.js:1
-msgid "No completed scan"
 msgstr ""
 
 #. Source: src/upsell/LockedPanel.tsx:85
@@ -7157,7 +7336,7 @@ msgstr ""
 msgid "No matches"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:237
+#. Source: src/components/overview/ScoreCard.tsx:174
 #: assets/admin.js:1
 msgid "No performance score measured yet"
 msgstr ""
@@ -7182,18 +7361,13 @@ msgstr ""
 msgid "No score measured yet"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:208
+#. Source: src/components/overview/ScoreCard.tsx:149
 #: assets/admin.js:1
 msgid "No score yet"
 msgstr ""
 
-#. Source: src/components/score/SpeedTestCard.tsx:126
-#: assets/admin.js:1
-msgid "No tests left this month."
-msgstr ""
-
-#. Source: src/components/GroupLanding.tsx:38
-#. Source: src/components/ModuleHeader.tsx:51
+#. Source: src/components/GroupLanding.tsx:48
+#. Source: src/components/ModuleHeader.tsx:60
 #: assets/admin.js:1
 msgid "Not in use"
 msgstr ""
@@ -7208,19 +7382,14 @@ msgstr ""
 msgid "Not installed"
 msgstr ""
 
-#. Source: src/components/score/ConnectHubModal.tsx:143
+#. Source: src/components/overview/ScoreCard.tsx:136
 #: assets/admin.js:1
-msgid "Not now"
+msgid "Not measured on this device"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:144
 #: assets/admin.js:1
 msgid "Nothing cached yet. Visit a page as a logged-out visitor to warm the cache."
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:495
-#: assets/admin.js:1
-msgid "Nothing is sent anywhere until you press this."
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:247
@@ -7233,7 +7402,7 @@ msgstr ""
 msgid "Nothing was imported. No settings were applied."
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:284
+#. Source: src/components/overview/ScoreCard.tsx:221
 #: assets/admin.js:1
 msgid "now"
 msgstr ""
@@ -7243,11 +7412,11 @@ msgstr ""
 msgid "Now unlocked"
 msgstr ""
 
-#. Source: src/components/GroupLanding.tsx:118
-#. Source: src/components/Sidebar.tsx:437
-#. Source: src/components/Sidebar.tsx:438
-#. Source: src/components/Sidebar.tsx:473
-#. Source: src/components/Sidebar.tsx:474
+#. Source: src/components/GroupLanding.tsx:130
+#. Source: src/components/Sidebar.tsx:439
+#. Source: src/components/Sidebar.tsx:440
+#. Source: src/components/Sidebar.tsx:475
+#. Source: src/components/Sidebar.tsx:476
 #. Source: src/components/cache/StatDrilldown.tsx:211
 #: assets/admin.js:1
 msgid "of"
@@ -7263,9 +7432,9 @@ msgstr ""
 msgid "of combined wait time"
 msgstr ""
 
-#. Source: src/components/GroupLanding.tsx:50
-#. Source: src/components/ModuleHeader.tsx:63
-#. Source: src/components/overview/FeatureMap.tsx:55
+#. Source: src/components/GroupLanding.tsx:60
+#. Source: src/components/ModuleHeader.tsx:72
+#. Source: src/components/overview/FeatureMap.tsx:56
 #: assets/admin.js:1
 msgid "On"
 msgstr ""
@@ -7301,7 +7470,7 @@ msgstr ""
 msgid "Open Hub dashboard"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:249
+#. Source: src/components/overview/AiControlCard.tsx:247
 #: assets/admin.js:1
 msgid "Open MCP"
 msgstr ""
@@ -7311,33 +7480,28 @@ msgstr ""
 msgid "Open navigation"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:785
-#: assets/admin.js:1
-msgid "Open the full report"
-msgstr ""
-
 #. Source: src/components/sidebarGroups.ts:91
 #: assets/admin.js:1
 msgid "Optimization"
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:66
+#. Source: src/components/overview/AiControlCard.tsx:65
 #: assets/admin.js:1
 msgid "Optimize automatically"
 msgstr ""
 
 #. Source: src/components/overview/McpSessionDemo.tsx:197
 #: assets/admin.js:1
-msgid "Optimize my site for better PageSpeed."
+msgid "Optimize my site for a better speed score."
 msgstr ""
 
 #. Source: src/components/ScoreRing.tsx:61
-#. Source: src/components/overview/ScoreCard.tsx:238
+#. Source: src/components/overview/ScoreCard.tsx:175
 #: assets/admin.js:1
 msgid "out of 100"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:222
+#. Source: src/components/overview/ScoreCard.tsx:159
 #: assets/admin.js:1
 msgid "Over a month old — may not reflect the site now."
 msgstr ""
@@ -7355,16 +7519,6 @@ msgstr ""
 #. Source: src/components/cache/StatDrilldown.tsx:278
 #: assets/admin.js:1
 msgid "Pages without one are compressed by the server when requested."
-msgstr ""
-
-#. Source: src/components/overview/McpSessionDemo.tsx:286
-#: assets/admin.js:1
-msgid "PageSpeed"
-msgstr ""
-
-#. Source: src/components/overview/AiControlCard.tsx:63
-#: assets/admin.js:1
-msgid "PageSpeed & Core Web Vitals"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:344
@@ -7393,36 +7547,15 @@ msgid "per page load"
 msgstr ""
 
 #. Source: src/components/ScoreRing.tsx:61
-#. Source: src/components/overview/ScoreCard.tsx:238
-#. Source: src/components/overview/ScoreCard.tsx:267
-#. Source: src/components/score/ScorePanel.tsx:442
+#. Source: src/components/overview/ScoreCard.tsx:175
+#. Source: src/components/overview/ScoreCard.tsx:204
 #: assets/admin.js:1
 msgid "Performance score"
-msgstr ""
-
-#. Source: src/components/score/SpeedTestCard.tsx:127
-#: assets/admin.js:1
-msgid "Performance score and Core Web Vitals for your home page."
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:448
-#: assets/admin.js:1
-msgid "Performance score and Core Web Vitals."
 msgstr ""
 
 #. Source: src/components/overview/MetricGrid.tsx:52
 #: assets/admin.js:1
 msgid "PHP-served only — static hits are not counted"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:713
-#: assets/admin.js:1
-msgid "Pick one more run to compare."
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:714
-#: assets/admin.js:1
-msgid "Pick two runs to compare them."
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:91
@@ -7477,15 +7610,15 @@ msgstr[1] ""
 msgid "Preview"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:387
+#. Source: src/components/Sidebar.tsx:389
 #: assets/admin.js:1
 msgid "Primary"
 msgstr ""
 
-#. Source: src/components/ModuleHeader.tsx:57
+#. Source: src/components/ModuleHeader.tsx:66
 #. Source: src/components/Tabs.tsx:97
 #. Source: src/components/migration/MigrationPanel.tsx:775
-#. Source: src/components/overview/FeatureMap.tsx:47
+#. Source: src/components/overview/FeatureMap.tsx:48
 #. Source: src/upsell/LockedSection.tsx:70
 #. Source: src/upsell/ProAudit.tsx:66
 #. Source: src/upsell/ProDemo.tsx:60
@@ -7515,8 +7648,8 @@ msgstr ""
 msgid "Pro layers deeper optimization, real-user insight, and automation on top of the cache you already run. Nothing you have set up changes."
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:524
-#. Source: src/components/Sidebar.tsx:540
+#. Source: src/components/Sidebar.tsx:526
+#. Source: src/components/Sidebar.tsx:542
 #. Source: src/upsell/ProOverview.tsx:38
 #: assets/admin.js:1
 msgid "Pro Licensed"
@@ -7536,11 +7669,6 @@ msgstr ""
 #. Source: src/components/Stepper.tsx:19
 #: assets/admin.js:1
 msgid "Progress"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:727
-#: assets/admin.js:1
-msgid "Provider"
 msgstr ""
 
 #. Source: src/components/score/ScanCard.tsx:112
@@ -7606,7 +7734,7 @@ msgstr ""
 msgid "read-only call"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:214
+#. Source: src/components/overview/ScoreCard.tsx:155
 #: assets/admin.js:1
 msgid "Reading your latest result."
 msgstr ""
@@ -7627,7 +7755,7 @@ msgstr ""
 msgid "Recent cache and settings activity on this site."
 msgstr ""
 
-#. Source: src/components/GroupLanding.tsx:91
+#. Source: src/components/GroupLanding.tsx:101
 #: assets/admin.js:1
 msgid "Recent cache and settings activity."
 msgstr ""
@@ -7703,25 +7831,20 @@ msgstr ""
 msgid "Review us on WordPress.org"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:210
+#. Source: src/components/overview/ScoreCard.tsx:151
 #: assets/admin.js:1
 msgid "Room to go faster"
 msgstr ""
 
-#. Source: src/components/score/ConnectHubModal.tsx:102
-#: assets/admin.js:1
-msgid "Run a GTmetrix test"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:478
-#: assets/admin.js:1
-msgid "Run a GTmetrix test on this site"
-msgstr ""
-
-#. Source: src/components/overview/ScoreCard.tsx:308
+#. Source: src/components/overview/ScoreCard.tsx:241
 #. Source: src/components/score/ScanCard.tsx:214
 #: assets/admin.js:1
 msgid "Run a scan"
+msgstr ""
+
+#. Source: src/components/overview/ScoreCard.tsx:157
+#: assets/admin.js:1
+msgid "Run an xSpeed Scan to grade this site."
 msgstr ""
 
 #. Source: src/components/cache/CacheBenchmark.tsx:67
@@ -7734,19 +7857,9 @@ msgstr ""
 msgid "Run every site from one place"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:620
-#: assets/admin.js:1
-msgid "Run history"
-msgstr ""
-
 #. Source: src/upsell/ProAudit.tsx:92
 #: assets/admin.js:1
 msgid "Run Pro audit"
-msgstr ""
-
-#. Source: src/components/score/SpeedTestCard.tsx:147
-#: assets/admin.js:1
-msgid "Run test"
 msgstr ""
 
 #. Source: src/components/cache/TrendCharts.tsx:144
@@ -7762,11 +7875,6 @@ msgstr ""
 #. Source: src/onboarding/steps/Connect.tsx:147
 #: assets/admin.js:1
 msgid "Run your site just by asking"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:499
-#: assets/admin.js:1
-msgid "Running…"
 msgstr ""
 
 #. Source: src/components/saveFailure.ts:11
@@ -7809,18 +7917,13 @@ msgstr ""
 msgid "Scans your current settings + 24h cache stats and shows exactly which Pro features would help."
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:242
-#. Source: src/components/score/ScorePanel.tsx:728
+#. Source: src/components/overview/McpSessionDemo.tsx:286
+#. Source: src/components/overview/ScoreCard.tsx:179
 #: assets/admin.js:1
 msgid "Score"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:525
-#: assets/admin.js:1
-msgid "score out of 100"
-msgstr ""
-
-#. Source: src/components/overview/ScoreCard.tsx:101
+#. Source: src/components/overview/ScoreCard.tsx:60
 #: assets/admin.js:1
 msgid "Score strategy"
 msgstr ""
@@ -7844,11 +7947,6 @@ msgstr ""
 #. Source: src/onboarding/steps/Connect.tsx:207
 #: assets/admin.js:1
 msgid "See everything it does."
-msgstr ""
-
-#. Source: src/components/overview/ScoreCard.tsx:219
-#: assets/admin.js:1
-msgid "See how this site performs for real visitors."
 msgstr ""
 
 #. Source: src/components/RecordCard.tsx:133
@@ -7903,7 +8001,7 @@ msgstr ""
 msgid "Show"
 msgstr ""
 
-#. Source: src/components/overview/FeatureMap.tsx:114
+#. Source: src/components/overview/FeatureMap.tsx:123
 #: assets/admin.js:1
 msgid "Show less"
 msgstr ""
@@ -7933,11 +8031,6 @@ msgstr ""
 msgid "Showing"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:221
-#: assets/admin.js:1
-msgid "Showing your last completed scan."
-msgstr ""
-
 #. Source: src/onboarding/steps/Connect.tsx:262
 #: assets/admin.js:1
 msgid "Site URL"
@@ -7951,11 +8044,6 @@ msgstr ""
 #. Source: src/components/sidebarGroups.ts:107
 #: assets/admin.js:1
 msgid "Speed score, diagnostics and analytics."
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:427
-#: assets/admin.js:1
-msgid "Speed test"
 msgstr ""
 
 #. Source: src/components/overview/WalkthroughVideo.tsx:148
@@ -8003,22 +8091,6 @@ msgstr ""
 msgid "target ≥80%"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:499
-#: assets/admin.js:1
-msgid "Test now"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:485
-#: assets/admin.js:1
-msgid "Test with GTmetrix"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:485
-#. Source: src/components/score/SpeedTestCard.tsx:147
-#: assets/admin.js:1
-msgid "Testing…"
-msgstr ""
-
 #. Source: src/components/purgeOutcome.ts:104
 #: assets/admin.js:1
 msgid "The cache was already empty, so there was nothing to clear."
@@ -8029,14 +8101,9 @@ msgstr ""
 msgid "The last report could not be read back from the database and was discarded. Run the scan again."
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:218
+#. Source: src/components/overview/ScoreCard.tsx:156
 #: assets/admin.js:1
 msgid "The last report could not be read back from the database. Run the scan again."
-msgstr ""
-
-#. Source: src/components/overview/ScoreCard.tsx:220
-#: assets/admin.js:1
-msgid "The last scan did not complete."
 msgstr ""
 
 #. Source: src/components/migration/MigrationPanel.tsx:71
@@ -8197,8 +8264,8 @@ msgstr ""
 msgid "Update Pro"
 msgstr ""
 
-#. Source: src/components/Sidebar.tsx:553
-#. Source: src/components/Sidebar.tsx:574
+#. Source: src/components/Sidebar.tsx:555
+#. Source: src/components/Sidebar.tsx:576
 #. Source: src/upsell/LockedPanel.tsx:205
 #. Source: src/upsell/LockedSection.tsx:98
 #. Source: src/upsell/ProAudit.tsx:113
@@ -8224,24 +8291,9 @@ msgstr ""
 msgid "Video walkthrough"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:308
+#. Source: src/components/overview/ScoreCard.tsx:241
 #: assets/admin.js:1
 msgid "View details"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:566
-#: assets/admin.js:1
-msgid "View on GTmetrix"
-msgstr ""
-
-#. Source: src/components/score/SpeedTestCard.tsx:164
-#: assets/admin.js:1
-msgid "View the result"
-msgstr ""
-
-#. Source: src/components/score/ConnectHubModal.tsx:153
-#: assets/admin.js:1
-msgid "Waiting for connection…"
 msgstr ""
 
 #. Source: src/components/overview/Recommendations.tsx:229
@@ -8270,7 +8322,7 @@ msgstr ""
 msgid "We couldn't load the setup wizard. Your site is unaffected — you can configure everything from the dashboard."
 msgstr ""
 
-#. Source: src/components/overview/AiControlCard.tsx:247
+#. Source: src/components/overview/AiControlCard.tsx:245
 #: assets/admin.js:1
 msgid "We couldn't read this site's AI connection status. Open MCP to check."
 msgstr ""
@@ -8285,19 +8337,9 @@ msgstr ""
 msgid "What to fix next"
 msgstr ""
 
-#. Source: src/components/score/ScorePanel.tsx:578
-#: assets/admin.js:1
-msgid "What to improve"
-msgstr ""
-
 #. Source: src/upsell/ProAudit.tsx:62
 #: assets/admin.js:1
 msgid "What would Pro do for your site?"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:726
-#: assets/admin.js:1
-msgid "When"
 msgstr ""
 
 #. Source: src/components/cache/StatDrilldown.tsx:243
@@ -8305,12 +8347,12 @@ msgstr ""
 msgid "Where the cache size goes"
 msgstr ""
 
-#. Source: src/components/ModuleHeader.tsx:102
+#. Source: src/components/ModuleHeader.tsx:111
 #: assets/admin.js:1
 msgid "Why this is off"
 msgstr ""
 
-#. Source: src/components/ModuleHeader.tsx:102
+#. Source: src/components/ModuleHeader.tsx:111
 #: assets/admin.js:1
 msgid "Why this is on"
 msgstr ""
@@ -8365,14 +8407,6 @@ msgstr ""
 msgid "xSpeed Pro is installed — activate your license to unlock this module and every other Pro feature."
 msgstr ""
 
-#. Source: src/components/score/ScanCard.tsx:190
-#. Source: src/components/score/ScanCard.tsx:200
-#. Source: src/components/score/ScanCard.tsx:334
-#. Source: src/components/score/ScorePanel.tsx:426
-#: assets/admin.js:1
-msgid "xSpeed Scan"
-msgstr ""
-
 #. Source: src/components/score/ScanCard.tsx:294
 #: assets/admin.js:1
 msgid "xSpeed Scan, out of 100"
@@ -8381,11 +8415,6 @@ msgstr ""
 #. Source: src/components/cache/ImpactHero.tsx:88
 #: assets/admin.js:1
 msgid "xSpeed served"
-msgstr ""
-
-#. Source: src/components/score/ScorePanel.tsx:477
-#: assets/admin.js:1
-msgid "You have used this month’s free tests."
 msgstr ""
 
 #. Source: src/onboarding/steps/Connect.tsx:77
@@ -8443,18 +8472,18 @@ msgstr ""
 msgid "Your last settings change was not saved. Open the screen again and redo the change."
 msgstr ""
 
-#. Source: src/components/score/ConnectHubModal.tsx:130
+#. Source: src/components/overview/ScoreCard.tsx:158
 #: assets/admin.js:1
-msgid "Your own GTmetrix API key works here; see the settings below."
+msgid "Your latest xSpeed Scan did not measure this device."
 msgstr ""
 
-#. Source: src/components/overview/FeatureMap.tsx:102
-#. Source: src/components/overview/FeatureMap.tsx:105
+#. Source: src/components/overview/FeatureMap.tsx:111
+#. Source: src/components/overview/FeatureMap.tsx:114
 #: assets/admin.js:1
 msgid "Your setup"
 msgstr ""
 
-#. Source: src/components/overview/ScoreCard.tsx:209
+#. Source: src/components/overview/ScoreCard.tsx:150
 #: assets/admin.js:1
 msgid "Your site is fast"
 msgstr ""

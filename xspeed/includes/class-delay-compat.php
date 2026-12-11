@@ -113,8 +113,11 @@ final class Delay_Compat {
 		if ( '' === $handle || ! function_exists( 'get_template' ) ) {
 			return false;
 		}
-		$handles = self::THEME_LIVE_HANDLES[ (string) get_template() ] ?? array();
-		return in_array( $handle, $handles, true );
+		$template = (string) get_template();
+		$handles  = self::THEME_LIVE_HANDLES[ $template ] ?? array();
+		// The signed compatibility rules file can add a theme's handles
+		// without a release (#1048); it cannot remove the built-in ones.
+		return in_array( $handle, $handles, true ) || in_array( $handle, Compat_Rules::theme_live_handles( $template ), true );
 	}
 
 	/**

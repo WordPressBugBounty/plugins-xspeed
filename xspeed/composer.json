@@ -24,8 +24,8 @@
     }
   },
   "scripts": {
-    "test": "phpunit",
-    "test:unit": "phpunit --testsuite unit"
+    "test": ["Composer\\Config::disableProcessTimeout", "phpunit"],
+    "test:unit": ["Composer\\Config::disableProcessTimeout", "phpunit --testsuite unit"]
   },
   "config": {
     "optimize-autoloader": true,

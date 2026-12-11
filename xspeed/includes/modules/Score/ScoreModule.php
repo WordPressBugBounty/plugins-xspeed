@@ -55,13 +55,12 @@ final class ScoreModule extends Module {
 
 	public function ui_metadata(): array {
 		return array(
-			'label'        => __( 'Speed Test', 'xspeed' ),
+			'label'        => __( 'xSpeed Scan', 'xspeed' ),
 			'icon'         => 'Gauge',
-			// Provider-neutral: the panel runs whichever provider the site has
-			// configured (PageSpeed Insights by default, no API key needed).
-			// The Hub-run test has its own copy and is gated behind
-			// hub_speed_test_enabled(), so this line must not promise it.
-			'description'  => __( 'Run a PageSpeed Insights or GTmetrix test and keep a history of the scores.', 'xspeed' ),
+			// The dashboard shows only xSpeed Scan here (#878). The PageSpeed /
+			// GTmetrix runner below stays for the REST, CLI and MCP callers
+			// (optimize runs measure with it), but has no screen of its own.
+			'description'  => __( 'Grade this site out of 100 across Core Web Vitals, caching, assets and platform, with the fix for each failing check.', 'xspeed' ),
 			'custom_panel' => 'ScorePanel',
 			'group'        => 'insights',
 		);
@@ -81,7 +80,7 @@ final class ScoreModule extends Module {
 				// still guards is everything that is NOT a Test press — an
 				// optimize run measuring its own effect, for instance.
 				// Switch it off (REST/CLI) and nothing contacts a provider.
-				'description' => __( 'Turns on the first time you run a speed test. Switch it off and no feature, not even an optimize run, contacts a test provider.', 'xspeed' ),
+				'description' => __( 'Lets optimize runs, WP-CLI and connected MCP clients measure the site with an outside speed test. Switch it off and nothing contacts a test provider.', 'xspeed' ),
 				// No dashboard control: the Test press manages it, and a
 				// visible switch that gates a button elsewhere was the
 				// confusion #425 removed. Hidden fields are skipped by the
@@ -96,12 +95,16 @@ final class ScoreModule extends Module {
 					'psi'      => 'PageSpeed Insights',
 					'gtmetrix' => 'GTmetrix',
 				),
+				// Runner settings with no dashboard control since #878; REST,
+				// CLI and MCP still read and write them.
+				'hidden'      => true,
 				'label'       => __( 'Test provider', 'xspeed' ),
 				'description' => __( 'PageSpeed Insights works without an API key. GTmetrix needs one.', 'xspeed' ),
 			),
 			'psi_api_key'       => array(
 				'type'        => 'secret',
 				'default'     => '',
+				'hidden'      => true,
 				'label'       => __( 'PageSpeed API key (optional)', 'xspeed' ),
 				'description' => __( 'Only needed if Google starts refusing tests without a key. You can get a free key at cloud.google.com.', 'xspeed' ),
 				// Rendered as a trailing "Check the documentation" link —
@@ -116,6 +119,7 @@ final class ScoreModule extends Module {
 			'gtmetrix_api_key'  => array(
 				'type'        => 'secret',
 				'default'     => '',
+				'hidden'      => true,
 				'label'       => __( 'GTmetrix API key', 'xspeed' ),
 				'description' => __( 'GTmetrix does not run tests without a key. Find it in your GTmetrix account settings.', 'xspeed' ),
 				'dependsOn'   => array(
@@ -126,6 +130,7 @@ final class ScoreModule extends Module {
 			'test_url'          => array(
 				'type'        => 'url',
 				'default'     => '',
+				'hidden'      => true,
 				'label'       => __( 'URL to test', 'xspeed' ),
 				'description' => __( 'Leave empty to test your home page.', 'xspeed' ),
 			),
@@ -133,6 +138,7 @@ final class ScoreModule extends Module {
 				'type'        => 'enum',
 				'default'     => 'mobile',
 				'options'     => array( 'mobile', 'desktop' ),
+				'hidden'      => true,
 				'label'       => __( 'Device', 'xspeed' ),
 				'description' => __( 'Test as a phone or a desktop visitor. Google ranks sites on the mobile result.', 'xspeed' ),
 				'dependsOn'   => array(

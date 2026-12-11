@@ -6,7 +6,7 @@
  *   1. Fetches the configured sitemap (or auto-detects /wp-sitemap.xml).
  *   2. Recursively follows nested sitemap indexes.
  *   3. Filters URLs against the Cache module's excluded_urls list.
- *   4. Queues the result in a transient.
+ *   4. Queues the result in an option.
  *   5. Schedules the next WP-Cron tick.
  *
  * Each `tick()` processes up to `batch_size` URLs from the queue via
@@ -15,7 +15,7 @@
  * access logs). Cache::should_cache() picks up the GET → writes the cache
  * file on miss. The next visitor sees a HIT.
  *
- * State (transient `xspeed_preloader_state`):
+ * State (option `xspeed_preloader_state`, not autoloaded):
  *   { running, started_at, finished_at, queue, processed, total,
  *     last_url, errors[] }
  *
@@ -34,7 +34,8 @@ defined( 'ABSPATH' ) || exit;
 final class Preloader {
 
 	public const STATE_KEY      = 'xspeed_preloader_state';
-	public const STATE_TTL      = 86400; // 24h — long enough for slow crawls.
+	/** No longer applied: the state is an option now and does not expire (#1128). */
+	public const STATE_TTL      = 86400;
 	public const CRON_HOOK      = 'xspeed_preloader_tick';
 
 	/**
@@ -514,7 +515,7 @@ final class Preloader {
 			// the crawl should fill the copies that now exist.
 			'devices'       => self::devices(),
 		);
-		set_transient( self::STATE_KEY, $state, self::STATE_TTL );
+		self::save_state( $state );
 
 		if ( '' !== $sitemap_error && 'fallback' === self::$queue_source ) {
 			$message  = sprintf(
@@ -579,12 +580,46 @@ final class Preloader {
 		$state['running']     = false;
 		$state['finished_at'] = time();
 		$state['queue']       = array();
-		set_transient( self::STATE_KEY, $state, self::STATE_TTL );
+		self::save_state( $state );
 		return $state;
 	}
 
+	/**
+	 * Store the crawl state.
+	 *
+	 * An option, not a transient. With a persistent object cache a transient
+	 * lives only in Redis or Memcached, so Purge All (which flushes it), `wp
+	 * cache flush` or an eviction under memory pressure dropped a running
+	 * crawl and its queue, and the panel read "Running: no, 0 / 0" with no
+	 * word of why (#1128).
+	 *
+	 * @param array<string,mixed> $state Crawl state.
+	 */
+	private static function save_state( array $state ): void {
+		update_option( self::STATE_KEY, $state, false );
+	}
+
+	/** The stored crawl state, or null when there is none. */
+	private static function load_state(): ?array {
+		$raw = get_option( self::STATE_KEY, null );
+		if ( is_array( $raw ) ) {
+			return $raw;
+		}
+		// A crawl started before the state moved to an option. Move it on
+		// this first read: left in the transient, a flush before the next
+		// tick saved it (Purge All, `wp cache flush`) still dropped the rest
+		// of the crawl (#1128).
+		$legacy = get_transient( self::STATE_KEY );
+		if ( ! is_array( $legacy ) ) {
+			return null;
+		}
+		self::save_state( $legacy );
+		delete_transient( self::STATE_KEY );
+		return $legacy;
+	}
+
 	public static function status(): array {
-		$raw = get_transient( self::STATE_KEY );
+		$raw = self::load_state();
 		if ( ! is_array( $raw ) ) {
 			return self::empty_state();
 		}
@@ -636,7 +671,7 @@ final class Preloader {
 		// Stamp the tick before the batch runs, so a slow batch is not
 		// mistaken for a stalled crawl while it is still warming.
 		$state['last_tick_at'] = time();
-		set_transient( self::STATE_KEY, $state, self::STATE_TTL );
+		self::save_state( $state );
 
 		$opts  = Settings_Manager::get( 'preloader' );
 		$batch = max( 1, min( 50, (int) ( $opts['batch_size'] ?? 5 ) ) );
@@ -696,7 +731,7 @@ final class Preloader {
 			// second tick for the same URLs. (#756)
 			if ( time() - (int) $state['last_tick_at'] >= MINUTE_IN_SECONDS ) {
 				$state['last_tick_at'] = time();
-				set_transient( self::STATE_KEY, $state, self::STATE_TTL );
+				self::save_state( $state );
 			}
 		}
 
@@ -707,7 +742,7 @@ final class Preloader {
 
 		// More to do — persist + reschedule. Slight delay to avoid
 		// hammering the origin with parallel batches.
-		set_transient( self::STATE_KEY, $state, self::STATE_TTL );
+		self::save_state( $state );
 		wp_schedule_single_event( time() + 10, self::CRON_HOOK );
 	}
 
@@ -884,7 +919,7 @@ final class Preloader {
 		$state['running']     = false;
 		$state['finished_at'] = time();
 		$state['queue']       = array();
-		set_transient( self::STATE_KEY, $state, self::STATE_TTL );
+		self::save_state( $state );
 
 		// Counts, not the capped error sample: a crawl with 25 failures used
 		// to report 20, and every attempt as warmed. (#837)

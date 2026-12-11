@@ -55,9 +55,10 @@ final class HealthModule extends Module {
 		// happens here instead of inside a request the user waits on.
 		add_action( \XSpeed\Cookie_Inspector::CRON_HOOK, array( $this, 'refresh_cookie_probe' ) );
 
-		// Same pattern for the edge-mode probe: the page it requests is
-		// answered here, and the two round-trips run from cron.
-		\XSpeed\Edge_Mode_Probe::boot();
+		// Same pattern for the edge-mode probe: the two round-trips run from
+		// cron. The page it requests is answered on `init`, which
+		// Plugin::init() hooks, so a page view need not boot this module
+		// (#1180).
 		add_action( \XSpeed\Edge_Mode_Probe::CRON_HOOK, array( $this, 'refresh_edge_mode_probe' ) );
 	}
 

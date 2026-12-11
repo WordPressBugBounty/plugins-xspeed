@@ -135,6 +135,22 @@ final class Redis_Topology {
 	}
 
 	/**
+	 * The serializer a constant asks for: `igbinary` or `php`.
+	 * WP_REDIS_IGBINARY is Redis Object Cache's flag, true for igbinary.
+	 *
+	 * @param string $constant Constant name.
+	 * @param mixed  $value    Its value.
+	 * @return string
+	 */
+	public static function read_serializer( string $constant, $value ): string {
+		if ( 'WP_REDIS_IGBINARY' === $constant ) {
+			$on = is_string( $value ) ? ! in_array( strtolower( trim( $value ) ), array( '', '0', 'false', 'no', 'off' ), true ) : (bool) $value;
+			return $on ? 'igbinary' : 'php';
+		}
+		return is_string( $value ) && 'igbinary' === strtolower( trim( $value ) ) ? 'igbinary' : 'php';
+	}
+
+	/**
 	 * Whether to verify the server's certificate. WP_REDIS_SSL_CONTEXT is a
 	 * stream context array; its verify_peer answers.
 	 *

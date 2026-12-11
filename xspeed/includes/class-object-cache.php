@@ -99,6 +99,15 @@ final class Object_Cache {
 			// our drop-in — read the constant instead. (FBS-82111)
 			if ( defined( 'XSPEED_OC_BACKEND' ) && '' !== (string) constant( 'XSPEED_OC_BACKEND' ) ) {
 				$backend = strtolower( (string) constant( 'XSPEED_OC_BACKEND' ) );
+			} elseif ( self::is_our_dropin_present() ) {
+				// No define when wp-config.php could not be written: the
+				// drop-in then runs from the sidecar, and its label no longer
+				// names a backend. Ask it the way it asks itself. (#1071)
+				$backend = function_exists( 'xspeed_oc_config' ) ? strtolower( (string) xspeed_oc_config( 'backend', '' ) ) : '';
+				if ( '' === $backend ) {
+					$sidecar = self::read_sidecar();
+					$backend = isset( $sidecar['backend'] ) ? strtolower( (string) $sidecar['backend'] ) : 'unknown';
+				}
 			} else {
 				// Foreign drop-in (W3TC / Redis Object Cache / …): best-effort
 				// guess from the label, which usually names the backend.
@@ -193,7 +202,11 @@ final class Object_Cache {
 	 * Read with SQL because the drop-in writes the row past the object
 	 * cache, which may hold an older copy.
 	 *
-	 * @return array{reason:string,at:int}|null
+	 * Hidden once it names another server than the one the settings point
+	 * at, and removed by clear_write_refusal() after a connection test
+	 * passes or a connection is saved. (#1071)
+	 *
+	 * @return array{reason:string,at:int,server:string}|null
 	 */
 	public static function last_write_refusal(): ?array {
 		global $wpdb;
@@ -207,10 +220,52 @@ final class Object_Cache {
 		if ( ! is_array( $row ) || empty( $row['reason'] ) || (int) ( $row['at'] ?? 0 ) < time() - DAY_IN_SECONDS ) {
 			return null;
 		}
+		$server = (string) ( $row['server'] ?? '' );
+		$now    = self::configured_server();
+		if ( '' !== $server && '' !== $now && $server !== $now ) {
+			return null;
+		}
 		return array(
 			'reason' => (string) $row['reason'],
 			'at'     => (int) $row['at'],
+			'server' => $server,
 		);
+	}
+
+	/**
+	 * host:port of the one Redis server the settings name, or '' for a
+	 * socket, Memcached, or a topology whose primary is found at run time.
+	 */
+	private static function configured_server(): string {
+		return self::server_of( class_exists( Settings_Manager::class ) ? (array) Settings_Manager::get( 'object-cache' ) : array() );
+	}
+
+	/** host:port of the one Redis server $opts name, or '' (see configured_server()). */
+	private static function server_of( array $opts ): string {
+		if ( 'redis' !== (string) ( $opts['backend'] ?? 'redis' ) || 'standalone' !== self::topology( $opts ) ) {
+			return '';
+		}
+		$host = self::without_userinfo( self::str( $opts, 'redis_host', '127.0.0.1' ) );
+		if ( '' !== Redis_Client::socket_path( $host ) ) {
+			return '';
+		}
+		return $host . ':' . self::int( $opts, 'redis_port', 6379 );
+	}
+
+	/**
+	 * Forget the last refused write: a connection test that stored and read
+	 * back its probe, or a saved connection, says Redis takes writes now.
+	 * Deleted with SQL, like it is read, past an object cache that may be
+	 * the one that refused. (#1071)
+	 */
+	public static function clear_write_refusal(): void {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'prepare' ) ) {
+			return;
+		}
+		$table = ( isset( $wpdb->base_prefix ) && '' !== (string) $wpdb->base_prefix ? $wpdb->base_prefix : ( $wpdb->prefix ?? 'wp_' ) ) . 'options';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- table name is derived from $wpdb; the options API would go through the cache that refused.
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE option_name = %s", self::REFUSAL_OPTION ) );
 	}
 
 	/**
@@ -409,6 +464,13 @@ final class Object_Cache {
 				}
 				if ( $sentinel ) {
 					$found = Redis_Topology::sentinel_reply( $client->raw( array( 'SENTINEL', 'get-master-addr-by-name', $service ) ) );
+					// A sentinel with requirepass: send the Redis login, or
+					// the password alone, as the drop-in does. (#1130)
+					$user = self::str( $opts, 'redis_user', '' );
+					$pass = self::str( $opts, 'redis_password', '' );
+					if ( null === $found && '' !== $pass && ( false !== $client->auth( $pass, $user ) || ( '' !== $user && false !== $client->auth( $pass, '' ) ) ) ) {
+						$found = Redis_Topology::sentinel_reply( $client->raw( array( 'SENTINEL', 'get-master-addr-by-name', $service ) ) );
+					}
 				} else {
 					$user = self::str( $opts, 'redis_user', '' );
 					$pass = self::str( $opts, 'redis_password', '' );
@@ -454,6 +516,34 @@ final class Object_Cache {
 	}
 
 	/**
+	 * key_salt() for legacy_salt(): where the long keys of before #1181 and
+	 * their counter sit.
+	 */
+	public static function legacy_key_salt( array $opts ): string {
+		$salt = self::legacy_salt( $opts );
+		return '' !== $salt && 'cluster' === self::topology( $opts ) ? Redis_Topology::cluster_salt( $salt ) : $salt;
+	}
+
+	/**
+	 * The salts this site's Redis keys were written under before the
+	 * derived salt was shortened (#1181), apart from key_salt(): the legacy
+	 * salt, and the old derived salt while the short derived one is in use
+	 * (the line written may have moved to the short one since). Empty when
+	 * the salt was never derived.
+	 *
+	 * @param array $opts Settings array.
+	 * @return string[]
+	 */
+	public static function old_key_salts( array $opts ): array {
+		$salt = self::key_salt( $opts );
+		$old  = array( self::legacy_key_salt( $opts ) );
+		if ( self::shortens( $opts ) && self::derive_salt() === $salt ) {
+			$old[] = self::legacy_derived_salt();
+		}
+		return array_values( array_diff( array_unique( array_filter( $old, 'strlen' ) ), array( $salt ) ) );
+	}
+
+	/**
 	 * A Redis_Client on the configured server and database, for callers
 	 * outside this class (the switch summary and clean-up). Close it after.
 	 *
@@ -474,18 +564,105 @@ final class Object_Cache {
 	}
 
 	/**
+	 * What follows a neighbouring salt in its keys, after its `:`: a value
+	 * key (`{G}{blog}.{group}:`, `g{n}:{blog}:{group}:`), a counter (`gen`,
+	 * `generation`) or a stats key (`stats:{bucket}`). A salt may itself
+	 * contain `:` and `.`, so a neighbour such as `{salt}:B.shop`,
+	 * `{salt}:A1.y` or `{salt}:g5:3:x` writes keys that start with a head
+	 * of `{salt}` (`{salt}:B.shop:A.posts:1`, `{salt}:B.shop:gen`); ending
+	 * the head in a `.` does not prevent that. So after every head a key is
+	 * this salt's only when no later `:` starts one of these (#1182).
+	 *
+	 * This class only clears keys no request reads any more: Disable,
+	 * enable over old keys, a server move, the fallback of a refused
+	 * counter move (purge_namespace(), which deletes the counters) and the
+	 * reclaim of retired generations. So a key of this salt kept for
+	 * holding such a run (`x:A.b:c`, `:gen` or `:stats:h1` at the end) costs
+	 * memory until its TTL or a database flush, never a wrong value:
+	 * purge_namespace() raises the generation floor past every short key it
+	 * keeps, so the next counter starts above it. The drop-in's flushes of
+	 * keys still in use (flush_group(), flush_blog(), the current
+	 * generation in redis_flush_by_delete()) take no lookahead: they delete
+	 * every key of this salt, and a neighbour whose salt starts with the
+	 * head gets a miss. The flat 1.4.4 keys (`{n}:`) and the QA build's
+	 * before #813 are not looked for: no current drop-in writes them, and
+	 * `:{digits}:` is common in keys. The drop-in has the same constants.
+	 */
+	private const NEIGHBOUR_TAIL = '(?:[A-Z]+(?:[1-9][0-9]*)?\.[^:]*:|g[0-9]+:[0-9]+:[^:]*:|stats:[^:]*\z|gen\z|generation\z)';
+
+	/** NEIGHBOUR_TAIL as a lookahead after a head that ends in `:`, whose colon a neighbour's key may share. */
+	private const NEIGHBOUR = '(?!(?s:.*:)?' . self::NEIGHBOUR_TAIL . ')';
+
+	/** NEIGHBOUR_TAIL as a lookahead after a head that ends in `.`. */
+	private const NEIGHBOUR_DOT = '(?!(?s:.*):' . self::NEIGHBOUR_TAIL . ')';
+
+	/**
+	 * The current value keys, `{salt}:{G}{blog}.`, with `{G}` captured. The
+	 * `.` ends the head, so no group name, capitals included, can be read
+	 * as part of it; NEIGHBOUR_DOT keeps out a salt that starts with it.
+	 */
+	private static function short_key_regex( string $salt ): string {
+		return '/\A' . preg_quote( $salt, '/' ) . ':([A-Z]+)(?:[1-9][0-9]*)?\.' . self::NEIGHBOUR_DOT . '/';
+	}
+
+	/**
+	 * The stats keys, `{salt}:stats:{bucket}`. A bucket never holds a `:`,
+	 * so a neighbouring salt such as `{salt}:stats:x` keeps its keys.
+	 */
+	private static function stats_regex( string $salt ): string {
+		return '/\A' . preg_quote( $salt . self::STATS_INFIX, '/' ) . '[^:]*\z/';
+	}
+
+	/** The value keys before #1181, `{salt}:g{n}:{blog}:`, with `{n}` captured. */
+	private static function long_key_regex( string $salt ): string {
+		return '/\A' . preg_quote( $salt, '/' ) . ':g([0-9]+):[0-9]+:' . self::NEIGHBOUR . '/';
+	}
+
+	/**
+	 * The generation a short key's letters stand for: the inverse of the
+	 * drop-in's `XSpeed_Object_Cache::gen_token()` (A = 1, Z = 26, AA = 27).
+	 */
+	public static function token_generation( string $token ): int {
+		$gen = 0;
+		$len = strlen( $token );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$gen = $gen * 26 + ( ord( $token[ $i ] ) - 64 );
+		}
+		return $gen;
+	}
+
+	/**
 	 * Regex for every Redis key this site's drop-in has ever written: the
-	 * `{salt}:g{n}:{blog}:` generation keys, the flat `{salt}:{blog}:` keys
-	 * of 1.4.4 and earlier, the `{salt}|g{n}:` keys and `{salt}.xspeed-oc-gen`
-	 * counter of the build QA tested before #813, and the
-	 * `{salt}:generation` counter. The lookaheads keep a neighbouring salt
-	 * such as `{salt}:3` or `{salt}:g5:3` out of the match.
+	 * `{salt}:{G}{blog}.` value keys and `{salt}:gen` counter of now, the
+	 * `{salt}:g{n}:{blog}:` keys and `{salt}:generation` counter before
+	 * #1181, the flat `{salt}:{blog}:` keys of 1.4.4 and earlier, and the
+	 * `{salt}|g{n}:` keys and `{salt}.xspeed-oc-gen` counter of the build QA
+	 * tested before #813. The lookaheads keep a neighbouring salt such as
+	 * `{salt}:3`, `{salt}:g5:3` or `{salt}:B.shop` out of the match
+	 * (NEIGHBOUR, NEIGHBOUR_DOT).
 	 */
 	private static function namespace_filter( string $salt, bool $legacy_only = false ): string {
 		if ( $legacy_only ) {
-			return '/\A' . preg_quote( $salt, '/' ) . '(?::[0-9]+:(?!g[0-9]+:[0-9]+:|generation\z)|\|g[0-9]+:[0-9]+:|\.xspeed-oc-gen\z)/';
+			return '/\A' . preg_quote( $salt, '/' ) . '(?::[0-9]+:' . self::NEIGHBOUR . '|\|g[0-9]+:[0-9]+:|\.xspeed-oc-gen\z)/';
 		}
-		return '/\A' . preg_quote( $salt, '/' ) . '(?::g[0-9]+:[0-9]+:(?!g[0-9]+:[0-9]+:|generation\z)|:[0-9]+:(?!g[0-9]+:[0-9]+:|generation\z)|\|g[0-9]+:[0-9]+:|\.xspeed-oc-gen\z|' . preg_quote( self::REDIS_COUNTER_SUFFIX, '/' ) . '\z)/';
+		return '/\A' . preg_quote( $salt, '/' ) . '(?::[A-Z]+(?:[1-9][0-9]*)?\.' . self::NEIGHBOUR_DOT . '|:g[0-9]+:[0-9]+:' . self::NEIGHBOUR . '|:[0-9]+:' . self::NEIGHBOUR . '|\|g[0-9]+:[0-9]+:|\.xspeed-oc-gen\z|' . preg_quote( self::REDIS_COUNTER_SUFFIX, '/' ) . '\z|' . preg_quote( self::LEGACY_COUNTER_SUFFIX, '/' ) . '\z)/';
+	}
+
+	/**
+	 * Whether a Redis key is one this site's drop-in wrote under $salt, by
+	 * the test purge_namespace() and the reclaim use: any generation and
+	 * layout, the counters and the stats. False for a key of a
+	 * neighbouring salt that starts with one of this salt's heads
+	 * (`{salt}:B.shop`), and for a key of ours named like one, which the
+	 * clean-up keeps too (NEIGHBOUR_TAIL). For code that reports on this
+	 * site's keys, so it counts what the clean-up deletes and nothing else.
+	 *
+	 * @param string $key  Redis key.
+	 * @param string $salt key_salt(), or one of old_key_salts().
+	 * @return bool
+	 */
+	public static function owns_key( string $key, string $salt ): bool {
+		return '' !== $salt && ( 1 === preg_match( self::namespace_filter( $salt ), $key ) || 1 === preg_match( self::stats_regex( $salt ), $key ) );
 	}
 
 	/**
@@ -511,16 +688,62 @@ final class Object_Cache {
 		if ( null === $client ) {
 			return -1;
 		}
-		if ( $legacy_only ) {
-			$exists = $client->exists( $salt . '.xspeed-oc-gen' );
-			if ( 1 !== $exists ) {
-				$client->close();
-				return 0 === $exists ? 0 : -1;
+		// The salts of before the derived salt was shortened too, with
+		// their stats, which nothing reads any more.
+		$total = 0;
+		$top   = 0;
+		foreach ( array_merge( array( $salt ), self::old_key_salts( $opts ) ) as $i => $ns ) {
+			if ( $legacy_only ) {
+				$exists = $client->exists( $ns . '.xspeed-oc-gen' );
+				if ( 0 === $exists ) {
+					continue;
+				}
+				if ( 1 !== $exists ) {
+					$client->close();
+					return -1;
+				}
 			}
+			$filter = self::namespace_filter( $ns, $legacy_only );
+			if ( 0 < $i && ! $legacy_only ) {
+				$filter = '/(?:' . substr( $filter, 1, -1 ) . '|' . substr( self::stats_regex( $ns ), 1, -1 ) . ')/';
+			}
+			// A short key of this salt that NEIGHBOUR_DOT keeps is a
+			// neighbour's or one of ours with an odd name; either way the
+			// floor is raised past its generation, so a counter seeded after
+			// this purge (which deletes ours) never reads it (#1182).
+			$head   = 0 === $i && ! $legacy_only ? '/\A' . preg_quote( $ns, '/' ) . ':([A-Z]+)(?:[1-9][0-9]*)?\./' : '';
+			$cursor = '0';
+			do {
+				$step = $client->scan_step( $cursor, self::glob_literal( $ns ) . '*', 500 );
+				if ( false === $step ) {
+					$client->close();
+					return -1;
+				}
+				list( $cursor, $keys ) = $step;
+				$dead                  = array();
+				foreach ( $keys as $key ) {
+					$key = (string) $key;
+					if ( 1 === preg_match( $filter, $key ) ) {
+						$dead[] = $key;
+					} elseif ( '' !== $head && 1 === preg_match( $head, $key, $m ) ) {
+						$top = max( $top, self::token_generation( $m[1] ) );
+					}
+				}
+				if ( array() !== $dead ) {
+					$deleted = $client->unlink( $dead );
+					if ( false === $deleted ) {
+						$client->close();
+						return -1;
+					}
+					$total += $deleted;
+				}
+			} while ( '0' !== $cursor );
 		}
-		$deleted = $client->delete_by_pattern( self::glob_literal( $salt ) . '*', 500, self::namespace_filter( $salt, $legacy_only ) );
 		$client->close();
-		return false === $deleted ? -1 : $deleted;
+		if ( $top > 0 ) {
+			self::write_generation_floor( $top );
+		}
+		return $total;
 	}
 
 	/**
@@ -540,8 +763,20 @@ final class Object_Cache {
 		return self::purge_namespace( $opts ) >= 0;
 	}
 
-	/** Suffix of the drop-in's Redis generation counter, `{salt}:generation`. */
-	public const REDIS_COUNTER_SUFFIX = ':generation';
+	/** What follows the salt in the drop-in's stats keys, `{salt}:stats:{bucket}`. */
+	public const STATS_INFIX = ':stats:';
+
+	/** Suffix of the drop-in's Redis generation counter, `{salt}:gen`. */
+	public const REDIS_COUNTER_SUFFIX = ':gen';
+
+	/** Suffix of the counter of the long keys before #1181, `{salt}:generation`. */
+	public const LEGACY_COUNTER_SUFFIX = ':generation';
+
+	/** Option holding the Redis generation floor (the drop-in's REDIS_FLOOR_OPTION). */
+	public const FLOOR_OPTION = 'xspeed_oc_gen';
+
+	/** Option the Redis floor was kept in before #1181; Memcached still uses it. */
+	public const LEGACY_FLOOR_OPTION = 'xspeed_oc_generation';
 
 	/** Option holding the reclaim state shown by `wp xspeed objcache status`. */
 	public const RECLAIM_OPTION = 'xspeed_oc_reclaim';
@@ -555,6 +790,9 @@ final class Object_Cache {
 	/** Cron hook that runs the post-upgrade bumps. */
 	public const DRAIN_HOOK = 'xspeed_oc_generation_drain';
 
+	/** The drop-in's maxttl when none is set: no cap (#935). */
+	public const DEFAULT_MAXTTL = 0;
+
 	/** Reclaim attempts before the state is marked failed. */
 	private const RECLAIM_MAX_ATTEMPTS = 3;
 
@@ -566,10 +804,13 @@ final class Object_Cache {
 	 * before the bump become unreachable, so a request still running the old
 	 * code cannot leave behind a value the new code would serve.
 	 *
-	 * A missing counter needs nothing: the next request seeds a new one
-	 * above every generation used before. A successful bump queues the
-	 * reclaim of the generation it retired. When Redis refuses the
-	 * increment, the site's keys are deleted instead.
+	 * Both counters move: `{salt}:gen`, and `{salt}:generation` of the long
+	 * keys before #1181, under the salt of that time (legacy_salt()), which
+	 * a request still running a drop-in from before #1181 follows. A missing counter needs nothing: the next request
+	 * that uses it seeds a new one above every generation a flush retired. A
+	 * successful bump queues the reclaim of what it retired, the old file's
+	 * keys included. When Redis refuses an increment, the site's keys are
+	 * deleted instead.
 	 *
 	 * @param array|null $opts Settings array; the saved settings when null.
 	 * @return bool False when neither the bump nor the delete worked.
@@ -587,22 +828,35 @@ final class Object_Cache {
 		if ( null === $client ) {
 			return false;
 		}
-		$key    = $salt . self::REDIS_COUNTER_SUFFIX;
-		$exists = $client->exists( $key );
-		if ( 0 === $exists ) {
-			$client->close();
-			return true;
+		$moved   = false;
+		$refused = false;
+		$long = self::legacy_key_salt( $opts );
+		foreach ( array( self::REDIS_COUNTER_SUFFIX, self::LEGACY_COUNTER_SUFFIX ) as $suffix ) {
+			$key    = ( self::LEGACY_COUNTER_SUFFIX === $suffix ? $long : $salt ) . $suffix;
+			$exists = $client->exists( $key );
+			if ( 0 === $exists ) {
+				continue;
+			}
+			$new = 1 === $exists ? $client->incrBy( $key, 1 ) : false;
+			if ( ! is_int( $new ) || $new <= 1 ) {
+				$refused = true;
+				break;
+			}
+			if ( self::REDIS_COUNTER_SUFFIX === $suffix ) {
+				self::write_generation_floor( $new );
+			}
+			$moved = true;
 		}
-		$new = 1 === $exists ? $client->incrBy( $key, 1 ) : false;
 		$client->close();
-		if ( is_int( $new ) && $new > 1 ) {
-			self::write_generation_floor( $new );
+		if ( $refused ) {
+			return self::purge_namespace( $opts ) >= 0;
+		}
+		if ( $moved ) {
 			// The generation just retired holds whatever was cached since the
 			// last bump, and nothing else will delete it.
 			self::schedule_reclaim( 30 );
-			return true;
 		}
-		return self::purge_namespace( $opts ) >= 0;
+		return true;
 	}
 
 	/**
@@ -623,7 +877,7 @@ final class Object_Cache {
 				"INSERT INTO {$table} (option_name, option_value, autoload)
 				 VALUES (%s, %s, 'yes')
 				 ON DUPLICATE KEY UPDATE autoload = 'yes', option_value = IF( CAST( option_value AS UNSIGNED ) < CAST( VALUES(option_value) AS UNSIGNED ), VALUES(option_value), option_value )", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is derived from $wpdb.
-				'xspeed_oc_generation',
+				self::FLOOR_OPTION,
 				(string) $generation
 			)
 		);
@@ -705,19 +959,21 @@ final class Object_Cache {
 	/**
 	 * The reclaim state, with defaults filled in.
 	 *
-	 * @return array{status:string,cursor:string,pass_gen:int,deleted:int,attempts:int,error:string,updated:int}
+	 * @return array{status:string,cursor:string,ns:int,pass_gen:int,pass_legacy:int,deleted:int,attempts:int,error:string,updated:int}
 	 */
 	public static function reclaim_state(): array {
 		$state = get_option( self::RECLAIM_OPTION, array() );
 		return array_merge(
 			array(
-				'status'   => '',
-				'cursor'   => '0',
-				'pass_gen' => 0,
-				'deleted'  => 0,
-				'attempts' => 0,
-				'error'    => '',
-				'updated'  => 0,
+				'status'      => '',
+				'cursor'      => '0',
+				'ns'          => 0,
+				'pass_gen'    => 0,
+				'pass_legacy' => 0,
+				'deleted'     => 0,
+				'attempts'    => 0,
+				'error'       => '',
+				'updated'     => 0,
 			),
 			is_array( $state ) ? $state : array()
 		);
@@ -732,10 +988,22 @@ final class Object_Cache {
 	 * earlier version wrote. Values in the current generation and the
 	 * counter are never touched.
 	 *
+	 * The long keys before #1181 (`{salt}:g{n}:{blog}:`) follow their own
+	 * counter, `{salt}:generation`. While it exists every drop-in uses them,
+	 * the new one included, so a drop-in from before the update still
+	 * running against this Redis sees each flush: long keys below it go,
+	 * and every short key, since the short counter is gone meanwhile. Once
+	 * the drop-in this request loaded is the new one and the bumps after
+	 * its update have run (`DRAIN_OPTION` empty), every long key goes, the
+	 * old counter with them, and the old floor row on the pass that ends.
+	 * The drop-ins then seed the short counter above its floor. An old
+	 * drop-in that runs again after that seeds the old counter again, and
+	 * every drop-in follows it once more.
+	 *
 	 * A slice stops after $budget seconds and schedules the next one. A
 	 * failed slice retries a minute later, up to three times, then the
 	 * state reads `failed` until the next flush schedules a fresh run. When
-	 * the counter moved during a pass, a new pass starts so keys the newer
+	 * a counter moved during a pass, a new pass starts so keys the newer
 	 * flush retired are deleted too.
 	 *
 	 * @param array|null $opts   Settings array; the saved settings when null.
@@ -756,8 +1024,14 @@ final class Object_Cache {
 		if ( null === $client ) {
 			return self::reclaim_failed( $state, 'could not connect to Redis' );
 		}
-		$counter = $client->get( $salt . self::REDIS_COUNTER_SUFFIX );
-		if ( ! is_string( $counter ) || ! ctype_digit( $counter ) ) {
+		$lsalt    = self::legacy_key_salt( $opts );
+		$spaces   = array_merge( array( $salt ), self::old_key_salts( $opts ) );
+		$counter  = $client->get( $salt . self::REDIS_COUNTER_SUFFIX );
+		$legacy   = $client->get( $lsalt . self::LEGACY_COUNTER_SUFFIX );
+		$retire   = self::long_keys_retired();
+		$current  = is_string( $counter ) && ctype_digit( $counter ) ? (int) $counter : null;
+		$long_gen = is_string( $legacy ) && ctype_digit( $legacy ) ? (int) $legacy : null;
+		if ( null === $current && null === $long_gen && ! $retire ) {
 			$client->close();
 			// Without a counter there is no current generation to keep, and
 			// the next request will seed one above every old generation.
@@ -769,21 +1043,21 @@ final class Object_Cache {
 				) + $state
 			);
 		}
-		$current = (int) $counter;
-		if ( 'running' !== $state['status'] ) {
-			$state['cursor']   = '0';
-			$state['pass_gen'] = $current;
-			$state['deleted']  = 0;
+		if ( 'running' !== $state['status'] || (int) $state['ns'] >= count( $spaces ) ) {
+			$state['cursor']      = '0';
+			$state['ns']          = 0;
+			$state['pass_gen']    = (int) $current;
+			$state['pass_legacy'] = (int) $long_gen;
+			$state['deleted']     = 0;
 		}
 
-		$quoted  = preg_quote( $salt, '/' );
-		$gen_re  = '/\A' . $quoted . ':g([0-9]+):[0-9]+:(?!g[0-9]+:[0-9]+:|generation\z)/';
-		$old_re  = '/\A' . $quoted . '(?::[0-9]+:(?!g[0-9]+:[0-9]+:|generation\z)|\|g[0-9]+:[0-9]+:|\.xspeed-oc-gen\z)/';
-		$pattern = self::glob_literal( $salt ) . '*';
 		$started = microtime( true );
 		$cursor  = (string) $state['cursor'];
-		do {
-			$step = $client->scan_step( $cursor, $pattern, 1000 );
+		$ns      = (int) $state['ns'];
+		$done    = false;
+		while ( ! $done ) {
+			$space = $spaces[ $ns ];
+			$step  = $client->scan_step( $cursor, self::glob_literal( $space ) . '*', 1000 );
 			if ( false === $step ) {
 				$client->close();
 				return self::reclaim_failed( $state, 'SCAN refused: ' . $client->last_error() );
@@ -791,7 +1065,7 @@ final class Object_Cache {
 			list( $cursor, $keys ) = $step;
 			$dead = array();
 			foreach ( $keys as $key ) {
-				if ( preg_match( $gen_re, $key, $m ) ? (int) $m[1] < $current : 1 === preg_match( $old_re, $key ) ) {
+				if ( self::reclaim_dead( (string) $key, $space, $salt, $lsalt, $current, $long_gen, $retire ) ) {
 					$dead[] = $key;
 				}
 			}
@@ -803,32 +1077,119 @@ final class Object_Cache {
 				}
 				$state['deleted'] += $n;
 			}
+			if ( '0' === $cursor ) {
+				// This salt is done: on to the next one, if any.
+				$done = $ns + 1 >= count( $spaces );
+				$ns  += $done ? 0 : 1;
+			}
 			$state['cursor'] = $cursor;
-		} while ( '0' !== $cursor && ( microtime( true ) - $started ) < $budget );
+			$state['ns']     = $ns;
+			if ( ( microtime( true ) - $started ) >= $budget ) {
+				break;
+			}
+		}
 
 		$state['attempts'] = 0;
 		$state['error']    = '';
-		if ( '0' !== $cursor ) {
+		if ( ! $done ) {
 			$client->close();
 			$state['status'] = 'running';
 			self::schedule_reclaim( 5 );
 			return self::save_reclaim( $state );
 		}
 
-		$now = $client->get( $salt . self::REDIS_COUNTER_SUFFIX );
+		$now     = $client->get( $salt . self::REDIS_COUNTER_SUFFIX );
+		$now_old = $client->get( $lsalt . self::LEGACY_COUNTER_SUFFIX );
 		$client->close();
-		if ( is_string( $now ) && ctype_digit( $now ) && (int) $now !== (int) $state['pass_gen'] ) {
+		$moved = ( is_string( $now ) && ctype_digit( $now ) && (int) $now !== (int) $state['pass_gen'] )
+			|| ( ! $retire && is_string( $now_old ) && ctype_digit( $now_old ) && (int) $now_old !== (int) ( $state['pass_legacy'] ?? 0 ) );
+		if ( $moved ) {
 			// Flushed again after this pass started: the keys scanned before
 			// that flush were still current then, so start over for the
 			// keys it retired.
-			$state['status']   = 'running';
-			$state['cursor']   = '0';
-			$state['pass_gen'] = (int) $now;
+			$state['status']      = 'running';
+			$state['cursor']      = '0';
+			$state['ns']          = 0;
+			$state['pass_gen']    = is_string( $now ) && ctype_digit( $now ) ? (int) $now : 0;
+			$state['pass_legacy'] = is_string( $now_old ) && ctype_digit( $now_old ) ? (int) $now_old : 0;
 			self::schedule_reclaim( 5 );
 			return self::save_reclaim( $state );
 		}
+		if ( $retire ) {
+			// Memcached numbers its generations in this row too, so it goes
+			// only on Redis, as the rest of the long layout did.
+			delete_option( self::LEGACY_FLOOR_OPTION );
+		}
 		$state['status'] = 'done';
 		return self::save_reclaim( $state );
+	}
+
+	/**
+	 * Whether the reclaim deletes $key, found under the salt $space.
+	 *
+	 * Under the current salt: a short key below the current generation,
+	 * every short key while the old counter exists (no drop-in reads them
+	 * then), a long key below the old counter or once the long keys are
+	 * retired, a key in an older layout, and the old counter once retired.
+	 *
+	 * Under the salt of before #1181, where the derived salt was 14
+	 * characters (#1181): its long keys by the same rule, since a drop-in
+	 * from before the update may still use them, and its counter and stats
+	 * once the long keys are retired. Its short keys and `{salt}:gen`, which
+	 * only a build before the short salt wrote, go at once. Under the old
+	 * derived salt when it is neither (the line written moved to the short
+	 * salt since), everything this site's drop-in ever wrote goes.
+	 *
+	 * A key of a neighbouring salt never matches: every pattern starts with
+	 * the whole salt and the separator after it, and every head is followed
+	 * by a lookahead (NEIGHBOUR, NEIGHBOUR_DOT), the short one included,
+	 * since a salt such as `{salt}:B.shop` starts with a short head.
+	 *
+	 * @param string   $key      Redis key.
+	 * @param string   $space    Salt it was found under.
+	 * @param string   $salt     key_salt().
+	 * @param string   $lsalt    legacy_key_salt().
+	 * @param int|null $current  `{salt}:gen`, null when missing.
+	 * @param int|null $long_gen `{lsalt}:generation`, null when missing.
+	 * @param bool     $retire   long_keys_retired().
+	 */
+	private static function reclaim_dead( string $key, string $space, string $salt, string $lsalt, ?int $current, ?int $long_gen, bool $retire ): bool {
+		$old_re = '/\A' . preg_quote( $space, '/' ) . '(?::[0-9]+:' . self::NEIGHBOUR . '|\|g[0-9]+:[0-9]+:|\.xspeed-oc-gen\z)/';
+		if ( $space === $salt ) {
+			if ( 1 === preg_match( self::short_key_regex( $salt ), $key, $m ) ) {
+				// While the old counter exists every drop-in follows it
+				// and the short counter is gone, so no short key is live.
+				return null === $current ? null !== $long_gen : self::token_generation( $m[1] ) < $current;
+			}
+			if ( 1 === preg_match( self::long_key_regex( $salt ), $key, $m ) ) {
+				return $salt !== $lsalt || $retire || ( null !== $long_gen && (int) $m[1] < $long_gen );
+			}
+			return 1 === preg_match( $old_re, $key ) || ( $retire && $salt === $lsalt && $salt . self::LEGACY_COUNTER_SUFFIX === $key );
+		}
+		if ( $space === $lsalt ) {
+			if ( 1 === preg_match( self::long_key_regex( $space ), $key, $m ) ) {
+				return $retire || ( null !== $long_gen && (int) $m[1] < $long_gen );
+			}
+			if ( 1 === preg_match( self::short_key_regex( $space ), $key ) || $space . self::REDIS_COUNTER_SUFFIX === $key || 1 === preg_match( $old_re, $key ) ) {
+				return true;
+			}
+			return $retire && ( $space . self::LEGACY_COUNTER_SUFFIX === $key || 1 === preg_match( self::stats_regex( $space ), $key ) );
+		}
+		return 1 === preg_match( self::namespace_filter( $space ), $key ) || 1 === preg_match( self::stats_regex( $space ), $key );
+	}
+
+	/**
+	 * Whether no request can still write the long keys of before #1181: the
+	 * drop-in this request loaded writes the short ones (it has
+	 * LEGACY_COUNTER_SUFFIX), and the bumps queued when it replaced the
+	 * old file have run.
+	 */
+	private static function long_keys_retired(): bool {
+		if ( ! class_exists( 'XSpeed_Object_Cache', false ) || ! defined( 'XSpeed_Object_Cache::LEGACY_COUNTER_SUFFIX' ) ) {
+			return false;
+		}
+		$due = get_option( self::DRAIN_OPTION, array() );
+		return ! is_array( $due ) || empty( $due );
 	}
 
 	/** The reclaim event. An event queued before Object Cache was turned off does nothing. */
@@ -858,9 +1219,23 @@ final class Object_Cache {
 		return $state;
 	}
 
+	/**
+	 * Make sure the reclaim event runs within $delay seconds. An event due
+	 * later is moved forward rather than waited for: core refuses a second
+	 * one within ten minutes of it, so a flush soon after the upgrade's
+	 * five-minute event waited for that one (#935).
+	 */
 	private static function schedule_reclaim( int $delay ): void {
-		if ( function_exists( 'wp_next_scheduled' ) && ! wp_next_scheduled( self::RECLAIM_HOOK ) ) {
-			wp_schedule_single_event( time() + $delay, self::RECLAIM_HOOK );
+		if ( ! function_exists( 'wp_next_scheduled' ) ) {
+			return;
+		}
+		$due  = time() + $delay;
+		$next = wp_next_scheduled( self::RECLAIM_HOOK );
+		if ( false !== $next && $next > $due && true === wp_unschedule_event( $next, self::RECLAIM_HOOK ) ) {
+			$next = false;
+		}
+		if ( false === $next ) {
+			wp_schedule_single_event( $due, self::RECLAIM_HOOK );
 		}
 	}
 
@@ -986,14 +1361,56 @@ final class Object_Cache {
 	public static function dropin_hash( bool $installed = false ): string {
 		if ( ! $installed ) {
 			$source = self::dropin_source();
-			return '' === $source ? '' : hash( 'sha256', $source );
+			return '' === $source ? '' : self::content_sha256( $source );
 		}
 		$path = WP_CONTENT_DIR . '/object-cache.php';
 		if ( ! is_readable( $path ) ) {
 			return '';
 		}
-		$hash = hash_file( 'sha256', $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_hash_file -- Read-only identity check before WP_Filesystem is initialized.
-		return is_string( $hash ) ? $hash : '';
+		$contents = file_get_contents( $path ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read-only identity check before WP_Filesystem is initialized.
+		return is_string( $contents ) ? self::content_sha256( $contents ) : '';
+	}
+
+	/** Object cache group that keeps content_sha256() answers between requests. */
+	public const SHA256_GROUP = 'xspeed-sha256';
+
+	/**
+	 * hash( 'sha256', $bytes ), remembered under a fast hash of the same bytes.
+	 *
+	 * Every admin request hashed the drop-in template and the installed
+	 * drop-in, about 260 KB each, and the page-cache check hashed the
+	 * installed one again: about 5 ms of CPU per wp-admin and admin-ajax
+	 * request (#1159). The answer is keyed by the bytes themselves (xxh128
+	 * where PHP has it, md5 before PHP 8.1, plus the length), never by a
+	 * file's name or time, so a changed file is always hashed again.
+	 *
+	 * @param string $bytes Content to hash.
+	 * @return string Lowercase hex sha256, the same string hash() returns.
+	 */
+	public static function content_sha256( string $bytes ): string {
+		static $fast = null;
+		static $memo = array();
+		if ( null === $fast ) {
+			$fast = in_array( 'xxh128', hash_algos(), true ) ? 'xxh128' : 'md5';
+		}
+		$key = $fast . ':' . hash( $fast, $bytes ) . ':' . strlen( $bytes );
+		if ( isset( $memo[ $key ] ) ) {
+			return $memo[ $key ];
+		}
+		$known = function_exists( 'wp_cache_get' ) ? wp_cache_get( $key, self::SHA256_GROUP ) : false;
+		if ( is_string( $known ) && 1 === preg_match( '/^[0-9a-f]{64}$/', $known ) ) {
+			$memo[ $key ] = $known;
+			return $known;
+		}
+		$sha = hash( 'sha256', $bytes );
+		if ( count( $memo ) > 32 ) {
+			$memo = array();
+		}
+		$memo[ $key ] = $sha;
+		if ( function_exists( 'wp_cache_set' ) ) {
+			wp_cache_set( $key, $sha, self::SHA256_GROUP, DAY_IN_SECONDS );
+		}
+		return $sha;
 	}
 
 	/**
@@ -1061,6 +1478,17 @@ final class Object_Cache {
 	 * @return array{ok:bool,backend:string,message:string,latency_ms:?float}
 	 */
 	public static function test_connection( array $opts ): array {
+		$result = self::run_test_connection( $opts );
+		// A probe stored and read back on the server the site uses means the
+		// refused write the Object Cache screen shows is in the past. (#1071)
+		if ( ! empty( $result['ok'] ) && 'redis' === (string) ( $opts['backend'] ?? 'redis' ) && self::server_of( $opts ) === self::configured_server() ) {
+			self::clear_write_refusal();
+		}
+		return $result;
+	}
+
+	/** test_connection() without the bookkeeping. */
+	private static function run_test_connection( array $opts ): array {
 		$backend = (string) ( $opts['backend'] ?? 'redis' );
 		$start   = microtime( true );
 		// Named in an error thrown past the client's own messages, so a failed
@@ -1177,7 +1605,7 @@ final class Object_Cache {
 				if ( ! $set || '1' !== (string) $got ) {
 					return self::test_result( false, $backend, self::write_denied_message( $opts, $where ), $start );
 				}
-				return self::test_result( true, $backend, self::with_prefix_advisory( "Connected to Redis at {$where} ({$label}).", $opts ), $start );
+				return self::test_result( true, $backend, self::with_prefix_advisory( "Connected to Redis at {$where} ({$label})." . self::client_note( $opts, $client ), $opts ), $start );
 			}
 
 			// Pure-PHP fallback — our own client, zero dependencies.
@@ -1211,7 +1639,7 @@ final class Object_Cache {
 			if ( ! $set || '1' !== (string) $got ) {
 				return self::test_result( false, $backend, self::write_denied_message( $opts, $where ), $start );
 			}
-			return self::test_result( true, $backend, self::with_prefix_advisory( "Connected to Redis at {$where} (built-in client).", $opts ), $start );
+			return self::test_result( true, $backend, self::with_prefix_advisory( "Connected to Redis at {$where} (built-in client)." . self::client_note( $opts, 'builtin' ), $opts ), $start );
 		} catch ( \Throwable $e ) {
 			// phpredis throws on an OOM, READONLY or NOPERM reply: Redis is
 			// connected and refused the test write, which is not a connection fault.
@@ -1302,13 +1730,104 @@ final class Object_Cache {
 		$set   = $rc->set( $probe, '1' );
 		$got   = $rc->get( $probe );
 		$rc->del( $probe );
+		// With no password set, the probe is the first command, so a server
+		// that wants a client certificate closes the connection here, and
+		// "check the key prefix" sent admins the wrong way. (#1071)
+		$closed = ( ! $set || '1' !== (string) $got ) ? self::tls_closed_result( $rc, $where ) : null;
 		$rc->close();
+		if ( null !== $closed ) {
+			return $closed;
+		}
 		if ( ! $set || '1' !== (string) $got ) {
 			return self::test_result( false, 'redis', self::write_denied_message( $opts, $where ), $start );
 		}
+		// The bundled client found the server and proved the login; the
+		// drop-in talks to it with the client chosen in the settings, so that
+		// client is tested too. (#1071)
+		$client = self::test_client( $opts, class_exists( '\\Redis' ), class_exists( 'Relay\\Relay' ) );
+		if ( 'builtin' !== $client ) {
+			$failed = self::ext_probe( $client, $target, $opts, $where );
+			if ( null !== $failed ) {
+				return self::test_result( false, 'redis', $failed, $start );
+			}
+		}
 		$how = null !== $target['tls'] ? __( 'over TLS', 'xspeed' ) : __( 'without TLS', 'xspeed' );
-		/* translators: 1: host and port, 2: "over TLS" or "without TLS". */
-		return self::test_result( true, 'redis', self::with_prefix_advisory( sprintf( __( 'Connected to Redis at %1$s %2$s.', 'xspeed' ), $where, $how ), $opts ), $start );
+		/* translators: 1: host and port, 2: "over TLS" or "without TLS", 3: Redis client name. */
+		$message = sprintf( __( 'Connected to Redis at %1$s %2$s (%3$s).', 'xspeed' ), $where, $how, self::client_label( $client ) );
+		return self::test_result( true, 'redis', self::with_prefix_advisory( $message . self::client_note( $opts, $client ), $opts ), $start );
+	}
+
+	/** The name a Redis client goes by in messages. */
+	private static function client_label( string $client ): string {
+		if ( 'relay' === $client ) {
+			return 'Relay';
+		}
+		return 'phpredis' === $client ? 'phpredis' : __( 'built-in client', 'xspeed' );
+	}
+
+	/**
+	 * ' Relay is chosen but not loaded ...' when the client chosen in the
+	 * settings is not the one the site will run, else ''.
+	 */
+	private static function client_note( array $opts, string $client ): string {
+		$want = Redis_Topology::read_client( 'redis_client', $opts['redis_client'] ?? 'auto' );
+		if ( 'relay' === $want && 'relay' !== $client ) {
+			/* translators: %s: the Redis client the site runs instead. */
+			return ' ' . sprintf( __( 'Relay is chosen but its PHP extension is not loaded, so the site uses %s.', 'xspeed' ), self::client_label( $client ) );
+		}
+		if ( 'phpredis' === $want && 'phpredis' !== $client ) {
+			return ' ' . __( 'phpredis is chosen but its PHP extension is not loaded, so the site uses the built-in client.', 'xspeed' );
+		}
+		return '';
+	}
+
+	/**
+	 * Connect to a server found by redis_target() with phpredis or Relay, as
+	 * the drop-in's open_redis() does, then log in, select and run the write
+	 * probe.
+	 *
+	 * @param string $client 'phpredis' or 'relay'.
+	 * @param array  $target redis_target() answer.
+	 * @param array  $opts   Settings array.
+	 * @param string $where  Server, for messages.
+	 * @return string|null Why it failed, or null when it passed.
+	 */
+	private static function ext_probe( string $client, array $target, array $opts, string $where ): ?string {
+		$label   = self::client_label( $client );
+		$timeout = (float) self::int( $opts, 'connection_timeout', 1 );
+		$read    = (float) self::int( $opts, 'read_timeout', 1 );
+		try {
+			$redis = 'relay' === $client ? new \Relay\Relay() : new \Redis();
+			$ok    = null !== $target['tls']
+				? @$redis->connect( 'tls://' . $target['host'], (int) $target['port'], $timeout, null, 0, $read, array( 'stream' => $target['tls'] ) ) // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a refused connect is the answer we report.
+				: @$redis->connect( $target['host'], (int) $target['port'], $timeout, null, 0, $read ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- same.
+			if ( ! $ok ) {
+				/* translators: 1: Redis client name, 2: host and port. */
+				return sprintf( __( '%1$s could not connect to Redis at %2$s, although the built-in client could. The site uses %1$s, so the cache would not work.', 'xspeed' ), $label, $where );
+			}
+			$auth = self::phpredis_auth( $redis, self::str( $opts, 'redis_user', '' ), self::str( $opts, 'redis_password', '' ) );
+			if ( false === $auth ) {
+				/* translators: %s: Redis client name. */
+				return sprintf( __( 'Redis authentication failed with %s. Check the Redis username and password.', 'xspeed' ), $label );
+			}
+			$db = 'cluster' === $target['mode'] ? 0 : self::int( $opts, 'redis_database', 0 );
+			if ( $db > 0 && ! @$redis->select( $db ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- reported below.
+				/* translators: 1: database number, 2: Redis client name. */
+				return sprintf( __( 'Could not select Redis database %1$d with %2$s.', 'xspeed' ), $db, $label );
+			}
+			$probe = self::probe_key( $opts );
+			$set   = @$redis->set( $probe, '1', 5 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a denied write is the answer we report.
+			$got   = @$redis->get( $probe ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- same.
+			@$redis->del( $probe ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- best-effort cleanup.
+			@$redis->close(); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- best-effort.
+			if ( ! $set || '1' !== (string) $got ) {
+				return self::write_denied_message( $opts, $where );
+			}
+		} catch ( \Throwable $e ) {
+			/* translators: 1: Redis client name, 2: host and port, 3: the client's error. */
+			return sprintf( __( '%1$s could not use Redis at %2$s: %3$s', 'xspeed' ), $label, $where, self::connect_detail( $e->getMessage() ) );
+		}
+		return null;
 	}
 
 	/**
@@ -1366,11 +1885,12 @@ final class Object_Cache {
 	/**
 	 * Append a prefix advisory to an otherwise-successful connection message.
 	 *
-	 * @param string $message Success message.
-	 * @param array  $opts    Settings array.
+	 * @param string      $message   Success message.
+	 * @param array       $opts      Settings array.
+	 * @param string|null $site_salt The site's WP_CACHE_KEY_SALT; null to read the constant.
 	 * @return string
 	 */
-	private static function with_prefix_advisory( string $message, array $opts ): string {
+	private static function with_prefix_advisory( string $message, array $opts, ?string $site_salt = null ): string {
 		// Deliberately the TYPED prefix, not effective_salt(): this advisory
 		// says "the field you are looking at probably has a typo in it". A
 		// host-pinned WP_CACHE_KEY_SALT is not editable from this screen and
@@ -1379,6 +1899,16 @@ final class Object_Cache {
 		// host. A derived salt is glob-free by construction.
 		$prefix = self::str( $opts, 'key_prefix', '' );
 		if ( '' === $prefix || ! self::salt_has_glob_metachars( $prefix ) ) {
+			return $message;
+		}
+		// Enable copies the site's WP_CACHE_KEY_SALT into the prefix, so it
+		// arrives here as if typed. Nobody typed it, and a WordPress salt
+		// nearly always holds one of these characters: the note showed on
+		// every test of such a site. (#1233)
+		if ( null === $site_salt ) {
+			$site_salt = defined( 'WP_CACHE_KEY_SALT' ) && is_scalar( constant( 'WP_CACHE_KEY_SALT' ) ) ? (string) constant( 'WP_CACHE_KEY_SALT' ) : '';
+		}
+		if ( $prefix === $site_salt ) {
 			return $message;
 		}
 		return $message . ' Note: the Cache key prefix contains one of * ? [ ] \\.'
@@ -1442,11 +1972,70 @@ final class Object_Cache {
 	 * it is unique per install, stable across requests (no cache churn), and
 	 * safe to embed in wp-config.php.
 	 *
+	 * On Redis without Cluster the derived salt is the short one of #1181
+	 * (short_salt()), the 14-character one written by an earlier enable
+	 * included. Any other salt is used as it is.
+	 *
 	 * @param array $opts Settings array.
 	 * @return string Non-empty salt.
 	 */
 	public static function effective_salt( array $opts ): string {
+		$salt = self::salt_rule( $opts, true );
+		return self::shortens( $opts ) ? self::short_salt( $salt ) : $salt;
+	}
+
+	/**
+	 * The salt a drop-in from before #1181 uses on this site: the long
+	 * keys, their `{salt}:generation` counter and the stats of that time
+	 * sit under it. The same as effective_salt() unless the salt is derived.
+	 *
+	 * @param array $opts Settings array.
+	 * @return string
+	 */
+	public static function legacy_salt( array $opts ): string {
 		return self::salt_rule( $opts, true );
+	}
+
+	/**
+	 * Whether the derived salt is shortened: on Redis without Cluster. The
+	 * drop-in decides the same way (see its $lsalt). Memcached cannot list
+	 * its keys to clear the old namespace, and on Cluster the two counters
+	 * would sit in different hash slots.
+	 */
+	private static function shortens( array $opts ): bool {
+		return 'redis' === (string) ( $opts['backend'] ?? 'redis' ) && 'cluster' !== (string) ( $opts['redis_topology'] ?? 'standalone' );
+	}
+
+	/**
+	 * The short form of the derived salt (#1181), for the salt the old rule
+	 * resolves to: derive_salt() for the 14-character legacy_derived_salt(),
+	 * any other salt unchanged. A host's or admin's salt is never touched,
+	 * since an ACL host grants `~{salt}:*` and nothing else. The drop-in's
+	 * xspeed_oc_key_salt() is the same rule.
+	 *
+	 * @param string $salt Salt by the old rule.
+	 * @return string
+	 */
+	public static function short_salt( string $salt ): string {
+		return self::legacy_derived_salt() === $salt ? self::derive_salt() : $salt;
+	}
+
+	/**
+	 * The salt XSPEED_OC_SALT is written with. A value already written that
+	 * the rule still resolves to stays as it is: a drop-in from before
+	 * #1181 reads the same line, and the long keys it names are retired by
+	 * the reclaim under that salt. A new line gets effective_salt(), so a
+	 * new site writes the short derived salt.
+	 *
+	 * @param array $opts Settings array.
+	 * @return string
+	 */
+	private static function salt_to_write( array $opts ): string {
+		$rule = self::salt_rule( $opts, true );
+		if ( defined( 'XSPEED_OC_SALT' ) && (string) constant( 'XSPEED_OC_SALT' ) === $rule ) {
+			return $rule;
+		}
+		return self::effective_salt( $opts );
 	}
 
 	/**
@@ -1470,7 +2059,7 @@ final class Object_Cache {
 		// The keys in the backend are named after it, so re-deriving a
 		// different value would orphan every one of them — a needless
 		// cache-cooling on an install that is already correctly namespaced.
-		// This matters because derive_salt()'s rule was corrected (see there):
+		// This matters because the derived salt's rule was corrected (see seed()):
 		// without this branch, the next wp-config sync would rewrite the block
 		// with a new salt and throw away a warm cache on every existing site.
 		if ( $trust_written && defined( 'XSPEED_OC_SALT' ) && '' !== (string) constant( 'XSPEED_OC_SALT' ) ) {
@@ -1493,16 +2082,16 @@ final class Object_Cache {
 			}
 		}
 
-		return self::derive_salt();
+		return self::legacy_derived_salt();
 	}
 
 	/**
-	 * Build a stable per-site salt for installs that left Cache Key Prefix
-	 * blank. Distinct per install: the site URL separates sites sharing a
-	 * database, and DB name + table prefix separate installs sharing a domain
-	 * (e.g. subdirectory installs).
+	 * The seed of the stable per-site salt for installs that left Cache Key
+	 * Prefix blank. Distinct per install: the site URL separates sites
+	 * sharing a database, and DB name + table prefix separate installs
+	 * sharing a domain (e.g. subdirectory installs).
 	 *
-	 * This MUST stay byte-identical to the drop-in's xspeed_oc_salt(), which
+	 * This MUST stay byte-identical to the drop-in's xspeed_oc_seed(), which
 	 * is the harder constraint of the two: the drop-in loads from
 	 * wp-settings.php before `$wpdb` exists, so it can only read constants and
 	 * the `$table_prefix` global that wp-config.php itself assigns. Normally
@@ -1530,7 +2119,7 @@ final class Object_Cache {
 	 *
 	 * @return string
 	 */
-	private static function derive_salt(): string {
+	private static function seed(): string {
 		global $table_prefix;
 
 		$url = '';
@@ -1556,7 +2145,31 @@ final class Object_Cache {
 			$seed = 'xspeed';
 		}
 
-		return 'xs' . substr( md5( $seed ), 0, 12 );
+		return $seed;
+	}
+
+	/**
+	 * The derived salt of every version up to #1181: `xs` and 12 hex
+	 * digits of the seed. A drop-in from before the update derives it.
+	 */
+	private static function legacy_derived_salt(): string {
+		return 'xs' . substr( md5( self::seed() ), 0, 12 );
+	}
+
+	/**
+	 * The derived salt (#1181): 8 base-36 characters of the seed, 6 bytes
+	 * shorter on every Redis key than legacy_derived_salt(). It must stay
+	 * byte-identical to the drop-in's xspeed_oc_key_salt().
+	 *
+	 * 36^8 = 2.8e12 values (41.4 bits). Among n sites sharing one Redis the
+	 * chance any two match is about n^2 / (2 * 36^8): 1.8e-9 for 100 sites,
+	 * 1.8e-7 for 1,000 and 1.8e-5 for 10,000. Its length differs from the
+	 * old 14, so the two can never be taken for each other.
+	 */
+	private static function derive_salt(): string {
+		// 11 hex digits (44 bits) folded into 36^8, exact in a float.
+		$n = fmod( (float) hexdec( substr( md5( self::seed() ), 0, 11 ) ), 2821109907456.0 );
+		return str_pad( base_convert( sprintf( '%.0f', $n ), 10, 36 ), 8, '0', STR_PAD_LEFT );
 	}
 
 	/**
@@ -1718,7 +2331,8 @@ final class Object_Cache {
 		// have no TTL, `alloptions` included), and the drop-in would read
 		// them back as current. Only when ours is not already the live cache:
 		// re-running enable over a working install must not cool it.
-		if ( ! self::our_dropin_is_live() ) {
+		$was_live = self::our_dropin_is_live();
+		if ( ! $was_live ) {
 			self::purge_namespace( $opts );
 		}
 
@@ -1730,6 +2344,9 @@ final class Object_Cache {
 		if ( $steps['drop_in'] ) {
 			// Lets an admin load notice when another plugin replaces it.
 			update_option( self::INSTALLED_OPTION, time(), false );
+			if ( ! $was_live ) {
+				self::delete_database_transients();
+			}
 		}
 
 		// 4. Verify the drop-in is live (best-effort — wp_using_ext_object_cache
@@ -1751,6 +2368,39 @@ final class Object_Cache {
 			'test'    => $test,
 			'detect'  => $detect,
 		);
+	}
+
+	/**
+	 * Delete the transients WordPress kept in the options table before the
+	 * object cache was on (#935).
+	 *
+	 * From the next request on, transients live in the object cache, so
+	 * these rows are only read back while Redis is not in use, as values
+	 * from before the cache was on. Those without an expiry are autoloaded,
+	 * so every request carried them in `alloptions`, and Redis kept a second
+	 * copy: on the blog benchmark fixture one 23 KB core transient doubled
+	 * `alloptions`. Redis Object Cache deletes them on enable too. Only on a
+	 * fresh enable, never over our live drop-in.
+	 */
+	private static function delete_database_transients(): void {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'esc_like' ) ) {
+			return;
+		}
+		$transient = $wpdb->esc_like( '_transient_' ) . '%';
+		$site      = $wpdb->esc_like( '_site_transient_' ) . '%';
+		if ( function_exists( 'is_multisite' ) && is_multisite() && function_exists( 'get_sites' ) && method_exists( $wpdb, 'get_blog_prefix' ) ) {
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->sitemeta} WHERE meta_key LIKE %s", $site ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one bulk delete by prefix, which no WordPress API offers; the cache is flushed below.
+			foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $id ) {
+				$table = $wpdb->get_blog_prefix( (int) $id ) . 'options';
+				$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE option_name LIKE %s OR option_name LIKE %s", $transient, $site ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- one bulk delete by prefix; the table name comes from $wpdb.
+			}
+		} else {
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $transient, $site ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- one bulk delete by prefix, which no WordPress API offers; the cache is flushed below.
+		}
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			wp_cache_delete( 'alloptions', 'options' );
+		}
 	}
 
 	/**
@@ -2004,18 +2654,10 @@ final class Object_Cache {
 				return $written;
 			}
 
-			// Foreign drop-in — back it up before overwriting.
-			$upload  = wp_upload_dir( null, false );
-			$basedir = isset( $upload['basedir'] ) ? trailingslashit( $upload['basedir'] ) . 'xspeed-backups' : false;
-			if ( $basedir ) {
-				if ( ! file_exists( $basedir ) ) {
-					wp_mkdir_p( $basedir );
-				}
-				$backup = $basedir . '/object-cache.foreign-' . gmdate( 'Ymd-His' ) . '.php.bak';
-				$fs->move( $target, $backup, true );
-			} else {
-				$fs->delete( $target );
-			}
+			// Foreign drop-in: keep a copy the web server never shows, as
+			// the switch does (#1071), then remove it.
+			Object_Cache_Takeover::backup_file( $target );
+			$fs->delete( $target );
 		}
 
 		return self::write_atomic( $fs, $target, $source_contents );
@@ -2181,6 +2823,8 @@ final class Object_Cache {
 		'redis_servers',
 		'redis_sentinel_service',
 		'redis_client',
+		'maxttl',
+		'serializer',
 	);
 
 	/**
@@ -2378,6 +3022,9 @@ final class Object_Cache {
 		// 'secret\' ) — a PHP parse error that white-screens the whole site.
 		// The callback form treats $block as literal text. (FBS-82111 Bug 1)
 		$pattern = '/' . preg_quote( self::CONFIG_BEGIN, '/' ) . '.*?' . preg_quote( self::CONFIG_END, '/' ) . "\s*/s";
+		if ( preg_match( '/' . preg_quote( self::CONFIG_BEGIN, '/' ) . '(.*?)' . preg_quote( self::CONFIG_END, '/' ) . '/s', $config, $existing ) ) {
+			self::remember_host_lines( $existing[1] );
+		}
 		if ( preg_match( $pattern, $config ) ) {
 			$config = preg_replace_callback(
 				$pattern,
@@ -2478,9 +3125,11 @@ final class Object_Cache {
 			self::$written_settings = null;
 			if ( function_exists( 'delete_option' ) ) {
 				delete_option( self::WRITTEN_LINES_OPTION );
+				delete_option( self::HOST_LINES_OPTION );
 			}
 			if ( function_exists( 'is_multisite' ) && is_multisite() ) {
 				delete_site_option( self::WRITTEN_LINES_OPTION );
+				delete_site_option( self::HOST_LINES_OPTION );
 			}
 			self::invalidate_compiled( $wp_config );
 			// A scan from earlier in this request would still name the
@@ -2518,6 +3167,8 @@ final class Object_Cache {
 		'XSPEED_OC_SERVERS'      => 'redis_servers',
 		'XSPEED_OC_SENTINEL'     => 'redis_sentinel_service',
 		'XSPEED_OC_CLIENT'       => 'redis_client',
+		'XSPEED_OC_MAXTTL'       => 'maxttl',
+		'XSPEED_OC_SERIALIZER'   => 'serializer',
 	);
 
 	/**
@@ -2547,8 +3198,9 @@ final class Object_Cache {
 		$lines = preg_split( '/\R/', $block );
 		$kept  = array();
 		$written = self::written_line_hashes();
+		$host    = self::host_line_hashes();
 		foreach ( self::block_statements( $block, function_exists( 'token_get_all' ) ) as $statement ) {
-			if ( ! self::is_our_define( $statement, $ours, $lines, $written ) ) {
+			if ( in_array( self::line_hash( $statement['text'] ), $host, true ) || ! self::is_our_define( $statement, $ours, $lines, $written ) ) {
 				$kept[] = $statement['text'];
 			}
 		}
@@ -2616,7 +3268,10 @@ final class Object_Cache {
 		 * the host had set it. The derived salt still counts: it is what a
 		 * write produced before WP_CACHE_KEY_SALT was defined. (#1033)
 		 */
-		$salts = array_unique( array( self::salt_rule( $opts, false ), self::derive_salt() ) );
+		// Each derived salt counts, the 14-character one of before #1181
+		// and the short one written since.
+		$rule  = self::salt_rule( $opts, false );
+		$salts = array_unique( array( $rule, self::short_salt( $rule ), self::legacy_derived_salt(), self::derive_salt() ) );
 		$lines = array();
 		foreach ( array_keys( self::BLOCK_FIELDS ) as $name ) {
 			foreach ( 'XSPEED_OC_SALT' === $name ? $salts : array( null ) as $salt ) {
@@ -2656,8 +3311,9 @@ final class Object_Cache {
 			return;
 		}
 		$hashes = array();
+		$host   = self::host_line_hashes();
 		foreach ( preg_split( '/\R/', $block ) as $line ) {
-			if ( 0 === strpos( $line, 'define(' ) ) {
+			if ( 0 === strpos( $line, 'define(' ) && ! in_array( self::line_hash( $line ), $host, true ) ) {
 				$hashes[] = self::line_hash( $line );
 			}
 		}
@@ -2685,6 +3341,103 @@ final class Object_Cache {
 			$hashes  = array_merge( $hashes, is_array( $network ) ? $network : array() );
 		}
 		return array_values( array_unique( array_filter( $hashes, 'is_string' ) ) );
+	}
+
+	/** Option holding a keyed hash of each line someone else wrote into our block. */
+	private const HOST_LINES_OPTION = 'xspeed_oc_host_lines';
+
+	/**
+	 * Record the define lines a host wrote into our block before xSpeed
+	 * rewrites it.
+	 *
+	 * An Enable with no settings of its own reads the host's values back
+	 * from those defines and writes the same bytes, so after the rewrite
+	 * the host's XSPEED_OC_PASSWORD line looked like one xSpeed wrote, both
+	 * to the written record and to the settings row, and Disable deleted
+	 * it; the next Enable had no password (#1130). A line counts as the
+	 * host's when it is in the block before the write and xSpeed did not
+	 * write it: it is not in the written record, or there is no record and
+	 * xSpeed's object cache is not running (a block the host wrote before
+	 * the first Enable). A block from before the record existed, with
+	 * xSpeed's drop-in in place, is left to the settings match as before.
+	 *
+	 * @param string $old Text between our markers, as it is now.
+	 */
+	private static function remember_host_lines( string $old ): void {
+		if ( ! function_exists( 'update_option' ) ) {
+			return;
+		}
+		$written    = self::written_line_hashes();
+		$has_record = array() !== $written;
+		if ( ! $has_record && self::is_our_dropin_present() ) {
+			return;
+		}
+		$host  = self::host_line_hashes();
+		$lines = preg_split( '/\R/', $old );
+		foreach ( self::block_statements( $old, function_exists( 'token_get_all' ) ) as $statement ) {
+			$hash = self::line_hash( $statement['text'] );
+			if ( in_array( $hash, $written, true ) || ! in_array( $statement['text'], $lines, true ) ) {
+				// Ours, or not a whole line: lines_to_keep() keeps a
+				// statement that shares a line or carries a comment anyway.
+				continue;
+			}
+			$host[] = $hash;
+		}
+		$host = array_values( array_unique( $host ) );
+		if ( function_exists( 'is_multisite' ) && is_multisite() ) {
+			update_site_option( self::HOST_LINES_OPTION, $host );
+			return;
+		}
+		update_option( self::HOST_LINES_OPTION, $host, false );
+	}
+
+	/**
+	 * Hashes of the lines a host wrote into our block.
+	 *
+	 * @return string[]
+	 */
+	private static function host_line_hashes(): array {
+		$hashes = ( function_exists( 'is_multisite' ) && is_multisite() )
+			? get_site_option( self::HOST_LINES_OPTION, array() )
+			: ( function_exists( 'get_option' ) ? get_option( self::HOST_LINES_OPTION, array() ) : array() );
+		return is_array( $hashes ) ? array_values( array_filter( $hashes, 'is_string' ) ) : array();
+	}
+
+	/**
+	 * Add a site's block lines to the written record before its row goes
+	 * with the site.
+	 *
+	 * Disable reads every site's row to know which lines xSpeed wrote. A
+	 * subsite that enabled the cache on 1.4.10, before the record existed,
+	 * and was deleted later, left PORT, PASSWORD and DATABASE in
+	 * wp-config.php as if the host had written them (#1130, from #1080).
+	 * Runs on wp_uninitialize_site, while the site's options still exist.
+	 *
+	 * @param \WP_Site|object $site The site being deleted.
+	 */
+	public static function remember_deleted_site_lines( $site ): void {
+		if ( ! function_exists( 'is_multisite' ) || ! is_multisite() || ! is_object( $site ) || ! isset( $site->blog_id ) || ! class_exists( __NAMESPACE__ . '\\Settings_Manager' ) ) {
+			return;
+		}
+		switch_to_blog( (int) $site->blog_id );
+		try {
+			$row = Settings_Manager::stored_row( 'object-cache' );
+		} finally {
+			restore_current_blog();
+		}
+		if ( array() === $row ) {
+			return;
+		}
+		$host    = self::host_line_hashes();
+		$network = get_site_option( self::WRITTEN_LINES_OPTION, array() );
+		$network = is_array( $network ) ? $network : array();
+		foreach ( self::lines_for_row( $row ) as $line ) {
+			$hash = self::line_hash( $line );
+			if ( ! in_array( $hash, $host, true ) ) {
+				$network[] = $hash;
+			}
+		}
+		update_site_option( self::WRITTEN_LINES_OPTION, array_values( array_unique( $network ) ) );
 	}
 
 	/**
@@ -2841,7 +3594,7 @@ final class Object_Cache {
 				$value = ! empty( $opts['persistent'] ) ? 'true' : 'false';
 				break;
 			case 'XSPEED_OC_SALT':
-				$value = "'" . self::esc( $salt ?? self::effective_salt( $opts ) ) . "'";
+				$value = "'" . self::esc( $salt ?? self::salt_to_write( $opts ) ) . "'";
 				break;
 			// TLS and topology lines are written only when they differ from
 			// the default, so a single server's block stays as it was.
@@ -2870,6 +3623,21 @@ final class Object_Cache {
 					return null;
 				}
 				$value = "'" . $client . "'";
+				break;
+			// Memory settings (#935), written only when they differ from
+			// the default the drop-in already runs with.
+			case 'XSPEED_OC_MAXTTL':
+				$maxttl = max( 0, self::int( $opts, 'maxttl', self::DEFAULT_MAXTTL ) );
+				if ( self::DEFAULT_MAXTTL === $maxttl ) {
+					return null;
+				}
+				$value = (string) $maxttl;
+				break;
+			case 'XSPEED_OC_SERIALIZER':
+				if ( 'igbinary' !== self::str( $opts, 'serializer', 'php' ) ) {
+					return null;
+				}
+				$value = "'igbinary'";
 				break;
 			case 'XSPEED_OC_TLS_CA':
 			case 'XSPEED_OC_TLS_CERT':
@@ -2914,6 +3682,9 @@ final class Object_Cache {
 		} else {
 			$names = array( 'XSPEED_OC_HOST', 'XSPEED_OC_PORT', 'XSPEED_OC_USER', 'XSPEED_OC_PASSWORD', 'XSPEED_OC_DATABASE', 'XSPEED_OC_TIMEOUT', 'XSPEED_OC_READ_TIMEOUT', 'XSPEED_OC_PERSISTENT', 'XSPEED_OC_SCHEME', 'XSPEED_OC_TLS_VERIFY', 'XSPEED_OC_TLS_CA', 'XSPEED_OC_TLS_CERT', 'XSPEED_OC_TLS_KEY', 'XSPEED_OC_TOPOLOGY', 'XSPEED_OC_SERVERS', 'XSPEED_OC_SENTINEL', 'XSPEED_OC_CLIENT' );
 		}
+		// Both backends store values the same way. (#935)
+		$names[] = 'XSPEED_OC_MAXTTL';
+		$names[] = 'XSPEED_OC_SERIALIZER';
 		// Always emit a salt (#390): a blank Cache Key Prefix derives a per-site
 		// value rather than leaving keys unnamespaced, which collides when
 		// several sites share one Redis/Memcached server.

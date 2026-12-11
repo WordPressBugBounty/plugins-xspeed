@@ -1608,7 +1608,12 @@ final class Migration {
 		if ( in_array( $plugin, $active, true ) ) {
 			return true;
 		}
-		// Network-activated (multisite).
+		// Network-activated (multisite). A single site has no network list,
+		// and asking for it cost a query on each admin page after an object
+		// cache flush (#1187), as is_plugin_active_for_network() knows.
+		if ( ! is_multisite() ) {
+			return false;
+		}
 		$network = (array) get_site_option( 'active_sitewide_plugins', array() );
 		return isset( $network[ $plugin ] );
 	}
@@ -1651,12 +1656,14 @@ final class Migration {
 		global $wpdb;
 
 		// v4+: individual `litespeed.conf.<name>` options. Pull them all and
-		// strip the prefix so keys match what plan_litespeed() reads.
+		// strip the prefix so keys match what plan_litespeed() reads. The
+		// scan runs on every admin screen (the migration notice), so it is
+		// skipped when no such row can exist (#1136).
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- one-time settings-import scan of another plugin's option rows by name prefix; no WP API bulk-reads by option_name LIKE, and caching a single migration-time read is pointless.
-		$rows = $wpdb->get_results(
+		$rows = self::litespeed_rows_may_exist() ? $wpdb->get_results(
 			"SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE 'litespeed.conf.%'",
 			ARRAY_A
-		);
+		) : array();
 		if ( ! empty( $rows ) ) {
 			$conf = array();
 			foreach ( $rows as $row ) {
@@ -1677,6 +1684,28 @@ final class Migration {
 			$opt = get_option( 'litespeed-cache-conf', null );
 		}
 		return is_array( $opt ) && ! empty( $opt ) ? $opt : null;
+	}
+
+	/**
+	 * Whether any `litespeed.conf.*` row may be in the options table.
+	 *
+	 * LiteSpeed writes its settings autoloaded and always writes
+	 * `litespeed.conf._version` with them, so a site whose autoloaded
+	 * options hold no such row and which has no `_version` row has none.
+	 * Both reads come from the options cache: with a persistent object
+	 * cache a site without LiteSpeed settings sends no query at all,
+	 * where the LIKE scan went to the database on every admin screen.
+	 */
+	private static function litespeed_rows_may_exist(): bool {
+		if ( ! function_exists( 'wp_load_alloptions' ) ) {
+			return true;
+		}
+		foreach ( array_keys( (array) wp_load_alloptions() ) as $name ) {
+			if ( 0 === strncmp( (string) $name, 'litespeed.conf.', 15 ) ) {
+				return true;
+			}
+		}
+		return false !== get_option( 'litespeed.conf._version', false );
 	}
 
 	/**

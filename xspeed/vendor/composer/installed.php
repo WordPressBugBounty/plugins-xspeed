@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'wpdeveloper/xspeed',
-        'pretty_version' => 'v1.5.1',
-        'version' => '1.5.1.0',
-        'reference' => '1aa4f93854d204c8a2f2a4159a6e93739a535475',
+        'pretty_version' => 'v1.5.2',
+        'version' => '1.5.2.0',
+        'reference' => '45ff35159c9153bd941c953685b2b0fd52cb7bc6',
         'type' => 'wordpress-plugin',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -29,9 +29,9 @@
             'dev_requirement' => false,
         ),
         'wpdeveloper/xspeed' => array(
-            'pretty_version' => 'v1.5.1',
-            'version' => '1.5.1.0',
-            'reference' => '1aa4f93854d204c8a2f2a4159a6e93739a535475',
+            'pretty_version' => 'v1.5.2',
+            'version' => '1.5.2.0',
+            'reference' => '45ff35159c9153bd941c953685b2b0fd52cb7bc6',
             'type' => 'wordpress-plugin',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

@@ -17,11 +17,6 @@ use XSpeed\Object_Cache;
 
 final class Site_Health {
 
-	public static function boot(): void {
-		add_filter( 'site_status_tests', array( __CLASS__, 'tests' ) );
-		add_filter( 'debug_information', array( __CLASS__, 'debug_information' ) );
-	}
-
 	/**
 	 * Register the tests only when our drop-in is installed. Without it
 	 * WordPress's own persistent object cache check already speaks, and a

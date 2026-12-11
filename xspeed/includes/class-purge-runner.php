@@ -421,16 +421,31 @@ final class Purge_Runner {
 
 		Cache_Inventory::invalidate();
 
-		Activity_Log::record(
-			'cache_purged',
-			sprintf(
-				/* translators: 1: what asked for the purge, 2: number of files removed. */
-				__( 'Cache purged (%1$s) — %2$d file(s) removed', 'xspeed' ),
-				$cause,
-				$entries
-			),
-			Activity_Log::INFO
-		);
+		if ( empty( $removed['complete'] ) ) {
+			// The caller reports the failure itself; the log must not say
+			// "Cache purged" over pages still being served. (#1128)
+			Activity_Log::record(
+				'cache_purged',
+				sprintf(
+					/* translators: 1: what asked for the purge, 2: number of files removed. */
+					__( 'Cache purge incomplete (%1$s) — %2$d file(s) removed, but some cached pages could not be removed and may still be served. A file was locked or could not be deleted; purge again, and check the cache folder\'s permissions if it keeps happening.', 'xspeed' ),
+					$cause,
+					$entries
+				),
+				Activity_Log::WARN
+			);
+		} else {
+			Activity_Log::record(
+				'cache_purged',
+				sprintf(
+					/* translators: 1: what asked for the purge, 2: number of files removed. */
+					__( 'Cache purged (%1$s) — %2$d file(s) removed', 'xspeed' ),
+					$cause,
+					$entries
+				),
+				Activity_Log::INFO
+			);
+		}
 
 		if ( empty( $removed['complete'] ) ) {
 			// Cached pages that survived the sweep can still be served, so

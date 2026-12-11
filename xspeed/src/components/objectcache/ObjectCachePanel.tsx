@@ -18,7 +18,7 @@ import { InfoPopover } from '../InfoPopover';
 import { Select } from '../Select';
 import { Modal } from '../Modal';
 import { FIELD_SCROLL_EVENT, requestFieldScroll, takeFieldRequest } from '../scrollToField';
-import { OPTION_HELP, OPTION_LABELS, SEGMENTED_MAX, SHORT_HELP, advancedChanges, draftChanges, flushWhy, flushWho, groupOf, testThenSave } from './objectCacheForm';
+import { OPTION_HELP, OPTION_LABELS, SEGMENTED_MAX, SHORT_HELP, advancedChanges, backendName, draftChanges, flushWhy, flushWho, groupOf, reasonText, refusedEnableMessage, testThenSave } from './objectCacheForm';
 
 interface DropinSyncFailure {
   attempts: number;
@@ -56,6 +56,8 @@ interface DetectResponse {
     state: 'none' | 'ours' | 'foreign';
     label: string;
     plugin: string;
+    /** The owning plugin is active (a replace then means its object cache is off). */
+    active?: boolean;
     strategy: 'deactivate' | 'feature_off' | 'replace' | 'refuse' | '';
     reason: string;
     plan: string[];
@@ -76,7 +78,7 @@ interface DetectResponse {
   /** How the running drop-in reached Redis this request. (#938) */
   topology?: { mode: string; node: string; replica: string; tls: boolean } | null;
   /** The last write Redis refused, in the last day. (#977) */
-  write_refused?: { reason: string; at: number } | null;
+  write_refused?: { reason: string; at: number; server?: string } | null;
   /** Another plugin's drop-in, or none, where xSpeed's was installed. (#934) */
   replaced?: { state: 'replaced' | 'missing'; label: string } | null;
   /** Which keys of WP_REDIS_CONFIG a switch carries over. Never values. */
@@ -194,22 +196,6 @@ interface CleanupResponse {
   switch_summary?: SwitchSummary | null;
 }
 
-/** What each drop-in reason means, in the words the status card uses. */
-const REASON_TEXT: Record<string, string> = {
-  backoff: 'Redis did not answer a moment ago, so pages skip it for a few seconds and then try again.',
-  timeout: 'Redis accepted the connection but did not answer within the read timeout.',
-  connect_failed: 'Could not connect to the cache server.',
-  auth_failed: 'Redis refused the username or password.',
-  select_failed: 'Redis refused the database number.',
-  connection_lost: 'The connection to Redis dropped.',
-  stale_after_outage: 'Redis is back, but it would not clear what it held from before the outage, so pages skip it until it does.',
-  tls_failed: 'The TLS connection to Redis failed, so pages run without the object cache. Check the CA file and that the certificate names the Redis host.',
-  sentinel_failed: 'No sentinel said which server is the primary. Check the sentinel list and the service name.',
-  cluster_failed: 'No cluster node said which server holds this site’s keys. Check the server list.',
-  topology_changed: 'The cluster moved this site’s keys or is failing over. The next page asks it again.',
-  topology_unavailable: 'xSpeed could not load the code it needs for TLS, Sentinel or Cluster. Reinstall the plugin.',
-};
-
 const BACKOFF_NAMED = ['tls_failed', 'sentinel_failed', 'cluster_failed', 'auth_failed'];
 
 const TOPOLOGY_LABEL: Record<string, string> = {
@@ -218,10 +204,11 @@ const TOPOLOGY_LABEL: Record<string, string> = {
   cluster: 'Cluster',
 };
 
+// Past tense: the record is the last refusal, which may be over. (#1071)
 const REFUSAL_TEXT: Record<string, string> = {
-  oom: 'Redis is out of memory and its policy refuses new data (noeviction). xSpeed freed old cache generations straight away.',
-  readonly: 'Redis is a read-only replica.',
-  noperm: 'The Redis user may not write these keys (NOPERM). Check the Cache Key Prefix.',
+  oom: 'Redis was out of memory and its policy refused new data (noeviction). xSpeed freed old cache generations straight away.',
+  readonly: 'Redis was a read-only replica, as during a failover.',
+  noperm: 'The Redis user was not allowed to write these keys (NOPERM). Check the Cache Key Prefix.',
   error: 'Redis answered the write with an error.',
 };
 
@@ -320,6 +307,10 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
   // Where focus goes after Disable: the button that turns it back on.
   const enableButton = useRef<HTMLButtonElement>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // The question's safe answer, focused when it appears (#1130).
+  const keepEditingButton = useRef<HTMLButtonElement>(null);
+  // Where focus was when the question came up, given back on Keep editing.
+  const focusBeforeDiscard = useRef<HTMLElement | null>(null);
   const [showUser, setShowUser] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [flushesOpen, setFlushesOpen] = useState(false);
@@ -371,8 +362,12 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
     refresh();
   }, []);
 
-  const set = (key: string, value: unknown) =>
+  const set = (key: string, value: unknown) => {
+    // The message was about the values that were refused; an edit starts
+    // over. (#1071)
+    setSaveError(null);
     setSettings((s) => ({ ...s, [key]: value }));
+  };
 
   const saved = parseSaved(lastApplied.current, module.settings);
   const changes = draftChanges(module.schema, saved, settings);
@@ -457,6 +452,14 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
       const res = await testConnection(settings);
       setTest(res);
       if (!res.ok) setError(res.message);
+      // A passing test on the configured server deletes the refused-write
+      // record, so re-read detect: the note under the result reads it and
+      // otherwise stays until a reload. The server decides whether this test
+      // counted; detect only reports it.
+      if (res.ok) {
+        const d = await api.request<DetectResponse>('/object-cache/detect').catch(() => null);
+        if (d && mounted.current) setDetect(d);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Connection test failed');
     } finally {
@@ -547,18 +550,21 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
         // Drop-in installed but wp-config not writable → surface manual snippet.
         if (res.steps.drop_in && !res.steps.wp_config) setManualNeeded(true);
       }
-      // The enable call saved whatever the fields held, the draft included.
-      lastApplied.current = JSON.stringify(settingsRef.current);
+      // The enable call saved whatever the fields held, the draft included,
+      // unless its connection test failed first: then nothing was stored,
+      // and the footer keeps listing the changes. (#1071)
+      if (!failedEnable) lastApplied.current = JSON.stringify(settingsRef.current);
       if (!failedEnable) setDrawerOpen(false);
       await refresh();
       if (failedEnable) {
         setConfirmDiscard(false);
         setDrawerOpen(true);
-        setSaveError(`Not enabled: ${failedEnable}`);
+        // The server's message already starts "Could not enable:". (#1071)
+        setSaveError(refusedEnableMessage(failedEnable));
       }
       // The header's On/Off pill reads the module list, which only a save
       // re-reads; enabling or switching changes it without a save. (#687)
-      onSaved?.(settingsRef.current);
+      onSaved?.(failedEnable ? parseSaved(lastApplied.current, module.settings) : settingsRef.current);
     } catch (e) {
       // A refused switch is a 409 carrying the reason. The other plugin may
       // have changed since the panel loaded (its object cache turned back
@@ -705,7 +711,9 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
             detect.owner?.strategy === 'refuse'
               ? detect.owner.reason
               : detect.owner?.strategy === 'replace'
-                ? `${ownerLabel} is not active, but its object-cache.php is still in wp-content. Switching keeps a copy, removes it, and installs xSpeed's.`
+                ? detect.owner?.active
+                  ? `${ownerLabel} has its object cache turned off, but its object-cache.php is still in wp-content. Switching keeps a copy, removes it, and installs xSpeed's. Its other features keep running.`
+                  : `${ownerLabel} is not active, but its object-cache.php is still in wp-content. Switching keeps a copy, removes it, and installs xSpeed's.`
                 : `${ownerLabel} owns wp-content/object-cache.php. Switching backs up its file, turns its object cache off, then installs xSpeed's, and undoes everything if a step fails. Disable can put it back later.`,
         }
       : // A server that does not answer is named as such first: its write
@@ -715,7 +723,7 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
         ? {
             tone: 'warn' as const,
             label: 'Not reachable',
-            sub: `${REASON_TEXT[backoffCause || reason] ?? reason}${detect.reason_detail ? ` (${detect.reason_detail})` : ''}${backoffCause ? ' Pages skip Redis for a few seconds before trying again.' : ''}`,
+            sub: `${reasonText(backoffCause || reason, detect.backend)}${detect.reason_detail ? ` (${detect.reason_detail})` : ''}${backoffCause ? ` Pages skip ${backendName(detect.backend)} for a few seconds before trying again.` : ''}`,
           }
       : // A backend that connects but refuses writes is indistinguishable from
       // a healthy one on every other signal. Reading it as "On" is what let a
@@ -827,14 +835,45 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
 
   // Cancel, Escape and the scrim all land here. Unsaved edits get one
   // question first; nothing is thrown away silently.
+  // A second Escape or scrim click while the question is up answers it
+  // with Keep editing: only the Discard button throws edits away. It used to
+  // close the drawer and lose them (#1130).
   const requestClose = () => {
     if (busy === 'save') return;
-    if (changes.length > 0 && !confirmDiscard) {
+    if (confirmDiscard) {
+      setConfirmDiscard(false);
+      return;
+    }
+    if (changes.length > 0) {
+      focusBeforeDiscard.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setConfirmDiscard(true);
       return;
     }
     discardDraft();
   };
+
+  useEffect(() => {
+    if (confirmDiscard) {
+      keepEditingButton.current?.focus();
+      return;
+    }
+    const back = focusBeforeDiscard.current;
+    focusBeforeDiscard.current = null;
+    if (back && back.isConnected) back.focus();
+  }, [confirmDiscard]);
+
+  // Leaving the page (Back, Refresh, a link) with unsaved connection edits
+  // asks first, as closing the drawer does.
+  const unsaved = drawerOpen && changes.length > 0;
+  useEffect(() => {
+    if (!unsaved) return undefined;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsaved]);
 
   const clientLine = detect
     ? backend === 'redis'
@@ -910,8 +949,8 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
       {detect?.write_refused && (
         <Callout
           tone="warn"
-          title="Redis refused a write"
-          body={`${REFUSAL_TEXT[detect.write_refused.reason] ?? detect.write_refused.reason} Last seen ${new Date(detect.write_refused.at * 1000).toLocaleString()}. Values Redis refuses are kept for that page load only.`}
+          title="Redis refused a write earlier"
+          body={`Last refused ${new Date(detect.write_refused.at * 1000).toLocaleString()}${detect.write_refused.server ? ` by ${detect.write_refused.server}` : ''}. ${REFUSAL_TEXT[detect.write_refused.reason] ?? detect.write_refused.reason} This note clears once a connection test on this server stores its probe (Test connection, a save or Enable).`}
         />
       )}
       {detect?.dropin_sync && (
@@ -969,6 +1008,8 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
                 {clientLine && <span>Client: {clientLine}</span>}
               </div>
             )}
+            {/* Always mounted, so a screen reader announces each result. */}
+            <div role="status" aria-live="polite">
             {test && !drawerOpen && (
               <div
                 className={`mt-2 inline-flex items-center gap-1.5 text-[12px] px-2 py-1 rounded ${
@@ -982,6 +1023,7 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
                 {test.latency_ms != null && test.ok ? ` (${test.latency_ms} ms)` : ''}
               </div>
             )}
+            </div>
           </div>
         </div>
         {detect && (
@@ -1018,19 +1060,21 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
               </button>
             )}
             {ours && (
-              <button type="button" onClick={handleFlush} disabled={busy !== null} className={BUTTON}>
+              // aria-disabled, not disabled: a disabled button drops keyboard
+              // focus to <body> while it runs (#1130).
+              <button type="button" onClick={() => { if (busy === null) handleFlush(); }} aria-disabled={busy !== null} className={`${BUTTON} aria-disabled:opacity-50 aria-disabled:cursor-not-allowed`}>
                 {busy === 'flush' ? <RefreshCw size={13} className="animate-spin" /> : <Trash2 size={13} />}
                 {locked ? 'Flush this site' : 'Flush'}
               </button>
             )}
             {!locked && <button
               type="button"
-              onClick={handleTest}
+              onClick={() => { if (busy === null) handleTest(); }}
               // Focus target for the "Object cache is configured but not
               // persisting" recommendation (issue #49).
               data-field-anchor="object-cache:connection_test"
-              disabled={busy !== null}
-              className={BUTTON}
+              aria-disabled={busy !== null}
+              className={`${BUTTON} aria-disabled:opacity-50 aria-disabled:cursor-not-allowed`}
             >
               {busy === 'test' ? <RefreshCw size={13} className="animate-spin" /> : <Plug size={13} />}
               Test connection
@@ -1102,7 +1146,7 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
               body={
                 previousOwner.turn_on_at
                   ? `An earlier xSpeed version turned off ${previousOwner.label}'s object cache when it took over. xSpeed does not change another plugin's settings, so after Disable, turn it back on in ${previousOwner.label} (${previousOwner.turn_on_at}).`
-                  : `xSpeed took over from ${previousOwner.label}. Restore puts its object-cache.php back and turns it on again; Disable only leaves the site on WordPress's built-in cache.`
+                  : `xSpeed took over from ${previousOwner.label}. Restore puts its object-cache.php back and turns it on again; Disable only leaves the site on WordPress's built-in cache. Restore checks first that ${previousOwner.label}'s metadata key is still in Redis and still matches its config and the WordPress version, since otherwise ${previousOwner.label} empties the whole Redis database on its first load.`
               }
               confirmLabel={
                 previousOwner.turn_on_at ? 'Disable xSpeed\'s object cache' : `Disable and restore ${previousOwner.label}`
@@ -1166,7 +1210,10 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
 
       {/* Add-on cards learn whether the object cache is running, so they
           can say so in one line instead of a sentence per feature (§24.60). */}
-      <PanelCards host="object-cache" state={ours && !reason && !disabledBy ? 'on' : 'off'} />
+      {/* A cache that is on but cannot reach its server is still on: the
+          add-on cards then say themselves that it is not connected, instead
+          of "Needs the object cache on". (#1071) */}
+      <PanelCards host="object-cache" state={ours && !disabledBy ? 'on' : 'off'} />
 
       <Modal
         open={drawerOpen}
@@ -1180,7 +1227,7 @@ export function ObjectCachePanel({ module, onSaved }: PanelProps) {
               <div className="flex flex-wrap items-center justify-between gap-2" role="alert">
                 <span className="text-[13px] text-ink">Discard your changes to {changes.map(labelOf).join(', ')}?</span>
                 <span className="flex gap-2">
-                  <button type="button" onClick={() => setConfirmDiscard(false)} className={BUTTON}>Keep editing</button>
+                  <button type="button" ref={keepEditingButton} onClick={() => setConfirmDiscard(false)} className={BUTTON}>Keep editing</button>
                   <button type="button" onClick={discardDraft} className={BUTTON_DANGER}>Discard</button>
                 </span>
               </div>
@@ -1705,7 +1752,7 @@ function SwitchSummaryCard({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-neutral-100 dark:border-neutral-800 pt-3">
         <div className="min-w-0 text-[12px] text-neutral-500 dark:text-neutral-400">
           {cleanupStatus(summary)}
-          {` xSpeed does not change ${summary.label}'s settings or scheduled events. Delete ${summary.label} from the Plugins screen to remove them; its uninstall does that.`}
+          {` xSpeed does not change ${summary.label}'s settings or scheduled events. Delete its Redis keys with the button here first: they go by its key prefix only. Its own uninstall, from the Plugins screen, can empty the whole Redis database, so on a database other sites or apps share, keep ${summary.label} installed and switched off.`}
           {summary.error_file ? ' wp-content/redis-error.php is its error page; xSpeed does not use it.' : ''}
         </div>
         {summary.can_clean && !confirming && (

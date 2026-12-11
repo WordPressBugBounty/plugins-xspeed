@@ -3,7 +3,6 @@ import { HubCard } from './HubCard';
 import { AiControlCard } from './AiControlCard';
 import { MetricGrid } from './MetricGrid';
 import { Recommendations } from './Recommendations';
-import { SpeedTestCard } from '../score/SpeedTestCard';
 import { FeatureMap } from './FeatureMap';
 import { ActivityStrip } from './ActivityStrip';
 import { OverviewFooter } from './OverviewFooter';
@@ -62,13 +61,6 @@ export function Overview({
 
       {/* Zone 2 — key metrics. */}
       <MetricGrid stats={stats} />
-
-      {/* Zone 2b — an INDEPENDENT score, next to our own numbers. This is the
-          page every install lands on, which is the only place "free GTmetrix
-          testing" gets discovered; on a module page it would be found by
-          people who already went looking. Renders nothing when the Hub can't
-          serve a test and the user can't fix that from here. */}
-      <SpeedTestCard onOpenPanel={() => onNavigate('score')} />
 
       {/* Zone 3 — priority recommendations (the only tinted zone). */}
       <Recommendations

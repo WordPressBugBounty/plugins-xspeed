@@ -209,28 +209,92 @@ final class Settings_Manager {
 		if ( ! $module || array() === $module::PLAIN_FIELDS ) {
 			return null;
 		}
+		return self::read_plain_fields( $slug, $keys, $module::PLAIN_FIELDS, $module::MANAGED_SETTINGS, $module->preserved_keys() );
+	}
+
+	/**
+	 * Whether a module not built yet would find every one of $plain's fields
+	 * empty, as plain_fields_empty() tells it, so its boot can wait (#1180).
+	 *
+	 * The caller spells out the module's PLAIN_FIELDS for these keys, as the
+	 * class lists them, so the class need not load to read them
+	 * (DeferredModuleHooksTest keeps the two equal). False whenever
+	 * plain_fields() would not vouch for the answer, and while a migration
+	 * newer than the stored row is pending, since plain_fields() reads a
+	 * migrated row.
+	 *
+	 * @param string              $slug     Module slug.
+	 * @param array<string,mixed> $plain    Field key => the default PLAIN_FIELDS lists.
+	 * @param string              $migrated The module's newest migration, or ''.
+	 * @param bool                $row      Whether the module seeds its row when
+	 *                                      it has none, so only a stored row
+	 *                                      can answer.
+	 * @param string[]            $stored_on Keys outside PLAIN_FIELDS that the
+	 *                                      module turns on from the stored row
+	 *                                      (Module::STORED_SWITCHES).
+	 */
+	public static function declared_fields_empty( string $slug, array $plain, string $migrated = '', bool $row = false, array $stored_on = array() ): bool {
+		$stored = get_option( self::option_key( $slug ), null );
+		if ( null === $stored ) {
+			if ( $row ) {
+				return false;
+			}
+		} elseif ( '' !== $migrated ) {
+			$from = is_array( $stored ) && isset( $stored['_version'] ) ? (string) $stored['_version'] : '0.0.0';
+			if ( version_compare( $from, $migrated, '<' ) ) {
+				return false;
+			}
+		}
+		$values = self::read_plain_fields( $slug, array_keys( $plain ), $plain, true, array() );
+		if ( null === $values ) {
+			return false;
+		}
+		foreach ( $values as $value ) {
+			if ( ! empty( $value ) ) {
+				return false;
+			}
+		}
+		foreach ( $stored_on as $key ) {
+			if ( is_array( $stored ) && ! empty( $stored[ $key ] ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * plain_fields() for a module described by its PLAIN_FIELDS, its
+	 * MANAGED_SETTINGS and its preserved keys.
+	 *
+	 * @param string              $slug      Module slug.
+	 * @param string[]            $keys      Field keys.
+	 * @param array<string,mixed> $plain     The module's PLAIN_FIELDS.
+	 * @param bool                $managed   The module's MANAGED_SETTINGS.
+	 * @param string[]            $preserved The module's preserved keys.
+	 * @return array<string,bool|array>|null
+	 */
+	private static function read_plain_fields( string $slug, array $keys, array $plain, bool $managed, array $preserved ): ?array {
 		self::watch_writes();
 		global $wp_filter;
 		if ( ! is_array( $wp_filter ) || isset( $wp_filter['all'] ) ) {
 			return null;
 		}
-		if ( $module::MANAGED_SETTINGS && has_filter( 'xspeed_setting_managed' ) ) {
+		if ( $managed && has_filter( 'xspeed_setting_managed' ) ) {
 			return null;
 		}
 		if ( has_filter( 'xspeed_setting_external_source' ) && self::external_source_may_answer( $slug ) ) {
 			return null;
 		}
-		$preserved = $module->preserved_keys();
-		$stored    = get_option( self::option_key( $slug ), array() );
+		$stored = get_option( self::option_key( $slug ), array() );
 		if ( ! is_array( $stored ) ) {
 			$stored = array();
 		}
 		$out = array();
 		foreach ( $keys as $key ) {
-			if ( ! array_key_exists( $key, $module::PLAIN_FIELDS ) || in_array( $key, $preserved, true ) ) {
+			if ( ! array_key_exists( $key, $plain ) || in_array( $key, $preserved, true ) ) {
 				return null;
 			}
-			$default = $module::PLAIN_FIELDS[ $key ];
+			$default = $plain[ $key ];
 			$has     = array_key_exists( $key, $stored );
 			if ( null === $default ) {
 				// A bool whose default is worked out at run time: only a
@@ -1513,9 +1577,23 @@ final class Settings_Manager {
 			unset( $input[ $key ] );
 		}
 
+		// What get_public() hid. A client that sends back the hidden form (a
+		// settings export imported again) is echoing, not setting a value.
+		$hidden = array();
+		if ( method_exists( $module, 'redact_public' ) ) {
+			foreach ( self::get_public( $slug ) as $key => $shown ) {
+				if ( is_string( $shown ) && array_key_exists( $key, $current ) && is_scalar( $current[ $key ] ) && $shown !== (string) $current[ $key ] ) {
+					$hidden[ $key ] = $shown;
+				}
+			}
+		}
+
 		$clean = $current;
 		foreach ( $schema as $key => $spec ) {
 			if ( ! array_key_exists( $key, $input ) ) {
+				continue;
+			}
+			if ( isset( $hidden[ $key ] ) && is_string( $input[ $key ] ) && $hidden[ $key ] === $input[ $key ] && '' !== $input[ $key ] ) {
 				continue;
 			}
 			// A constant pins this field, so the write cannot take effect. Drop
@@ -1815,6 +1893,12 @@ final class Settings_Manager {
 			if ( array_key_exists( $key, $settings ) && is_scalar( $settings[ $key ] ) && self::is_secret_key( $key ) ) {
 				$settings[ $key ] = self::mask_secret_value( (string) $settings[ $key ] );
 			}
+		}
+
+		// A module may hide more for the user asking: a salt, or the shared
+		// server from a site administrator of a network. (#1130)
+		if ( method_exists( $module, 'redact_public' ) ) {
+			$settings = (array) $module->redact_public( $settings );
 		}
 
 		return $settings;

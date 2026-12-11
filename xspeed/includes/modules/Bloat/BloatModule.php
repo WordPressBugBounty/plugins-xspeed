@@ -31,7 +31,7 @@ final class BloatModule extends Module {
 
 	public const SLUG    = 'bloat';
 	public const TIER    = self::TIER_FREE;
-	public const VERSION = '1.0.0';
+	public const VERSION = '1.1.0';
 
 	/** See Module::PLAIN_FIELDS. */
 	public const PLAIN_FIELDS = array(
@@ -50,6 +50,12 @@ final class BloatModule extends Module {
 		'restrict_rest_to_authed'    => false,
 	);
 
+	/**
+	 * See Module::STORED_SWITCHES. The store-only switch is in the schema
+	 * only while WooCommerce is active, so it cannot be a plain field.
+	 */
+	public const STORED_SWITCHES = array( 'woo_store_only_assets' );
+
 	public function ui_metadata(): array {
 		return array(
 			'label'       => __( 'Bloat Control', 'xspeed' ),
@@ -60,7 +66,7 @@ final class BloatModule extends Module {
 	}
 
 	public function settings_schema(): array {
-		return array(
+		$schema = array(
 			'disable_emojis' => array(
 				'type'        => 'bool',
 				'default'     => false,
@@ -141,6 +147,51 @@ final class BloatModule extends Module {
 				'advanced'    => true,
 			),
 		);
+
+		// WooCommerce only (#1049): nothing queues store assets without it.
+		// Elsewhere the stored value survives via preserved_keys(). Placed
+		// beside the other "remove assets visitors don't need" settings.
+		if ( self::woocommerce_active() ) {
+			$woocommerce = array(
+				'woo_store_only_assets' => array(
+					'type'        => 'bool',
+					'default'     => false,
+					'label'       => __( 'Load WooCommerce scripts and styles only on store pages', 'xspeed' ),
+					'description' => __( 'Removes WooCommerce\'s CSS and JavaScript from pages outside the store. Store pages, and pages that show a WooCommerce block, shortcode or widget, keep them.', 'xspeed' ),
+					'info_title'  => __( 'Store pages only', 'xspeed' ),
+					'info'        => __( 'Order attribution stays on every page, so WooCommerce still knows where a shopper came from. A classic theme\'s header cart widget queues WooCommerce\'s cart fragments script while the page renders, so that script still loads and the count stays current. A WooCommerce widget, or a widget with a WooCommerce shortcode or block, in any sidebar keeps the assets on every page. Store markup that xSpeed cannot see, such as a page builder\'s product widget, needs the xspeed_woo_asset_pages filter.', 'xspeed' ),
+				),
+			);
+			$pos    = (int) array_search( 'strip_editor_styles', array_keys( $schema ), true ) + 1;
+			$schema = array_slice( $schema, 0, $pos, true ) + $woocommerce + array_slice( $schema, $pos, null, true );
+		}
+
+		return $schema;
+	}
+
+	/**
+	 * woo_store_only_assets is only in the schema while WooCommerce is
+	 * active, so a save made while it is off would drop the choice.
+	 *
+	 * @return string[]
+	 */
+	public function preserved_keys(): array {
+		return self::woocommerce_active() ? array() : array( 'woo_store_only_assets' );
+	}
+
+	/**
+	 * 1.1.0: woo_store_only_assets (#1049). Existing sites opt in like new ones.
+	 */
+	public function migrations(): array {
+		return array(
+			'1.1.0' => static function ( array $opts ): array {
+				return $opts + array( 'woo_store_only_assets' => false );
+			},
+		);
+	}
+
+	private static function woocommerce_active(): bool {
+		return class_exists( 'WooCommerce', false );
 	}
 
 	public function boot(): void {
@@ -163,7 +214,7 @@ final class BloatModule extends Module {
 	 * The real boot body — see boot() for why it runs on `init`.
 	 */
 	public function boot_on_init(): void {
-		if ( $this->plain_fields_empty( array_keys( self::PLAIN_FIELDS ) ) ) {
+		if ( $this->plain_fields_empty( array_keys( self::PLAIN_FIELDS ) ) && ! $this->stored_switch_on() ) {
 			return;
 		}
 		$opts = Settings_Manager::get( self::SLUG );
@@ -214,6 +265,10 @@ final class BloatModule extends Module {
 		if ( ! empty( $opts['strip_editor_styles'] ) ) {
 			// Late, so anything enqueued at normal priority is already queued.
 			add_action( 'wp_enqueue_scripts', array( __CLASS__, 'dequeue_editor_styles' ), PHP_INT_MAX );
+		}
+
+		if ( ! empty( $opts['woo_store_only_assets'] ) && self::woocommerce_active() ) {
+			Woo_Store_Assets::register();
 		}
 
 		if ( ! empty( $opts['remove_rsd_link'] ) ) {

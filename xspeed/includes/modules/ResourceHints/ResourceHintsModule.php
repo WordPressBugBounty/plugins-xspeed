@@ -168,8 +168,9 @@ final class ResourceHintsModule extends Module {
 
 	public function boot(): void {
 		// The per-page choice is edited in wp-admin and saved through REST,
-		// so its hooks run outside the front-end gate below. (#703)
-		Lcp_Choice::boot();
+		// so its hooks run outside the front-end gate below (#703).
+		// Plugin::init() hooks them, so a page view with this feature off
+		// need not boot this module (#1180).
 
 		/*
 		 * Deferred to `init`. This module reads its own settings to decide
@@ -196,15 +197,19 @@ final class ResourceHintsModule extends Module {
 			|| ( defined( 'DOING_AJAX' ) && DOING_AJAX )
 			|| ( defined( 'DOING_CRON' ) && DOING_CRON )
 			|| ( defined( 'REST_REQUEST' ) && REST_REQUEST )
-			// Builder editing screens are front-end URLs; injecting hints into
-			// the editor document helps nobody and can preload the wrong
-			// assets. (#281)
-			|| \XSpeed\Builder_Editor::is_active()
 		) {
 			return;
 		}
 
 		if ( $this->plain_fields_empty( array( 'enabled' ) ) ) {
+			return;
+		}
+		// Builder editing screens are front-end URLs; injecting hints into
+		// the editor document helps nobody and can preload the wrong
+		// assets. (#281)
+		// Asked after the settings: it asks the page builders themselves
+		// (Elementor loads the page's document), wasted while this is off. (#1159)
+		if ( \XSpeed\Builder_Editor::is_active() ) {
 			return;
 		}
 		$opts = $this->get_settings();

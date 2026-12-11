@@ -29,6 +29,12 @@ final class CdnModule extends Module {
 	);
 
 	/**
+	 * template_redirect priority of the cache-off buffer. It must open before
+	 * Css_Combine_Buffer's, so Combine CSS reads origin URLs first.
+	 */
+	public const CACHE_OFF_BUFFER_PRIORITY = 9;
+
+	/**
 	 * Return the memoized CDN decision for this request.
 	 *
 	 * The returned options are shared by the resource-hints pass and the CDN
@@ -151,12 +157,14 @@ final class CdnModule extends Module {
 			return;
 		}
 
-		// Rewriting asset hosts under a builder editor sends the editor's own
-		// scripts to the CDN, where the copy can be stale or absent. (#281)
-		if ( \XSpeed\Builder_Editor::is_active() ) {
+		if ( $this->plain_fields_empty( array( 'enabled' ) ) ) {
 			return;
 		}
-		if ( $this->plain_fields_empty( array( 'enabled' ) ) ) {
+		// Rewriting asset hosts under a builder editor sends the editor's own
+		// scripts to the CDN, where the copy can be stale or absent. (#281)
+		// Asked after the settings: it asks the page builders themselves
+		// (Elementor loads the page's document), wasted while this is off. (#1159)
+		if ( \XSpeed\Builder_Editor::is_active() ) {
 			return;
 		}
 		$opts = $this->get_settings();
@@ -254,7 +262,7 @@ final class CdnModule extends Module {
 						self::$buffering      = true;
 					}
 				},
-				9
+				self::CACHE_OFF_BUFFER_PRIORITY
 			);
 		}
 	}

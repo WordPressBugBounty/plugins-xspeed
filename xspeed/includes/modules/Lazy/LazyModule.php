@@ -178,13 +178,15 @@ final class LazyModule extends Module {
 			return;
 		}
 
-		// Never lazy-load inside a builder editor: the builder measures and
-		// positions elements it expects to be loaded. (#281)
-		if ( \XSpeed\Builder_Editor::is_active() ) {
+		if ( $this->plain_fields_empty( array_keys( self::PLAIN_FIELDS ) ) ) {
 			return;
 		}
 
-		if ( $this->plain_fields_empty( array_keys( self::PLAIN_FIELDS ) ) ) {
+		// Never lazy-load inside a builder editor: the builder measures and
+		// positions elements it expects to be loaded. (#281)
+		// Asked after the settings: it asks the page builders themselves
+		// (Elementor loads the page's document), wasted while this is off. (#1159)
+		if ( \XSpeed\Builder_Editor::is_active() ) {
 			return;
 		}
 		$opts = $this->get_settings();

@@ -329,7 +329,11 @@ final class Score {
 		if ( '' === trim( $api_key ) ) {
 			return new \WP_Error(
 				'xspeed_score_no_key',
-				__( 'GTmetrix requires an API key — there is no anonymous mode. Add one in the Score settings.', 'xspeed' ),
+				sprintf(
+					/* translators: %s: a WP-CLI command. */
+					__( 'GTmetrix needs your own API key, and none is saved. Switch back to Google PageSpeed Insights with: %s', 'xspeed' ),
+					"wp xspeed settings update score --values='{\"provider\":\"psi\"}'"
+				),
 				array( 'status' => 400 )
 			);
 		}
@@ -337,12 +341,15 @@ final class Score {
 		$response = wp_remote_post(
 			self::GTMETRIX_ENDPOINT,
 			array(
-				'timeout' => 30,
-				'headers' => array(
+				'timeout'     => 30,
+				// The key rides in the Authorization header, which WordPress
+				// re-sends to a redirect target. Starting a test answers 202. (#714)
+				'redirection' => 0,
+				'headers'     => array(
 					'Authorization' => self::gtmetrix_auth_header( $api_key ),
 					'Content-Type'  => 'application/vnd.api+json',
 				),
-				'body'    => self::gtmetrix_start_body( $url ),
+				'body'        => self::gtmetrix_start_body( $url ),
 			)
 		);
 
@@ -350,10 +357,14 @@ final class Score {
 			return $response;
 		}
 
+		// Only a 2xx starts a test. A redirect is refused before its body is
+		// read, so a success-shaped body on a 3xx records nothing. (#714)
 		$code = (int) wp_remote_retrieve_response_code( $response );
-		$json = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+		$json = ( $code >= 200 && $code < 300 )
+			? json_decode( (string) wp_remote_retrieve_body( $response ), true )
+			: null;
 
-		if ( $code >= 400 || ! is_array( $json ) ) {
+		if ( ! is_array( $json ) ) {
 			return new \WP_Error(
 				'xspeed_score_gtmetrix_failed',
 				sprintf(
@@ -395,12 +406,9 @@ final class Score {
 			);
 		}
 
-		$response = wp_remote_get(
+		$response = self::gtmetrix_get(
 			self::GTMETRIX_ENDPOINT . '/' . rawurlencode( (string) $pending['test_id'] ),
-			array(
-				'timeout' => 30,
-				'headers' => array( 'Authorization' => self::gtmetrix_auth_header( $api_key ) ),
-			)
+			$api_key
 		);
 
 		if ( is_wp_error( $response ) ) {
@@ -427,6 +435,71 @@ final class Score {
 		}
 
 		return $parsed;
+	}
+
+	/**
+	 * GET a GTmetrix API resource with the key, following a redirect only
+	 * when it stays on GTmetrix's own HTTPS host.
+	 *
+	 * A finished test answers 303 See Other to its report, so the poll needs
+	 * that hop. WordPress would follow it itself, but it re-sends the
+	 * Authorization header to any host a Location names, so the key would go
+	 * wherever a redirect pointed (#714). The hop is made here instead, and
+	 * only to gtmetrix.com.
+	 *
+	 * @return array<string,mixed>|\WP_Error
+	 */
+	private static function gtmetrix_get( string $url, string $api_key ) {
+		$api = (array) wp_parse_url( self::GTMETRIX_ENDPOINT );
+		for ( $hop = 0; $hop < 3; $hop++ ) {
+			$response = wp_remote_get(
+				$url,
+				array(
+					'timeout'     => 30,
+					'redirection' => 0,
+					'headers'     => array( 'Authorization' => self::gtmetrix_auth_header( $api_key ) ),
+				)
+			);
+			if ( is_wp_error( $response ) ) {
+				return $response;
+			}
+			$code = (int) wp_remote_retrieve_response_code( $response );
+			if ( $code < 300 || $code > 399 ) {
+				return $response;
+			}
+			// A 3xx is never handed back to the caller, whose parser would read
+			// its body as a test or report. It is followed or it is an error.
+			$location = trim( (string) wp_remote_retrieve_header( $response, 'location' ) );
+			if ( '' === $location || preg_match( '/[\r\n]/', $location ) ) {
+				return new \WP_Error(
+					'xspeed_score_gtmetrix_redirect',
+					__( 'GTmetrix answered with a redirect that could not be followed.', 'xspeed' ),
+					array( 'status' => 502 )
+				);
+			}
+			// Resolve "../reports/r1", "/api/…" and "//host/…" against the URL
+			// that answered (RFC 3986) before the host check, so the check
+			// always sees where the hop really goes.
+			$location = \XSpeed\Modules\Plugins\Plugin_Manager::resolve_relative( $location, $url );
+			$next     = (array) wp_parse_url( $location );
+			if ( '' === $location
+				|| 'https' !== strtolower( (string) ( $next['scheme'] ?? '' ) )
+				|| strtolower( (string) ( $next['host'] ?? '' ) ) !== strtolower( (string) $api['host'] )
+				|| ! empty( $next['port'] )
+				|| isset( $next['user'] ) || isset( $next['pass'] ) ) {
+				return new \WP_Error(
+					'xspeed_score_gtmetrix_redirect',
+					__( 'GTmetrix sent the request to another host. It was not followed.', 'xspeed' ),
+					array( 'status' => 502 )
+				);
+			}
+			$url = $location;
+		}
+		return new \WP_Error(
+			'xspeed_score_gtmetrix_redirect',
+			__( 'GTmetrix redirected too many times.', 'xspeed' ),
+			array( 'status' => 502 )
+		);
 	}
 
 	/* ------------------------------------------------------------------ */

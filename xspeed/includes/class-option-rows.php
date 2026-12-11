@@ -205,7 +205,7 @@ final class Option_Rows {
 	}
 
 	/**
-	 * Make the object cache's generation floor an autoloaded row, creating
+	 * Make the Redis object cache's generation floor an autoloaded row, creating
 	 * it at 1 (what a missing row reads as) where no flush wrote it yet.
 	 * The drop-in then finds it in the alloptions query instead of reading
 	 * it with a query of its own after Redis lost its counter. SQL, as the
@@ -220,7 +220,7 @@ final class Option_Rows {
 		$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery, PluginCheck.Security.DirectDB.UnescapedDBParameter -- the options API would route through the object cache; the table name is derived from $wpdb.
 			$wpdb->prepare(
 				"INSERT INTO {$table} (option_name, option_value, autoload) VALUES (%s, '1', 'yes') ON DUPLICATE KEY UPDATE autoload = 'yes'", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name is derived from $wpdb.
-				'xspeed_oc_generation'
+				'xspeed_oc_gen'
 			)
 		);
 		wp_cache_delete( 'alloptions', 'options' );
@@ -281,6 +281,13 @@ final class Option_Rows {
 		}
 		if ( ! self::$hooked && $names ) {
 			self::$hooked = true;
+			// `add_option` too, which fires before the row is written:
+			// `added_option` comes after `add_option_{$name}`, so a listener
+			// there read the new row as missing. Brotli's first Enable wrote
+			// its rules from the old "off" and left .htaccess without them
+			// (#1128). Forgetting early is safe: a read in between looks the
+			// row up as on a site that was never converted.
+			add_action( 'add_option', array( __CLASS__, 'added' ) );
 			add_action( 'added_option', array( __CLASS__, 'added' ) );
 		}
 	}
@@ -300,7 +307,7 @@ final class Option_Rows {
 		return $default;
 	}
 
-	/** A row added during the request is read from then on. */
+	/** A row being added during the request is read from then on. */
 	public static function added( $option ): void {
 		if ( is_string( $option ) ) {
 			unset( self::$absent[ $option ] );

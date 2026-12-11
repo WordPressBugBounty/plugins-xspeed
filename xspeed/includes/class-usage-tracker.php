@@ -212,8 +212,30 @@ if ( ! class_exists( __NAMESPACE__ . '\\Usage_Tracker' ) ) :
 			if ( false !== $details ) {
 				$body['deactivation_details'] = sanitize_text_field( $details );
 			}
+			// Most survey-only senders never opted in, so this is the only way
+			// to tell a user who left from a site that never chose xSpeed (#972).
+			$body['optional_data'] = $this->install_source();
 
 			$this->remote_post( $body );
+		}
+
+		/**
+		 * Where this install came from, in WPInsight's `optional_data` (#972).
+		 *
+		 * WPInsight keeps and shows `optional_data` per site but no field of
+		 * ours beyond its own schema, so the source has to ride there.
+		 * 'unknown' rather than '' when no host claimed the install: a site on
+		 * an xSpeed too old to send this has no `optional_data` at all, and
+		 * the two must not read the same. Not 'direct': a host that installs
+		 * xSpeed without recording itself (EmbedPress 4.7.3 does) looks the
+		 * same here as a person who installed it, so the absence of a claim
+		 * proves nothing about who did.
+		 *
+		 * @return array{installed_by:string}
+		 */
+		private function install_source() {
+			$slug = class_exists( __NAMESPACE__ . '\\Settings' ) ? Settings::installed_by() : '';
+			return array( 'installed_by' => '' !== $slug ? $slug : 'unknown' );
 		}
 
 		/**
@@ -350,6 +372,8 @@ if ( ! class_exists( __NAMESPACE__ . '\\Usage_Tracker' ) ) :
 			if ( ! empty( $config ) ) {
 				$body['xspeed_config'] = $config;
 			}
+
+			$body['optional_data'] = $this->install_source();
 
 			return $body;
 		}

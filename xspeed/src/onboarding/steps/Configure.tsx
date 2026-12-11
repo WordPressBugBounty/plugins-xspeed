@@ -525,9 +525,9 @@ export function ConfigureStep({
           <p className="m-0">
             If you choose &ldquo;Apply &amp; Continue&rdquo;, xSpeed sends your
             site URL and name, your admin email address, WordPress, PHP and
-            server versions, active and inactive plugins, active theme, and
-            which xSpeed features you use to our usage-tracking service (WP
-            Insights). We use it to keep xSpeed compatible with popular plugins
+            server versions, active and inactive plugins, active theme,
+            which plugin installed xSpeed, and which xSpeed features you use
+            to our usage-tracking service (WP Insights). We use it to keep xSpeed compatible with popular plugins
             and themes, and may email you xSpeed news and offers.
           </p>
         </div>

@@ -453,30 +453,6 @@ export const PRO_DEMOS: Record<string, ProDemo> = {
     ],
   },
 
-  // ── Health · PageSpeed ──────────────────────────────────────────────
-  'health-pagespeed': {
-    id: 'health-pagespeed',
-    title: 'Real scores, in your dashboard',
-    subtitle:
-      'Run Google PageSpeed on any URL and watch Core Web Vitals from real visitors — without leaving xSpeed.',
-    icon: 'Gauge',
-    mock: {
-      kind: 'chart',
-      headline: '98',
-      headlineNote: 'PageSpeed score · mobile',
-      bars: [
-        { label: 'LCP', value: 92 },
-        { label: 'CLS', value: 99 },
-        { label: 'INP', value: 95 },
-      ],
-    },
-    points: [
-      { icon: 'Gauge', text: 'Run Google PSI on any URL — scores + Core Web Vitals, cached 24h.' },
-      { icon: 'Eye', text: 'Real-User Monitoring: LCP / CLS / INP from actual visitors, per-URL percentiles.' },
-      { icon: 'HeartPulse', text: 'Performance Health flags regressions against a 7-day baseline.' },
-    ],
-  },
-
   // ── Optimization · Resource Hints ───────────────────────────────────
   'hints-speculation': {
     id: 'hints-speculation',

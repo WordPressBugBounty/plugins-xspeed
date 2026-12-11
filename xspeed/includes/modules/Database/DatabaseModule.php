@@ -25,6 +25,14 @@ final class DatabaseModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/**
+	 * The hook name of Database_Cleaner::CRON_HOOK, spelled out here. Reading
+	 * the constant there loaded that 27 KB class on every page view,
+	 * which a host with a full opcache compiles each time (#1159).
+	 * ModuleHookNamesTest keeps the two equal.
+	 */
+	public const CLEANUP_HOOK = 'xspeed_database_cleanup';
+
 	public function ui_metadata(): array {
 		return array(
 			'label'        => __( 'Database', 'xspeed' ),
@@ -217,7 +225,7 @@ final class DatabaseModule extends Module {
 	public function boot(): void {
 		self::$configured_revisions = defined( 'WP_POST_REVISIONS' ) ? constant( 'WP_POST_REVISIONS' ) : null;
 		add_filter( 'wp_revisions_to_keep', array( __CLASS__, 'filter_revisions_to_keep' ), 10, 2 );
-		add_action( Database_Cleaner::CRON_HOOK, array( Database_Cleaner::class, 'cron_tick' ) );
+		add_action( self::CLEANUP_HOOK, array( Database_Cleaner::class, 'cron_tick' ) );
 		add_action( 'update_option_xspeed_module_database', array( $this, 'on_settings_change' ), 10, 2 );
 		add_action( 'add_option_xspeed_module_database', array( $this, 'on_settings_added' ), 10, 2 );
 	}

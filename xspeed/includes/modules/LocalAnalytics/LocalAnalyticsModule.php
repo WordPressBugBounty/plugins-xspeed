@@ -151,11 +151,15 @@ final class LocalAnalyticsModule extends Module {
 			|| ( defined( 'DOING_CRON' ) && DOING_CRON )
 			|| ( defined( 'REST_REQUEST' ) && REST_REQUEST )
 			|| ( function_exists( 'is_customize_preview' ) && is_customize_preview() )
-			|| \XSpeed\Builder_Editor::is_active()
 		) {
 			return;
 		}
 		if ( $this->plain_fields_empty( array( 'enabled' ) ) || empty( $this->get_setting( 'enabled', false ) ) ) {
+			return;
+		}
+		// Asked after the settings: it asks the page builders themselves
+		// (Elementor loads the page's document), wasted while this is off. (#1159)
+		if ( \XSpeed\Builder_Editor::is_active() ) {
 			return;
 		}
 

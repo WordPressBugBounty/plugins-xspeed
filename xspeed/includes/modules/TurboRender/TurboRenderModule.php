@@ -320,9 +320,8 @@ final class TurboRenderModule extends Module {
 		// That filter fires only when the page cache stores a page. With the
 		// cache off, or on a URL it excludes, nothing else hands us the HTML,
 		// so open our own buffer then (#507), the way Combine CSS does (#195).
-		// Combine's buffer opens first and is the outer one, so this pass
-		// runs before it there: harmless, since we only add a <style> to
-		// <head>, which Combine leaves in place.
+		// Combine's buffer opens later and is the inner one, so it runs
+		// first, as on the cached path (5 before 8).
 		add_action( 'template_redirect', array( $this, 'maybe_buffer' ), 1 );
 	}
 

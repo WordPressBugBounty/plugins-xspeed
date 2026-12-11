@@ -27,6 +27,14 @@ final class PreloaderModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/**
+	 * The hook name of Preloader::CRON_HOOK, spelled out here. Reading
+	 * the constant there loaded that 54 KB class on every page view,
+	 * which a host with a full opcache compiles each time (#1159).
+	 * ModuleHookNamesTest keeps the two equal.
+	 */
+	public const TICK_HOOK = 'xspeed_preloader_tick';
+
 	/** See Module::PLAIN_FIELDS. */
 	public const PLAIN_FIELDS = array(
 		'warm_on_publish' => true,
@@ -260,7 +268,7 @@ final class PreloaderModule extends Module {
 	 * The real boot body — see boot() for why it runs on `init`.
 	 */
 	public function boot_on_init(): void {
-		add_action( Preloader::CRON_HOOK, array( Preloader::class, 'tick' ) );
+		add_action( self::TICK_HOOK, array( Preloader::class, 'tick' ) );
 		add_action( 'xspeed_preloader_recurring', array( Preloader::class, 'recurring_kickoff' ) );
 
 		// Apply schedule changes immediately whenever this module's

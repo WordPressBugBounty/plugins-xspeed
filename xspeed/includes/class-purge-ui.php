@@ -488,18 +488,62 @@ final class Purge_Ui {
 
 	/** Admin surfaces: the row action and the editor button land here. */
 	public static function render_admin_notice(): void {
-		if ( ! self::user_can_purge() ) {
+		if ( ! self::user_can_purge() || self::is_meta_box_loader() ) {
 			return;
 		}
 		$result = self::take_result();
 		if ( null === $result ) {
+			self::render_kept_notice();
 			return;
 		}
+		// This notice already says whether the purge kept anything.
+		delete_transient( Cache::KEPT_NOTICE_KEY . get_current_user_id() );
 		printf(
 			'<div class="notice notice-%1$s is-dismissible"><p>%2$s</p></div>',
 			self::cleared_anything( $result ) ? 'success' : 'info',
 			esc_html( self::message( $result ) )
 		);
+	}
+
+	/**
+	 * A purge this user caused kept cached pages: an admin-bar Purge All,
+	 * which answers before it runs, or the purge behind a post save, which
+	 * the block editor reports as a plain "Post updated" (#1128).
+	 */
+	private static function render_kept_notice(): void {
+		// The block editor hides admin notices, so printing (and deleting)
+		// the warning there loses it: leave it for the next screen.
+		if ( self::is_block_editor_screen() ) {
+			return;
+		}
+		$key  = Cache::KEPT_NOTICE_KEY . get_current_user_id();
+		$kept = get_transient( $key );
+		if ( ! is_array( $kept ) ) {
+			return;
+		}
+		delete_transient( $key );
+		printf(
+			'<div class="notice notice-warning is-dismissible"><p>%s</p></div>',
+			esc_html__( 'xSpeed: the last purge could not remove every cached page, so visitors may still get old copies of some pages. A cache file was locked or could not be deleted. Purge again; if this keeps happening, check that the web server can write to wp-content/cache. Tools › Logs has the details.', 'xspeed' )
+		);
+	}
+
+	/**
+	 * The block editor saves meta boxes by posting to post.php in a hidden
+	 * frame. That request fires `admin_notices` too, so a notice rendered
+	 * there is consumed where nobody sees it (#1128).
+	 */
+	private static function is_meta_box_loader(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only the presence of the flag is read; nothing is changed.
+		return isset( $_REQUEST['meta-box-loader'] );
+	}
+
+	private static function is_block_editor_screen(): bool {
+		if ( ! function_exists( 'get_current_screen' ) ) {
+			return false;
+		}
+		$screen = get_current_screen();
+		return is_object( $screen ) && method_exists( $screen, 'is_block_editor' ) && $screen->is_block_editor();
 	}
 
 	/**

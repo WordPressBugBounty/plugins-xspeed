@@ -6,7 +6,7 @@
  * The contract, shared with the React shell (src/components/deepLink.ts):
  *
  *   #cache                                     panel
- *   #health/pagespeed                          panel + tab
+ *   #health/visitors                           panel + tab
  *   #cache?focus=cache:cache_expiry            panel + scroll/blink control
  *   #cache?focus=cache:cache_expiry&suggest=24 …and offer that value
  *

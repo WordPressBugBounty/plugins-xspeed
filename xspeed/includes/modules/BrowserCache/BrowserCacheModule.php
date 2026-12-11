@@ -79,8 +79,8 @@ final class BrowserCacheModule extends Module {
 		Browser_Cache::apply( ! empty( $new['enabled'] ), $new );
 		// Settings just changed — TTL values likely differ, so the
 		// currently-cached "probe says headers active" answer is stale.
-		// Clear the transient so the next dashboard load re-probes.
-		delete_transient( 'xspeed_browser_cache_probe' );
+		// Clear it so the next dashboard load re-probes.
+		\XSpeed\Durable_Memo::delete( 'browser_cache_probe' );
 	}
 
 	public function on_settings_added( $name, $value ): void {
@@ -88,7 +88,7 @@ final class BrowserCacheModule extends Module {
 			return;
 		}
 		Browser_Cache::apply( ! empty( $value['enabled'] ), $value );
-		delete_transient( 'xspeed_browser_cache_probe' );
+		\XSpeed\Durable_Memo::delete( 'browser_cache_probe' );
 	}
 
 	public function ui_notices(): array {

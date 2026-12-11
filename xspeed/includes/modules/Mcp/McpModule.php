@@ -62,6 +62,15 @@ class McpModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/*
+	 * Hub_Plugin_Management_Request's HOOK, DAILY_HOOK and
+	 * DAILY_CHECKED_OPTION, copied so boot() can hook them without loading
+	 * that class (#1180). McpBootHooksTest keeps them equal.
+	 */
+	public const PM_REQUEST_HOOK          = 'xspeed_hub_pm_request';
+	public const PM_REQUEST_DAILY_HOOK    = 'xspeed_hub_pm_request_daily';
+	public const PM_REQUEST_DAILY_CHECKED = 'xspeed_hub_pm_daily_checked';
+
 	/**
 	 * Every rewrite rule this module registers, in registration order.
 	 *
@@ -224,23 +233,66 @@ class McpModule extends Module {
 		return array();
 	}
 
+	/**
+	 * The plugin-management daily check, on `init`.
+	 *
+	 * Hub_Plugin_Management_Request::maybe_schedule_daily() returns at once
+	 * unless a day has passed since it last ran. The same test is made here
+	 * first, so the rest of the day no request loads that class (#1180).
+	 */
+	public static function maybe_schedule_pm_daily(): void {
+		if ( time() - (int) get_option( self::PM_REQUEST_DAILY_CHECKED, 0 ) < DAY_IN_SECONDS ) {
+			return;
+		}
+		Hub_Plugin_Management_Request::maybe_schedule_daily();
+	}
+
 	public function boot(): void {
+		/*
+		 * The callbacks below belong to Mcp_Hub, Hub_Permission_Upgrade,
+		 * Plugins_Changed and Mcp_Approvals, but are hooked here by class
+		 * name with the hook names spelled out, so none of those files loads
+		 * until WordPress runs one of the hooks. Reading a constant or calling
+		 * their own register()/boot() loaded about 130 KB of PHP on every
+		 * page view, which a host whose opcache is full compiles each time
+		 * (#1159). McpBootHooksTest keeps these equal to what those methods
+		 * register.
+		 */
 		add_action( 'rest_api_init', array( $this, 'register_rest' ) );
-		add_action( Mcp_Pairing::TOKEN_CHANGED_ACTION, array( Mcp_Hub::class, 'on_token_changed' ) );
+		add_action( 'xspeed_mcp_token_changed', array( Mcp_Hub::class, 'on_token_changed' ) );
 		// "Upgrade permission" from xSpeed Hub: hands the site its grant key.
-		Hub_Permission_Upgrade::register();
+		// Hub_Permission_Upgrade::register().
+		add_action( 'admin_post_xspeed_hub_permission_upgrade', array( Hub_Permission_Upgrade::class, 'handle' ) );
+		add_action( 'admin_post_nopriv_xspeed_hub_permission_upgrade', array( Hub_Permission_Upgrade::class, 'handle_signed_out' ) );
 		// The site asks the Hub for plugin management in the background, with
 		// no notice in wp-admin; a person approves it on the Hub (#732).
-		Hub_Plugin_Management_Request::register();
+		// Hub_Plugin_Management_Request::register(), spelled out. Its daily
+		// check runs on `init` on every request, so maybe_schedule_pm_daily()
+		// reads the option first and loads the class once a day (#1180).
+		add_action( self::PM_REQUEST_HOOK, array( Hub_Plugin_Management_Request::class, 'run' ) );
+		add_action( self::PM_REQUEST_DAILY_HOOK, array( Hub_Plugin_Management_Request::class, 'run' ) );
+		add_action( 'init', array( self::class, 'maybe_schedule_pm_daily' ), 20 );
+		add_action( 'admin_init', array( Hub_Plugin_Management_Request::class, 'on_admin_init' ), 50 );
 		// A finished xSpeed Scan is sent to the Hub from a cron event, and
 		// retried once on an admin page load (see Mcp_Hub::queue_scan_notice).
-		add_action( Mcp_Hub::SCAN_NOTICE_HOOK, array( Mcp_Hub::class, 'send_scan_notice' ) );
+		add_action( 'xspeed_hub_scan_notice', array( Mcp_Hub::class, 'send_scan_notice' ) );
 		add_action( 'admin_init', array( Mcp_Hub::class, 'maybe_retry_scan_notice' ) );
 		// A plugin activated, deactivated, deleted, installed or updated is
 		// reported to the Hub within seconds, not on its daily pass (#952).
-		Plugins_Changed::boot();
+		// Plugins_Changed::boot().
+		add_action( 'activated_plugin', array( Plugins_Changed::class, 'on_plugin_file' ), 10, 1 );
+		add_action( 'deactivated_plugin', array( Plugins_Changed::class, 'on_plugin_file' ), 10, 1 );
+		add_action( 'deleted_plugin', array( Plugins_Changed::class, 'on_deleted' ), 10, 2 );
+		add_action( 'upgrader_process_complete', array( Plugins_Changed::class, 'on_upgrader' ), 10, 2 );
+		foreach ( array( 'wpdeveloper_licensing_activated', 'wpdeveloper_licensing_deactivated', 'wpdeveloper_licensing_checked', 'wpdeveloper_licensing_status_checked' ) as $event ) {
+			add_action( $event, array( Plugins_Changed::class, 'on_licensing_event' ), 10, 3 );
+		}
+		add_action( 'xspeed_hub_plugins_changed', array( Plugins_Changed::class, 'clean_legacy' ) );
 		// The owner's Approve / Deny for destructive MCP actions.
-		Mcp_Approvals::boot();
+		// Mcp_Approvals::boot().
+		add_action( 'admin_post_xspeed_mcp_approval', array( Mcp_Approvals::class, 'handle_decision' ) );
+		add_action( 'admin_notices', array( Mcp_Approvals::class, 'render_notices' ) );
+		add_action( 'xspeed_admin_notices', array( Mcp_Approvals::class, 'render_notices' ) );
 		// The licence state of each plugin that registered one, for the
 		// `licence` field of `wp xspeed plugins list` (#952, #954). Harmless
 		// where nothing applies the filter yet.
@@ -790,6 +842,12 @@ class McpModule extends Module {
 		}
 
 		$path = trim( $path, '/' );
+
+		// Both documents live under this prefix. Most requests stop here,
+		// before Mcp_Pairing is loaded for its path constant (#1180).
+		if ( 0 !== strpos( $path, '.well-known/oauth-' ) ) {
+			return $none;
+		}
 
 		// trim() above already dropped a trailing slash, so `/xspeed/mcp/`
 		// still matches — and so does the root form with one.

@@ -44,28 +44,39 @@ final class Rest_Manager {
 		add_action(
 			'rest_api_init',
 			static function () use ( $module ) {
-				$routes = $module->rest_routes();
-				if ( empty( $routes ) ) {
-					return;
-				}
-				$slug = $module->slug();
-				foreach ( $routes as $route ) {
-					$path = '/' . trim( $slug, '/' ) . '/' . ltrim( $route['path'] ?? '', '/' );
-					$path = rtrim( $path, '/' );
-
-					$args = array(
-						'methods'             => $route['methods'] ?? 'GET',
-						'callback'            => self::wrap_callback( $module, $route ),
-						'permission_callback' => self::wrap_permission( $module, $route ),
-					);
-					if ( isset( $route['args'] ) ) {
-						$args['args'] = $route['args'];
-					}
-
-					register_rest_route( self::NAMESPACE_V1, $path, $args );
-				}
+				self::register_routes( $module );
 			}
 		);
+	}
+
+	/**
+	 * Register the routes $module declares, on `rest_api_init`.
+	 *
+	 * Module_Registry hooks this for every module it boots, so that a page
+	 * view, which never reaches `rest_api_init`, does not load this class
+	 * (#1180).
+	 */
+	public static function register_routes( Module $module ): void {
+		$routes = $module->rest_routes();
+		if ( empty( $routes ) ) {
+			return;
+		}
+		$slug = $module->slug();
+		foreach ( $routes as $route ) {
+			$path = '/' . trim( $slug, '/' ) . '/' . ltrim( $route['path'] ?? '', '/' );
+			$path = rtrim( $path, '/' );
+
+			$args = array(
+				'methods'             => $route['methods'] ?? 'GET',
+				'callback'            => self::wrap_callback( $module, $route ),
+				'permission_callback' => self::wrap_permission( $module, $route ),
+			);
+			if ( isset( $route['args'] ) ) {
+				$args['args'] = $route['args'];
+			}
+
+			register_rest_route( self::NAMESPACE_V1, $path, $args );
+		}
 	}
 
 	/**

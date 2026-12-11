@@ -15,9 +15,9 @@
  * that the site has not set itself, and the panel shows which keys were
  * carried over and which were not. The licence `token` is never read out.
  *
- * Settings xSpeed cannot run yet (Cluster, replication, Sentinel, TLS) block
- * the switch instead of being dropped: connecting to one node of a cluster
- * would look like it works while caching into the wrong place. (#938, #685)
+ * Sentinel, replication and TLS map to the topology fields (#1130). A
+ * Cluster blocks the switch instead of being dropped: its clean-up would
+ * reach one node only. (#938, #685)
  *
  * @package XSpeed
  */
@@ -43,11 +43,9 @@ final class Redis_Config_Import {
 	 * list on purpose: it is a licence key and is never shown.
 	 */
 	private const NOT_CARRIED = array(
-		'serializer',
 		'compression',
 		'prefetch',
 		'split_alloptions',
-		'maxttl',
 		'queryttl',
 		'async_flush',
 		'analytics',
@@ -243,18 +241,55 @@ final class Redis_Config_Import {
 			$carried[] = 'password';
 		}
 
-		// What xSpeed cannot run yet. Each one stops the switch.
+		/*
+		 * Sentinel, replication and TLS are carried over through the
+		 * topology fields, which the drop-in runs. Refusing them left the
+		 * admin only one way out, deactivating the plugin by hand, and its
+		 * deactivation empties the database. (#1130) A Cluster still stops
+		 * the switch: the clean-up and a later restore delete the old
+		 * plugin's keys with a SCAN on one server, which on a cluster misses
+		 * the keys on every other primary.
+		 */
+		$topology = in_array( 'redis_topology', $fields, true ) && in_array( 'redis_scheme', $fields, true )
+			? Redis_Topology::from_ocp_config( $config )
+			: null;
 		if ( ! empty( $config['cluster'] ) ) {
-			$blockers[] = __( 'It connects to a Redis Cluster. xSpeed does not support Redis Cluster yet.', 'xspeed' );
-		}
-		if ( ! empty( $config['servers'] ) ) {
-			$blockers[] = __( 'It connects to a primary and replica servers (`servers`). xSpeed does not support replication yet.', 'xspeed' );
-		}
-		if ( ! empty( $config['sentinels'] ) ) {
-			$blockers[] = __( 'It connects through Redis Sentinel. xSpeed does not support Sentinel yet.', 'xspeed' );
-		}
-		if ( 'tls' === $scheme || ! empty( $config['tls_options'] ) ) {
-			$blockers[] = __( 'It connects to Redis over TLS. xSpeed does not support TLS connections yet.', 'xspeed' );
+			$blockers[] = __( 'It connects to a Redis Cluster. xSpeed can run a Redis Cluster, but cannot yet clear the old plugin\'s keys on every node, which a switch and a later restore need. Enter the cluster in the xSpeed object cache settings yourself instead.', 'xspeed' );
+		} elseif ( null !== $topology ) {
+			foreach ( array( 'redis_topology', 'redis_servers', 'redis_sentinel_service', 'redis_scheme', 'redis_tls_verify', 'redis_tls_ca', 'redis_tls_cert', 'redis_tls_key' ) as $field ) {
+				if ( array_key_exists( $field, $topology['settings'] ) ) {
+					$settings[ $field ] = $topology['settings'][ $field ];
+				}
+			}
+			if ( 'replication' === ( $topology['settings']['redis_topology'] ?? '' ) ) {
+				// The primary is the first of `servers`, not `host`.
+				$host = (string) $topology['settings']['redis_host'];
+				$port = (int) $topology['settings']['redis_port'];
+			}
+			foreach ( array( 'sentinels', 'service', 'servers', 'tls_options' ) as $key ) {
+				if ( array_key_exists( $key, $config ) ) {
+					$carried[] = $key;
+				}
+			}
+			foreach ( $topology['ignored'] as $key ) {
+				$not_carried[] = $key;
+			}
+			if ( ! empty( $config['servers'] ) && ! isset( $topology['settings']['redis_topology'] ) && empty( $config['sentinels'] ) ) {
+				$blockers[] = __( 'It lists replica servers (`servers`) xSpeed could not read.', 'xspeed' );
+			}
+			if ( 'tls' === $scheme ) {
+				$settings['redis_scheme'] = 'tls';
+			}
+		} else {
+			if ( ! empty( $config['servers'] ) ) {
+				$blockers[] = __( 'It connects to a primary and replica servers (`servers`). xSpeed does not support replication yet.', 'xspeed' );
+			}
+			if ( ! empty( $config['sentinels'] ) ) {
+				$blockers[] = __( 'It connects through Redis Sentinel. xSpeed does not support Sentinel yet.', 'xspeed' );
+			}
+			if ( 'tls' === $scheme || ! empty( $config['tls_options'] ) ) {
+				$blockers[] = __( 'It connects to Redis over TLS. xSpeed does not support TLS connections yet.', 'xspeed' );
+			}
 		}
 		if ( null !== $db && ( $db < 0 || $db > 15 ) ) {
 			/* translators: %d: Redis database number. */
@@ -294,6 +329,21 @@ final class Redis_Config_Import {
 		if ( array_key_exists( 'persistent', $config ) ) {
 			$settings['persistent'] = (bool) $config['persistent'];
 			$carried[]              = 'persistent';
+		}
+		// Memory settings (#935). A serializer or lifetime xSpeed cannot
+		// take as it is (msgpack, a negative number) is listed back.
+		if ( isset( $config['maxttl'] ) && is_numeric( $config['maxttl'] ) && (int) $config['maxttl'] >= 0 && in_array( 'maxttl', $fields, true ) ) {
+			$settings['maxttl'] = (int) min( 31536000, (int) $config['maxttl'] );
+			$carried[]          = 'maxttl';
+		} elseif ( array_key_exists( 'maxttl', $config ) ) {
+			$not_carried[] = 'maxttl';
+		}
+		$serializer = isset( $config['serializer'] ) && is_string( $config['serializer'] ) ? strtolower( $config['serializer'] ) : '';
+		if ( in_array( $serializer, array( 'php', 'igbinary' ), true ) && in_array( 'serializer', $fields, true ) ) {
+			$settings['serializer'] = $serializer;
+			$carried[]              = 'serializer';
+		} elseif ( array_key_exists( 'serializer', $config ) ) {
+			$not_carried[] = 'serializer';
 		}
 
 		/*

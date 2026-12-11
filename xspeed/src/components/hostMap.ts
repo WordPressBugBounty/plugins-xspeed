@@ -42,8 +42,8 @@ export const CHILD_TO_HOST: Record<string, HostTarget> = {
   // Health (host: health)
   analytics: { host: 'health', subtab: 'cache' },
   rum: { host: 'health', subtab: 'visitors' },
-  pagespeed: { host: 'health', subtab: 'pagespeed' },
-  'performance-health': { host: 'health', subtab: 'pagespeed' },
+  // Pro's `pagespeed` module is hidden (#878), so it needs no host.
+  'performance-health': { host: 'health', subtab: 'visitors' },
   recommendations: { host: 'health' },
   // Cache coverage — hosted in the "Advanced Cache" row (cache-coverage),
   // NOT the Page Cache page (FBS-83633).

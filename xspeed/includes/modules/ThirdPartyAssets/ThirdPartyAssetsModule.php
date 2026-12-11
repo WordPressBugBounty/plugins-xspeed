@@ -32,10 +32,32 @@ final class ThirdPartyAssetsModule extends Module {
 	public const TIER    = self::TIER_FREE;
 	public const VERSION = '1.0.0';
 
+	/**
+	 * The hook name of Third_Party_Assets::FETCH_HOOK and
+	 * REFRESH_HOOK, spelled out here. Reading
+	 * the constant there loaded that 36 KB class on every page view,
+	 * which a host with a full opcache compiles each time (#1159).
+	 * ModuleHookNamesTest keeps the two equal.
+	 */
+	public const FETCH_HOOK   = 'xspeed_tpa_fetch';
+	public const REFRESH_HOOK = 'xspeed_tpa_refresh';
+
 	/** See Module::PLAIN_FIELDS. */
 	public const PLAIN_FIELDS = array(
 		'enabled' => false,
 	);
+
+	/**
+	 * template_redirect priority of the cache-off buffer.
+	 *
+	 * PHP runs the buffer opened last first. This pass must run before
+	 * Combine CSS, as it does on the cached path (3 before 5), so Combine
+	 * sees the local copy and not the other host's URL. Combine opens at
+	 * Css_Combine_Buffer::BUFFER_PRIORITY, so this opens after it. Spelled
+	 * out rather than derived so a page view does not load that class;
+	 * CssCombineBufferTest keeps the two in order.
+	 */
+	public const CACHE_OFF_BUFFER_PRIORITY = 11;
 
 	/** Guards the cache-off buffer so it processes exactly once per request. */
 	private static $buffering = false;
@@ -107,8 +129,8 @@ final class ThirdPartyAssetsModule extends Module {
 	public function boot(): void {
 		// The cron callbacks must exist on every request, including cron
 		// itself. They read settings only when they run, after init.
-		add_action( Third_Party_Assets::FETCH_HOOK, array( $this, 'run_fetch' ) );
-		add_action( Third_Party_Assets::REFRESH_HOOK, array( $this, 'run_refresh' ) );
+		add_action( self::FETCH_HOOK, array( $this, 'run_fetch' ) );
+		add_action( self::REFRESH_HOOK, array( $this, 'run_refresh' ) );
 		// Deferred to init, so reading settings does not translate labels
 		// before the text domain can load.
 		add_action( 'init', array( $this, 'boot_on_init' ) );
@@ -123,11 +145,15 @@ final class ThirdPartyAssetsModule extends Module {
 			|| ( defined( 'DOING_AJAX' ) && DOING_AJAX )
 			|| ( defined( 'DOING_CRON' ) && DOING_CRON )
 			|| ( defined( 'REST_REQUEST' ) && REST_REQUEST )
-			|| \XSpeed\Builder_Editor::is_active()
 		) {
 			return;
 		}
 		if ( $this->plain_fields_empty( array( 'enabled' ) ) ) {
+			return;
+		}
+		// Asked after the settings: it asks the page builders themselves
+		// (Elementor loads the page's document), wasted while this is off. (#1159)
+		if ( \XSpeed\Builder_Editor::is_active() ) {
 			return;
 		}
 		$opts = $this->get_settings();
@@ -173,7 +199,7 @@ final class ThirdPartyAssetsModule extends Module {
 					)
 				);
 			},
-			9
+			self::CACHE_OFF_BUFFER_PRIORITY
 		);
 	}
 

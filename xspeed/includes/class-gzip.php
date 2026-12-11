@@ -131,7 +131,7 @@ class Gzip {
 	 * @return bool|null
 	 */
 	public static function probe_active() {
-		$cached = get_transient( 'xspeed_gzip_active' );
+		$cached = Durable_Memo::get( 'gzip_active' );
 		if ( '?' === $cached ) {
 			return null;
 		}
@@ -161,7 +161,7 @@ class Gzip {
 		);
 
 		if ( is_wp_error( $res ) || 200 !== (int) wp_remote_retrieve_response_code( $res ) ) {
-			set_transient( 'xspeed_gzip_active', '?', MINUTE_IN_SECONDS );
+			Durable_Memo::set( 'gzip_active', '?', MINUTE_IN_SECONDS );
 			return null;
 		}
 
@@ -181,7 +181,7 @@ class Gzip {
 			$active = is_string( $body ) && 0 === strncmp( $body, "\x1f\x8b", 2 );
 		}
 
-		set_transient( 'xspeed_gzip_active', $active ? '1' : '0', HOUR_IN_SECONDS );
+		Durable_Memo::set( 'gzip_active', $active ? '1' : '0', HOUR_IN_SECONDS );
 		return $active;
 	}
 }

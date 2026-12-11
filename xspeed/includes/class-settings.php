@@ -175,10 +175,24 @@ class Settings {
 	public static function installed_by(): string {
 		$recorded = get_option( self::INSTALLER_OPTION, '' );
 		if ( is_string( $recorded ) && '' !== $recorded ) {
-			return sanitize_key( $recorded );
+			return self::host_slug( $recorded );
 		}
 		$slug = get_option( self::INSTALLED_BY_OPTION, '' );
-		return is_string( $slug ) ? sanitize_key( $slug ) : '';
+		return is_string( $slug ) ? self::host_slug( $slug ) : '';
+	}
+
+	/** Longest host slug kept; a plugin directory slug is far shorter. */
+	public const HOST_SLUG_MAX = 64;
+
+	/**
+	 * A host's slug as stored and reported: a key, at most HOST_SLUG_MAX
+	 * characters. Any plugin can write the option, and the value leaves the
+	 * site in usage data, so its size is ours to bound (#972 review).
+	 *
+	 * @param string $slug Raw option value.
+	 */
+	private static function host_slug( string $slug ): string {
+		return substr( sanitize_key( $slug ), 0, self::HOST_SLUG_MAX );
 	}
 
 	/**
@@ -191,7 +205,7 @@ class Settings {
 	 */
 	public static function consume_installed_by( string $profile ): void {
 		$slug = get_option( self::INSTALLED_BY_OPTION, '' );
-		$slug = is_string( $slug ) ? sanitize_key( $slug ) : '';
+		$slug = is_string( $slug ) ? self::host_slug( $slug ) : '';
 
 		if ( '' !== $slug && self::PROFILE_NONE !== $profile ) {
 			// A fresh install someone claimed. Worth keeping: it is what

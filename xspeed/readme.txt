@@ -2,9 +2,9 @@
 Contributors: asif2bd, wpdevteam, seakashdiu, tushar284, hurayraiit, alimuzzamanalim
 Tags: cache, performance, page speed, optimization, mcp
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.5.1
+Stable tag: 1.5.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -212,7 +212,7 @@ Yes. Either toggle the option off in the admin UI, enable `WP_DEBUG` (xSpeed Cac
 
 = Does xSpeed Cache send my data anywhere? =
 
-By default, no. The only request is a check to your own site's home URL to confirm GZIP is active. Everything else, including usage analytics, speed tests, xSpeed Scan, Cloudflare and click-to-play video posters, runs only after you turn it on or press a button. Each service is listed in the External services section.
+By default, no. The only request is a check to your own site's home URL to confirm GZIP is active. Everything else, including usage analytics, compatibility rule updates, speed tests, xSpeed Scan, Cloudflare and click-to-play video posters, runs only after you turn it on or press a button. Each service is listed in the External services section.
 
 == Screenshots ==
 
@@ -229,7 +229,14 @@ By default, no. The only request is a check to your own site's home URL to confi
 
 Out of the box, xSpeed Cache contacts only your own site (the gzip probe below). Every other service on this list runs only after an administrator turns it on, connects it or presses a button. None of them runs on a fresh install.
 
-Usage analytics starts only after an administrator agrees to it. The setup wizard's Configure step says that clicking Apply & Continue shares usage data, with a "What we collect?" link that lists it. Skip the step and nothing is sent. xSpeed Cache → Settings → Privacy & usage data turns it on or off at any time. Turning it off stops all sending and clears the scheduled send. The deactivation survey is separate and sends nothing unless you click Submit. Speed tests and xSpeed Scan run only when you press Test or Scan, never on a schedule.
+Usage analytics starts only after an administrator agrees to it. The setup wizard's Configure step says that clicking Apply & Continue shares usage data, with a "What we collect?" link that lists it. Skip the step and nothing is sent. xSpeed Cache → Settings → Privacy & usage data turns it on or off at any time. Turning it off stops all sending and clears the scheduled send. The deactivation survey is separate and sends nothing unless you click Submit. xSpeed Scan runs only when you press Scan, and speed tests only when one is started from WP-CLI or by an MCP client you connected. Neither runs on a schedule.
+
+= Compatibility rules (app.xspeedcache.com) =
+
+* **What it does:** Downloads a signed list of scripts that Defer JS and Delay JS must leave alone, so a fix for a script that breaks reaches your site without waiting for an xSpeed update. The list can only keep more scripts unchanged; it cannot change your settings.
+* **When it runs:** Only after an administrator turns on xSpeed Cache → Tools → Compatibility rules → Download compatibility rule updates. It is off by default. After that, once a week, once after each xSpeed update, and when you press refresh in WP-CLI. Turning it off stops all requests.
+* **What is sent:** A plain HTTPS `GET` whose user agent names the xSpeed version. No site address, cookies or visitor data.
+* **Where the request goes:** app.xspeedcache.com, operated by WPDeveloper. [Terms](https://wpdeveloper.com/terms-and-conditions/), [Privacy](https://wpdeveloper.com/privacy-policy/).
 
 = Self-hosted gzip probe =
 
@@ -262,14 +269,14 @@ Usage analytics starts only after an administrator agrees to it. The setup wizar
 
 * **What it does:** Tells WPDeveloper which WordPress setups and xSpeed features are in use, so we can fix what breaks.
 * **When it runs:** Only after an administrator clicks Apply & Continue in the setup wizard or turns on usage data in Settings → Privacy & usage data. It checks once a day and sends only what changed since the last send, and sends once more when the plugin is deactivated.
-* **What is sent:** The site URL and name, WordPress and PHP versions, site language, charset, text direction, multisite status, server software, active and inactive plugins, theme name and version, the xSpeed version and xSpeed's own settings. The send when you turn the switch on, and the one at deactivation, also include the email address and display name of the administrator who did it. The daily send runs without a logged-in user, so it has no email or name. Page content is never sent.
-* **Deactivation survey:** If you pick a reason and click Submit when deactivating, the reason and any text you typed are sent. With analytics off, the survey sends only the reason, your text, the site URL, the WordPress, PHP and xSpeed versions, and the date. Skip & Deactivate sends nothing.
+* **What is sent:** The site URL and name, WordPress and PHP versions, site language, charset, text direction, multisite status, server software, active and inactive plugins, theme name and version, the xSpeed version, xSpeed's own settings, and which plugin installed xSpeed (for example Essential Addons), or "unknown" when no plugin recorded that it did. The send when you turn the switch on, and the one at deactivation, also include the email address and display name of the administrator who did it. The daily send runs without a logged-in user, so it has no email or name. Page content is never sent.
+* **Deactivation survey:** If you pick a reason and click Submit when deactivating, the reason and any text you typed are sent. With analytics off, the survey sends only the reason, your text, the site URL, the WordPress, PHP and xSpeed versions, which plugin installed xSpeed (or "unknown"), and the date. Skip & Deactivate sends nothing.
 * **Where the request goes:** send.wpinsight.com, operated by WPDeveloper. [Terms](https://wpdeveloper.com/terms-and-conditions/), [Privacy](https://wpdeveloper.com/privacy-policy/).
 
 = Speed tests: Google PageSpeed Insights and GTmetrix =
 
-* **What it does:** Shows a Lighthouse or GTmetrix score next to the dashboard's own timing benchmark.
-* **When it runs:** Only when an administrator presses Test, or an AI agent you connected runs the speed-test command. There is no schedule. A GTmetrix test that is still queued is checked when you open its status, for at most 30 minutes.
+* **What it does:** Measures a page with Google PageSpeed Insights or GTmetrix for WP-CLI, MCP clients and optimize runs.
+* **When it runs:** Only when a speed test is started from WP-CLI or by an MCP client you connected. There is no schedule and no dashboard button. A GTmetrix test that is still queued is checked when you open its status, for at most 30 minutes.
 * **What is sent:** The URL of the page being tested, the test strategy (mobile or desktop) and, if you entered one, your API key. GTmetrix always needs your own key.
 * **Where the request goes:** www.googleapis.com (Google PageSpeed Insights: [Terms](https://developers.google.com/terms), [Privacy](https://policies.google.com/privacy)) or gtmetrix.com (GTmetrix: [Terms](https://gtmetrix.com/tos.html), [Privacy](https://gtmetrix.com/privacy.html)), whichever provider you chose.
 
@@ -353,6 +360,52 @@ Used for admin interface icons.
 * License: ISC
 
 == Changelog ==
+
+= [1.5.2] – 2026-12-10 =
+
+**The object cache uses less Redis memory and costs less on every request, stores can load WooCommerce files only on store pages, and saving a product clears only the pages that show it.**
+
+Object Cache:
+- New: An optional maximum lifetime for cached values, and igbinary storage when the PHP extension is installed.
+- Improved: Redis keys are as short as Redis Object Cache's, so the same values take less Redis memory. Sites move to the new keys on their own after the update.
+- Improved: A flush frees the old values from Redis within seconds instead of minutes.
+- Improved: A flush no longer makes the next wp-admin page inspect the drop-in or re-run the GZIP and Browser Cache checks.
+- Improved: Turning the object cache on deletes the transients left in the database, so they are not loaded twice.
+- Fixed: The status shows Not reachable instead of Off when the cache is on but the server is down, names the server that refused a write, and clears that note once a connection test passes.
+- Fixed: Test connection uses the client the site runs, and a refused Enable keeps the saved settings and says nothing was saved.
+- Fixed: Values Redis kept while it refused writes as a read-only replica are no longer served after it accepts writes again.
+- Fixed: Handing the object cache back to another plugin, and uninstalling, no longer empty a Redis database shared with other sites.
+- Fixed: Turning the object cache off keeps the keys of another site whose prefix starts with this site's.
+- Fixed: Uninstall removes the drop-in, xSpeed's wp-config.php lines and this site's Redis keys.
+
+Caching:
+- Improved: With "Clear only the pages a change affects" on, saving a product or a custom post type on a WooCommerce store clears only the pages that show it, including product grids, related products and upsells.
+- Improved: Changing the Site Title, Tagline, Site Icon, date and time formats or Reading settings clears the cache.
+- Fixed: A stuck or unreadable lock file no longer holds a post save or a visitor's page for up to 15 seconds.
+- Fixed: A purge that could not remove every cached page says so in the log and on the next admin screen, instead of reporting "Cache purged".
+- Fixed: The preloader keeps its crawl through an object cache flush.
+
+Optimization:
+- New: Bloat Control can load WooCommerce scripts and styles only on store pages, and on pages with a store block, shortcode or widget.
+- New: An opt-in Compatibility rules module in Tools downloads a signed list of scripts that Defer JS and Delay JS must leave alone, between releases.
+- Improved: A front-end page view loads less PHP, because admin, REST and CLI code now loads only when it is needed.
+- Fixed: Combine CSS and Combine JS keep per-page and per-post files out of the bundle, keep scripts left out of the bundle running in their place, and combine before the CDN rewrite.
+- Fixed: Third-party files run before Combine CSS on pages that are not cached.
+
+Dashboard & Admin UX:
+- Improved: Health & insights shows xSpeed Scan as the one speed report. The separate PageSpeed and GTmetrix test screens are gone; both tests still run from WP-CLI, MCP clients and optimize runs.
+- Improved: The Overview grade comes from the latest xSpeed Scan.
+
+Reliability:
+- Fixed: Uninstall removes every row xSpeed added, on every site of a network, including the AI connection secrets.
+- Fixed: A missing plugin file shows a notice in wp-admin instead of taking the dashboard down.
+- Fixed: The Cloudflare and GTmetrix calls never follow a redirect with an API key attached.
+
+AI / MCP:
+- Fixed: List commands run from an AI client return their rows again.
+
+Privacy:
+- Improved: For sites that opted in to usage data, the data now says which plugin installed xSpeed Cache. The readme and the setup wizard list the field.
 
 = [1.5.1] – 2026-12-07 =
 

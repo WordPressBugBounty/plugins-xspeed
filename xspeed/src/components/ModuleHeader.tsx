@@ -1,16 +1,19 @@
-import { Ban, Lock } from 'lucide-react';
+import { AlertTriangle, Ban, Lock } from 'lucide-react';
 import { __ } from '../i18n';
 import { InfoPopover } from './InfoPopover';
 import { proDemoFor } from '../upsell/proDemos';
 import { useProState } from '../upsell/useTier';
 import type { ModuleDescriptor } from '../types';
 
-type HeaderState = 'on' | 'off' | 'locked' | 'blocked' | null;
+type HeaderState = 'on' | 'off' | 'locked' | 'blocked' | 'fault' | null;
 
 function headerState(m: ModuleDescriptor): HeaderState {
   if (m.locked) return 'locked';
   // Taken over by something else on the site: the same word the group card uses.
   if (m.blocked_by) return 'blocked';
+  // Switched on but failing (an object cache that cannot reach its server):
+  // "Off" sent admins looking for a switch. (#1071)
+  if (m.active !== true && m.fault) return 'fault';
   // The descriptor's `active`, so this pill agrees with the sidebar badge
   // and the Overview card. Reading `settings.enabled` showed NO pill on the
   // Page Cache, CSS & JavaScript and Media pages -- none of those modules
@@ -44,7 +47,13 @@ function NeedsPill({ label, addon = false }: { label: string; addon?: boolean })
   );
 }
 
-function StatusPill({ state }: { state: HeaderState }) {
+function StatusPill({ state, fault }: { state: HeaderState; fault?: string | null }) {
+  if (state === 'fault')
+    return (
+      <span className="inline-flex items-center gap-1 rounded-pill px-2.5 py-0.5 text-[12px] font-medium bg-warning-tint text-warning">
+        <AlertTriangle size={12} aria-hidden="true" /> {fault}
+      </span>
+    );
   if (state === 'blocked')
     return (
       <span className="inline-flex items-center gap-1 rounded-pill px-2.5 py-0.5 text-[12px] font-medium bg-warning-tint text-warning">
@@ -92,7 +101,7 @@ export function ModuleHeader({ module, eyebrow }: { module: ModuleDescriptor; ey
           {needs ? (
             <NeedsPill label={needs} addon={!purchase && !(proState === 'unlicensed' && module.tier === 'pro')} />
           ) : (
-            <StatusPill state={headerState(module)} />
+            <StatusPill state={headerState(module)} fault={module.fault} />
           )}
           {/* Why the pill says what it says. Only for a real on/off state —
               a locked Pro row explains itself, and a module with no on/off

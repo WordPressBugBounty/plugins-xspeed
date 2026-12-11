@@ -150,6 +150,14 @@ final class Listing_Pages {
 			return;
 		}
 		add_action( 'pre_get_posts', array( __CLASS__, 'note_query' ), PHP_INT_MAX );
+		// WooCommerce serves some product lists from caches of its own,
+		// without a query: see note_shortcode_products().
+		add_filter( 'woocommerce_shortcode_products_query_results', array( __CLASS__, 'note_shortcode_products' ), PHP_INT_MAX, 2 );
+		add_filter( 'widget_display_callback', array( __CLASS__, 'note_cached_widget' ), PHP_INT_MAX, 3 );
+		// A classic theme's related products and upsells on a product page
+		// run no query either: see note_product_ids().
+		add_filter( 'woocommerce_related_products', array( __CLASS__, 'note_product_ids' ), PHP_INT_MAX, 1 );
+		add_filter( 'woocommerce_product_get_upsell_ids', array( __CLASS__, 'note_product_ids' ), PHP_INT_MAX, 1 );
 		// After WordPress has flushed the output buffers (priority 1), when
 		// the page and its status are final.
 		add_action( 'shutdown', array( __CLASS__, 'record' ), 1000, 0 );
@@ -209,6 +217,120 @@ final class Listing_Pages {
 			return;
 		}
 		self::$queries[ $id ] = $query;
+	}
+
+	/**
+	 * Note the list a WooCommerce products shortcode showed, whether or not
+	 * it ran a query for it.
+	 *
+	 * The shortcode keeps the IDs of its last query in a transient for 30
+	 * days and serves them from there while the product query version holds.
+	 * No WP_Query runs then, so a page rebuilt from that transient recorded
+	 * no list, its record was dropped, and a later review or product change
+	 * left its grid stale (#1022). This filter runs on both paths; a stand-in
+	 * query with the shortcode's own query vars and the IDs it shows records
+	 * what the real query records. On the path that queried, the two are
+	 * the same list and merge.
+	 *
+	 * @param mixed $results   Shortcode results: ids, total, pages.
+	 * @param mixed $shortcode WC_Shortcode_Products.
+	 * @return mixed $results, unchanged.
+	 */
+	public static function note_shortcode_products( $results, $shortcode = null ) {
+		if ( ! is_object( $results ) || ! isset( $results->ids ) || ! is_array( $results->ids ) ) {
+			return $results;
+		}
+		if ( ! is_object( $shortcode ) || ! method_exists( $shortcode, 'get_query_args' ) ) {
+			return $results;
+		}
+		$vars = $shortcode->get_query_args();
+		if ( ! is_array( $vars ) ) {
+			return $results;
+		}
+		$query             = new \WP_Query();
+		$query->query_vars = $vars;
+		$query->posts      = array_values( array_map( 'intval', $results->ids ) );
+		self::note_query( $query );
+		return $results;
+	}
+
+	/**
+	 * Note the products a product page lists without a query: its related
+	 * products and its upsells.
+	 *
+	 * Classic `woocommerce_output_related_products()` takes its IDs from
+	 * wc_get_related_products(), a direct SQL query kept in a transient, and
+	 * `woocommerce_upsell_display()` loads each upsell with wc_get_product().
+	 * No WP_Query runs, so the page recorded nothing for them, and a narrow
+	 * product purge left another product's "Related products" or "You may
+	 * also like" showing the old price, stock or a trashed product (QA on
+	 * #1022). The related filter passes the whole pool the page draws its
+	 * random pick from, so every product it may show is recorded.
+	 *
+	 * @param mixed $ids Product IDs, as WooCommerce passes them.
+	 * @return mixed $ids, unchanged.
+	 */
+	public static function note_product_ids( $ids ) {
+		if ( ! is_array( $ids ) ) {
+			return $ids;
+		}
+		$shown = array_values( array_filter( array_map( 'intval', $ids ), static fn( int $id ) => $id > 0 ) );
+		if ( array() === $shown ) {
+			return $ids;
+		}
+		$query             = new \WP_Query();
+		$query->query_vars = array(
+			'post_type' => 'product',
+			'post__in'  => $shown,
+		);
+		$query->posts      = $shown;
+		self::note_query( $query );
+		return $ids;
+	}
+
+	/**
+	 * Note a WooCommerce product widget that prints its output from the
+	 * widget cache.
+	 *
+	 * WC_Widget_Products and WC_Widget_Top_Rated_Products keep their output
+	 * in the `widget` object cache group, which a persistent object cache
+	 * keeps across requests, until the next post save. A page rebuilt while
+	 * it holds runs no query, so it would record nothing for the widget and
+	 * lose its record (#1022). Which products the cached copy shows is not
+	 * known here, so the page records a list of products that is not
+	 * precise: any product change clears it, as it may change the widget.
+	 * A render that runs the widget's query records that query instead.
+	 *
+	 * @param array|false $instance Widget settings, or false when hidden.
+	 * @param mixed       $widget   WP_Widget.
+	 * @param array       $args     Sidebar args, with `widget_id`.
+	 * @return array|false $instance, unchanged.
+	 */
+	public static function note_cached_widget( $instance, $widget = null, $args = array() ) {
+		if ( false === $instance || ! is_object( $widget ) || ! is_array( $args ) || empty( $args['widget_id'] ) ) {
+			return $instance;
+		}
+		if ( ! is_a( $widget, 'WC_Widget_Products' ) && ! is_a( $widget, 'WC_Widget_Top_Rated_Products' ) ) {
+			return $instance;
+		}
+		if ( ! isset( $widget->widget_id ) || ! function_exists( 'wp_cache_get' ) ) {
+			return $instance;
+		}
+		// The keys WC_Widget::get_cached_widget() reads, through the same
+		// filter, so a site that renames them still matches.
+		$scheme = function_exists( 'is_ssl' ) && is_ssl() ? 'https' : 'http';
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's own filter for these keys; xSpeed reads it, it does not define it.
+		$group = apply_filters( 'woocommerce_cached_widget_id', $widget->widget_id . '-' . $scheme );
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- As above.
+		$entry = apply_filters( 'woocommerce_cached_widget_id', $args['widget_id'] . '-' . $scheme );
+		$cache = is_scalar( $group ) ? wp_cache_get( (string) $group, 'widget' ) : false;
+		if ( ! is_array( $cache ) || ! is_scalar( $entry ) || ! isset( $cache[ (string) $entry ] ) ) {
+			return $instance;
+		}
+		$query             = new \WP_Query();
+		$query->query_vars = array( 'post_type' => 'product' );
+		self::note_query( $query );
+		return $instance;
 	}
 
 	/**

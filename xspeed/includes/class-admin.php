@@ -653,6 +653,15 @@ class Admin {
 	}
 
 	/**
+	 * Module slugs whose dashboard screen is retired. The module keeps
+	 * working everywhere else (its REST routes, WP-CLI, MCP tools); the
+	 * screen, its card and its search entries are gone, and so is its row in
+	 * the module list REST and MCP read. An add-on can read this to know
+	 * the dashboard no longer draws a screen for one of its modules. (#878)
+	 */
+	public const RETIRED_SCREENS = array( 'pagespeed' );
+
+	/**
 	 * Serialize every available Module for the React dashboard. Each entry
 	 * carries enough to render: identity (slug + tier), UI metadata (label,
 	 * icon, optional description), current settings, and the typed schema
@@ -667,6 +676,12 @@ class Admin {
 		}
 		$out = array();
 		foreach ( Module_Registry::available() as $slug => $module ) {
+			// A retired screen stays out whatever the module says: an add-on
+			// built before it was retired still sends it, and the dashboard
+			// would draw it as a page of its own again. (#878)
+			if ( in_array( $slug, self::RETIRED_SCREENS, true ) ) {
+				continue;
+			}
 			$meta = $module->ui_metadata();
 			if ( ! empty( $meta['hidden'] ) ) {
 				continue;
@@ -722,6 +737,8 @@ class Admin {
 				// page header in place of the On/Off pill. Not while another
 				// module has taken over: that reason is the one to show.
 				'status_label' => null !== $blocked ? null : $module->status_label(),
+				// Switched on, but failing: shown instead of "Off". (#1071)
+				'fault'        => null !== $blocked || true === $active ? null : $module->fault(),
 				'label'        => $meta['label'] ?? ucfirst( $slug ),
 				'icon'         => $meta['icon'] ?? 'Square',
 				'description'  => $meta['description'] ?? '',

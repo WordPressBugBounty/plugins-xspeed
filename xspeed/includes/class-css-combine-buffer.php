@@ -55,6 +55,21 @@ final class Css_Combine_Buffer {
 	/** Minimum sheets in a run before merging is worth a request. */
 	private const MIN_RUN = 2;
 
+	/**
+	 * template_redirect priority our own buffer opens at.
+	 *
+	 * After the page cache (0) and after the cache-off buffers of the CDN and
+	 * Resource Hints (9). PHP runs the innermost buffer first, so opening
+	 * last makes us run first, as we do at priority 5 on the cached path.
+	 * Opened at 1, we were the outer buffer: the CDN had already moved every
+	 * href to its own host, no sheet resolved to a local file, and Combine
+	 * CSS did nothing on a site with the page cache off and a CDN on.
+	 *
+	 * A pass that runs before us on the cached path opens after us, so it
+	 * still runs first: Third-party files (3 there) opens at 11.
+	 */
+	public const BUFFER_PRIORITY = 10;
+
 	/** Our own output-buffer nesting level, when we had to open one. */
 	private static ?int $buffer_level = null;
 
@@ -101,7 +116,7 @@ final class Css_Combine_Buffer {
 				self::$buffer_level = ob_get_level();
 				add_action( 'shutdown', array( __CLASS__, 'close_buffer' ), 0 );
 			},
-			1
+			self::BUFFER_PRIORITY
 		);
 	}
 
@@ -208,6 +223,7 @@ final class Css_Combine_Buffer {
 		}
 
 		$excludes = self::excludes();
+		$per_page = Asset_Combiner::per_page_context();
 		$runs     = array();
 		$open     = -1;      // index in $runs of the run still being extended.
 		$prev_end = null;
@@ -227,7 +243,8 @@ final class Css_Combine_Buffer {
 
 			$combinable = null !== $local
 				&& ! self::opted_out( $tag )
-				&& ! self::excluded( $url, $excludes );
+				&& ! self::excluded( $url, (string) $local, $excludes )
+				&& ! Asset_Combiner::is_per_page_part( (string) $local, $per_page );
 
 			// Anything of substance BETWEEN two sheets ends the run: an inline
 			// <style> or a conditional block may carry overrides whose position
@@ -561,11 +578,32 @@ final class Css_Combine_Buffer {
 		return is_array( $list ) ? array_filter( array_map( 'strval', $list ) ) : array();
 	}
 
-	/** @param string[] $excludes */
-	private static function excluded( string $url, array $excludes ): bool {
+	/**
+	 * Whether a filter entry names this sheet.
+	 *
+	 * With minification on, the href is min/<hash>.css and names neither the
+	 * plugin nor the file, so an entry such as `elementor/css/` matched
+	 * nothing and the sheet went into the bundle anyway. The URL of the sheet
+	 * it was built from is checked as well. (#741)
+	 *
+	 * @param string   $url      The href as printed.
+	 * @param string   $path     Absolute path the href resolved to.
+	 * @param string[] $excludes Substrings from xspeed_combine_css_excludes.
+	 */
+	private static function excluded( string $url, string $path, array $excludes ): bool {
+		if ( empty( $excludes ) ) {
+			return false;
+		}
+		$names  = array( $url );
+		$source = '' !== $path ? Minifier::css_source( $path ) : null;
+		if ( null !== $source ) {
+			$names[] = self::path_to_url( $source );
+		}
 		foreach ( $excludes as $needle ) {
-			if ( '' !== $needle && false !== strpos( $url, $needle ) ) {
-				return true;
+			foreach ( $names as $name ) {
+				if ( '' !== $needle && false !== strpos( $name, $needle ) ) {
+					return true;
+				}
 			}
 		}
 		return false;

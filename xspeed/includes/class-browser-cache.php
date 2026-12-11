@@ -126,7 +126,7 @@ final class Browser_Cache {
 	 * @return bool|null
 	 */
 	public static function probe_headers_present() {
-		$cached = get_transient( 'xspeed_browser_cache_probe' );
+		$cached = Durable_Memo::get( 'browser_cache_probe' );
 		if ( '?' === $cached ) {
 			return null;
 		}
@@ -145,7 +145,7 @@ final class Browser_Cache {
 			)
 		);
 		if ( is_wp_error( $resp ) || 200 !== (int) wp_remote_retrieve_response_code( $resp ) ) {
-			set_transient( 'xspeed_browser_cache_probe', '?', MINUTE_IN_SECONDS );
+			Durable_Memo::set( 'browser_cache_probe', '?', MINUTE_IN_SECONDS );
 			return null;
 		}
 		// wp_remote_retrieve_header() returns a STRING for a single header
@@ -161,7 +161,7 @@ final class Browser_Cache {
 		$expires       = is_array( $raw_expires ) ? implode( ', ', $raw_expires ) : (string) $raw_expires;
 
 		$active = self::headers_indicate_caching( $cache_control, $expires );
-		set_transient( 'xspeed_browser_cache_probe', $active ? 1 : 0, 5 * MINUTE_IN_SECONDS );
+		Durable_Memo::set( 'browser_cache_probe', $active ? 1 : 0, 5 * MINUTE_IN_SECONDS );
 		return $active;
 	}
 

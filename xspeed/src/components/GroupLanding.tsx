@@ -1,10 +1,10 @@
-import { Lock, Activity, Ban } from 'lucide-react';
+import { Lock, Activity, Ban, AlertTriangle } from 'lucide-react';
 import { ModuleIcon } from './ModuleIcon';
 import { groupById } from './sidebarGroups';
 import { __ } from '../i18n';
 import type { ModuleDescriptor } from '../types';
 
-type CardState = 'on' | 'off' | 'locked' | 'blocked' | null;
+type CardState = 'on' | 'off' | 'locked' | 'blocked' | 'fault' | null;
 
 interface LandingCard {
   slug: string;
@@ -14,6 +14,8 @@ interface LandingCard {
   state: CardState;
   /** Why the module stands down, when something else has taken over its job. */
   blockedBy?: string | null;
+  /** What is wrong with a module that is on but failing. (#1071) */
+  fault?: string | null;
 }
 
 export function moduleState(m: ModuleDescriptor): CardState {
@@ -22,6 +24,8 @@ export function moduleState(m: ModuleDescriptor): CardState {
   // merely off: switching it on would be refused. Said on the card, so the
   // group page does not look like three ordinary switches.
   if (m.blocked_by) return 'blocked';
+  // Switched on but failing: a warning, counted as on like the sidebar. (#1071)
+  if (m.active !== true && m.fault) return 'fault';
   // The descriptor's `active`, same as the sidebar badge and the Overview
   // pills. Reading `settings.enabled` here made this page disagree with the
   // rail that navigates to it: the badge said "Cache 3" while the landing
@@ -31,7 +35,13 @@ export function moduleState(m: ModuleDescriptor): CardState {
   return null;
 }
 
-function StatePill({ state }: { state: CardState }) {
+function StatePill({ state, fault }: { state: CardState; fault?: string | null }) {
+  if (state === 'fault')
+    return (
+      <span className="inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[11px] font-medium bg-warning-tint text-warning">
+        <AlertTriangle size={11} aria-hidden="true" /> {fault}
+      </span>
+    );
   if (state === 'blocked')
     return (
       <span className="inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[11px] font-medium bg-warning-tint text-warning">
@@ -99,13 +109,15 @@ export function GroupLanding({
         icon: m.icon ?? 'Square',
         state: moduleState(m),
         blockedBy: m.blocked_by ?? null,
+        fault: m.fault ?? null,
       };
     })
     .filter((c): c is LandingCard => c !== null);
 
   // A blocked module counts as off: it is not running.
   const total = cards.filter((c) => c.state !== null).length;
-  const on = cards.filter((c) => c.state === 'on').length;
+  // A failing module is switched on, as the sidebar counts it. (#1071)
+  const on = cards.filter((c) => c.state === 'on' || c.state === 'fault').length;
 
   return (
     <div>
@@ -143,7 +155,7 @@ export function GroupLanding({
                 >
                   {c.icon === 'Activity' ? <Activity size={17} /> : <ModuleIcon name={c.icon} size={17} />}
                 </span>
-                <StatePill state={c.state} />
+                <StatePill state={c.state} fault={c.fault} />
               </div>
               <p className="mt-3 text-[15px] font-semibold text-ink">{c.label}</p>
               {c.description && (

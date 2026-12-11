@@ -32,7 +32,14 @@ export const ADVANCED_KEYS = [
 ] as const;
 
 /** Tuning almost no site needs; a second fold at the foot of Advanced. */
-export const MORE_KEYS = ['redis_client', 'connection_timeout', 'read_timeout', 'persistent'] as const;
+export const MORE_KEYS = [
+  'redis_client',
+  'connection_timeout',
+  'read_timeout',
+  'persistent',
+  'maxttl',
+  'serializer',
+] as const;
 
 const CONNECTION = new Set<string>(CONNECTION_KEYS);
 const ADVANCED = new Set<string>(ADVANCED_KEYS);
@@ -70,12 +77,15 @@ export const SHORT_HELP: Record<string, string> = {
   connection_timeout: 'How long to wait for the server before giving up.',
   read_timeout: 'How long to wait for an answer once connected.',
   persistent: 'Reuse one connection across page loads.',
+  maxttl: 'Values saved with no expiry expire after this. 0 for never.',
+  serializer: 'How values are written. igbinary is smaller.',
 };
 
 /** Shorter option names than the schema's, where the schema's crowd the control. */
 export const OPTION_LABELS: Record<string, Record<string, string>> = {
   redis_topology: { standalone: 'One server', replication: 'Primary + replicas', sentinel: 'Sentinel', cluster: 'Cluster' },
   redis_client: { auto: 'Automatic (recommended)', phpredis: 'phpredis', relay: 'Relay', builtin: 'Built-in' },
+  serializer: { php: 'PHP', igbinary: 'igbinary' },
 };
 
 /** One line under a choice, about the option that is selected now. */
@@ -99,6 +109,10 @@ export const OPTION_HELP: Record<string, Record<string, string>> = {
     phpredis: 'The phpredis PHP extension. Fastest when installed.',
     relay: 'The Relay extension. Only if your host installed it.',
     builtin: 'xSpeed’s own client. Works everywhere.',
+  },
+  serializer: {
+    php: 'PHP’s own format. Works everywhere.',
+    igbinary: 'Smaller values. Needs the igbinary PHP extension; without it xSpeed writes PHP’s format.',
   },
 };
 
@@ -213,3 +227,46 @@ export function flushWhy(cause: string): string {
   if (hook) text = text ? `${text}, on ${hook}` : `on ${hook}`;
   return text;
 }
+
+/** What each drop-in reason means, in the words the status card uses. */
+export const REASON_TEXT: Record<string, string> = {
+  backoff: 'Redis did not answer a moment ago, so pages skip it for a few seconds and then try again.',
+  timeout: 'Redis accepted the connection but did not answer within the read timeout.',
+  connect_failed: 'Could not connect to the cache server.',
+  auth_failed: 'Redis refused the username or password.',
+  select_failed: 'Redis refused the database number.',
+  connection_lost: 'The connection to Redis dropped.',
+  stale_after_outage: 'Redis is back, but it would not clear what it held from before the outage, so pages skip it until it does.',
+  tls_failed: 'The TLS connection to Redis failed, so pages run without the object cache. Check the CA file and that the certificate names the Redis host.',
+  sentinel_failed: 'No sentinel said which server is the primary. Check the sentinel list and the service name.',
+  cluster_failed: 'No cluster node said which server holds this site’s keys. Check the server list.',
+  topology_changed: 'The cluster moved this site’s keys or is failing over. The next page asks it again.',
+  topology_unavailable: 'xSpeed could not load the code it needs for TLS, Sentinel or Cluster. Reinstall the plugin.',
+};
+
+/** The backend's name as the status card writes it. */
+export const backendName = (backend: string | undefined): string =>
+  backend === 'memcached' ? 'Memcached' : 'Redis';
+
+/**
+ * Reasons either backend can give. Their text names Redis; for Memcached it
+ * names Memcached, so an outage there does not send the admin to Redis. The
+ * other reasons (TLS, Sentinel, Cluster, ACL, database) exist only for Redis.
+ */
+const ANY_BACKEND_REASONS = ['backoff', 'timeout', 'connection_lost', 'stale_after_outage'];
+
+/** The status card's sentence for a drop-in reason, naming the backend in use. */
+export const reasonText = (reason: string, backend: string | undefined): string => {
+  const text = REASON_TEXT[reason] ?? reason;
+  return ANY_BACKEND_REASONS.includes(reason) ? text.replace(/\bRedis\b/g, backendName(backend)) : text;
+};
+
+/**
+ * The note for an Enable the server refused. Its message starts "Could not
+ * enable:" and may end without a full stop, which ran two sentences
+ * together. (#1071)
+ */
+export const refusedEnableMessage = (serverMessage: string): string => {
+  const why = serverMessage.replace(/^Could not enable:\s*/i, '').trim();
+  return `Not enabled. ${/[.!?]$/.test(why) ? why : `${why}.`} Nothing was saved.`;
+};

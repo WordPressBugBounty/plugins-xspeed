@@ -465,7 +465,7 @@ final class Object_Cache_Takeover {
 			'message' => null !== $before
 				? sprintf(
 					/* translators: %s: plugin name. */
-					__( 'Object caching switched from %s to xSpeed, on the same Redis server. Its Redis keys are still there. Delete them from the Object Cache screen, or with wp xspeed objcache cleanup-previous, when you are ready. Its settings stay until you delete the plugin from the Plugins screen.', 'xspeed' ),
+					__( 'Object caching switched from %s to xSpeed, on the same Redis server. Its Redis keys are still there. Delete them from the Object Cache screen, or with wp xspeed objcache cleanup-previous, when you are ready. Its settings stay. Its own uninstall can empty the whole Redis database, so on a database other sites or apps share, keep it installed and switched off.', 'xspeed' ),
 					$owner['label']
 				)
 				: ( self::STRATEGY_REPLACE === $record['strategy']
@@ -570,6 +570,9 @@ final class Object_Cache_Takeover {
 				/* translators: %s: plugin name. */
 				$why = sprintf( __( 'The object-cache.php of %s could not be put back (is wp-content writable?).', 'xspeed' ), $label );
 				break;
+			case 'meta':
+				$why = self::metadata_message( $label, self::metadata_check() );
+				break;
 			case 'stale':
 			case 'stale_on':
 				$why = '' !== self::$clear_error
@@ -640,6 +643,15 @@ final class Object_Cache_Takeover {
 	public static function refusal_message( array $owner ): string {
 		if ( self::STRATEGY_REFUSE === $owner['strategy'] ) {
 			return $owner['reason'];
+		}
+		if ( self::STRATEGY_REPLACE === $owner['strategy'] && ! empty( $owner['active'] ) ) {
+			// Active with its object cache turned off: "not active" was
+			// wrong, and sent admins looking for a plugin to deactivate. (#1071)
+			return sprintf(
+				/* translators: %s: plugin name. */
+				__( 'wp-content/object-cache.php was left by %s, whose object cache is turned off. Switch to xSpeed to replace it (a copy is kept in uploads/xspeed-backups/). Its other features keep running.', 'xspeed' ),
+				$owner['label']
+			);
 		}
 		if ( self::STRATEGY_REPLACE === $owner['strategy'] ) {
 			return sprintf(
@@ -877,6 +889,16 @@ final class Object_Cache_Takeover {
 		$plan   = array();
 		$import = Redis_Config_Import::current();
 		if ( null !== $import && array() === $import['blockers'] ) {
+			$from = 'env' === $import['from'] ? Redis_Config_Import::ENV : Redis_Config_Import::CONSTANT;
+			if ( ! self::may_read_server() ) {
+				// The plan reaches a site administrator of a network through
+				// /object-cache/detect. The shared server's host, port,
+				// database and prefix are hidden from them everywhere else
+				// in the panel, so the plan does not name them either. (#1130)
+				/* translators: %s: WP_REDIS_CONFIG or OBJECTCACHE_CONFIG. */
+				$plan[] = sprintf( __( 'Connect to the network\'s Redis server with the connection from %s.', 'xspeed' ), $from );
+				return array_merge( $plan, self::plan_steps( $owner ) );
+			}
 			// What connection() resolves, which is what run() connects to.
 			$connection = self::connection();
 			$step       = sprintf(
@@ -886,7 +908,6 @@ final class Object_Cache_Takeover {
 				$connection['database'],
 				$connection['key_prefix']
 			);
-			$from       = 'env' === $import['from'] ? Redis_Config_Import::ENV : Redis_Config_Import::CONSTANT;
 			$taken      = array_diff( array_keys( $connection['imported'] ), array( 'backend' ) );
 			if ( array() !== $taken ) {
 				/* translators: %s: WP_REDIS_CONFIG or OBJECTCACHE_CONFIG. */
@@ -898,6 +919,26 @@ final class Object_Cache_Takeover {
 			}
 			$plan[] = $step;
 		}
+		return array_merge( $plan, self::plan_steps( $owner ) );
+	}
+
+	/**
+	 * Whether the user asking may read the cache server's address. A site
+	 * administrator of a network may not: the server is the network's.
+	 */
+	private static function may_read_server(): bool {
+		$module = '\\XSpeed\\Modules\\ObjectCache\\ObjectCacheModule';
+		return ! class_exists( $module ) || $module::may_change_network_settings();
+	}
+
+	/**
+	 * The plan's steps after the connection step.
+	 *
+	 * @param array $owner Owner record.
+	 * @return string[]
+	 */
+	private static function plan_steps( array $owner ): array {
+		$plan   = array();
 		$plan[] = __( 'Test the connection to your cache server. Nothing changes if it fails.', 'xspeed' );
 		$plan[] = __( 'Back up the current object-cache.php to wp-content/uploads/xspeed-backups/.', 'xspeed' );
 		if ( self::STRATEGY_DEACTIVATE === $owner['strategy'] && self::is_guarded( $owner['plugin'] ) ) {
@@ -906,6 +947,9 @@ final class Object_Cache_Takeover {
 		} elseif ( self::STRATEGY_DEACTIVATE === $owner['strategy'] ) {
 			/* translators: %s: plugin name. */
 			$plan[] = sprintf( __( 'Deactivate %s. It removes its own object-cache.php as it goes.', 'xspeed' ), $owner['label'] );
+		} elseif ( ! empty( $owner['active'] ) ) {
+			/* translators: %s: plugin name. */
+			$plan[] = sprintf( __( 'Remove the object-cache.php left by %s, whose object cache is turned off.', 'xspeed' ), $owner['label'] );
 		} else {
 			/* translators: %s: plugin name or file name. */
 			$plan[] = sprintf( __( 'Remove the object-cache.php left by %s, which is not active.', 'xspeed' ), $owner['label'] );
@@ -923,6 +967,15 @@ final class Object_Cache_Takeover {
 	 */
 	private static function server_label( array $settings ): string {
 		// The label is printed by REST, the CLI and the panel. (#1065)
+		// Sentinel names its primary at connect time, so the label says
+		// where it is asked, not the unused host field. (#1130)
+		if ( 'sentinel' === ( $settings['redis_topology'] ?? '' ) ) {
+			$nodes = array();
+			foreach ( Redis_Topology::parse_servers( (string) ( $settings['redis_servers'] ?? '' ), 26379 ) as $node ) {
+				$nodes[] = $node['host'] . ':' . $node['port'];
+			}
+			return sprintf( 'sentinel %s (%s)', (string) ( $settings['redis_sentinel_service'] ?? 'mymaster' ), implode( ', ', $nodes ) );
+		}
 		$host = Object_Cache::without_userinfo( (string) ( $settings['redis_host'] ?? '127.0.0.1' ) );
 		if ( '/' === substr( $host, 0, 1 ) || 0 === stripos( $host, 'unix:' ) ) {
 			return $host;
@@ -1003,9 +1056,10 @@ final class Object_Cache_Takeover {
 		}
 		$stored = class_exists( __NAMESPACE__ . '\\Settings_Manager' ) ? get_option( Settings_Manager::OPTION_PREFIX . 'object-cache', array() ) : array();
 		$stored = is_array( $stored ) ? $stored : array();
-		$out    = array();
+		$out        = array();
+		$login_wins = self::config_login_wins();
 		foreach ( $import['settings'] as $key => $value ) {
-			if ( array_key_exists( $key, $stored ) ) {
+			if ( array_key_exists( $key, $stored ) && ! ( $login_wins && in_array( $key, self::LOGIN_FIELDS, true ) ) ) {
 				continue;
 			}
 			if ( class_exists( __NAMESPACE__ . '\\Settings_Manager' ) && null !== Settings_Manager::foreign_constant( 'object-cache', $key ) ) {
@@ -1016,6 +1070,34 @@ final class Object_Cache_Takeover {
 			}
 		}
 		return $out;
+	}
+
+	/** Fields that make up the Redis login. */
+	private const LOGIN_FIELDS = array( 'redis_user', 'redis_password' );
+
+	/**
+	 * Whether WP_REDIS_CONFIG's login beats a saved one: while a guarded
+	 * plugin is active and its object-cache.php is in the slot, it logs in
+	 * with that config on every request, so the config is the login known
+	 * to work. A saved login is then left from an earlier time xSpeed ran
+	 * the cache; after a rotation it fails, or logs in as another user. A
+	 * saved host, socket or prefix is still the admin's choice. (#1130)
+	 *
+	 * Reads the plugin list and the slot directly, not owner(), which
+	 * builds its plan from connection() and would come back here.
+	 *
+	 * @return bool
+	 */
+	private static function config_login_wins(): bool {
+		if ( Object_Cache::is_our_dropin_present() || ! file_exists( self::dropin_path() ) ) {
+			return false;
+		}
+		foreach ( array_keys( self::GUARDED_DEACTIVATE ) as $plugin ) {
+			if ( self::plugin_active( $plugin ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1036,6 +1118,8 @@ final class Object_Cache_Takeover {
 		'read_timeout' => array( 'read_timeout' ),
 		'persistent'   => array( 'persistent' ),
 		'prefix'       => array( 'key_prefix' ),
+		'maxttl'       => array( 'maxttl' ),
+		'serializer'   => array( 'serializer' ),
 	);
 
 	/**
@@ -1168,8 +1252,8 @@ final class Object_Cache_Takeover {
 	 * its config alone: WP_REDIS_CONFIG, or the environment it is built
 	 * from. Never xSpeed's saved fields, which may name another database or
 	 * socket. The defaults are the ones a Redis client uses when the config
-	 * leaves a field out. Null when there is no config, or one xSpeed cannot
-	 * run (a cluster, TLS).
+	 * leaves a field out. Null when there is no config, or one the switch
+	 * refuses (a cluster).
 	 *
 	 * @return array{settings:array<string,mixed>,server:string,database:int,prefix:string}|null
 	 */
@@ -1312,7 +1396,7 @@ final class Object_Cache_Takeover {
 			if ( '' === $target['prefix'] ) {
 				return sprintf(
 					/* translators: 1: plugin name, 2: database number. */
-					__( '%1$s uses no key prefix, so xSpeed cannot tell its keys in Redis database %2$d from other keys and clear the values it cached before the switch. It was not put back and nothing was changed. Disable without restore, then turn it on yourself and flush its cache.', 'xspeed' ),
+					__( '%1$s uses no key prefix, so xSpeed cannot tell its keys in Redis database %2$d from other keys and clear the values it cached before the switch. It was not put back and nothing was changed. Disable without restore. Turn it on yourself only if nothing else uses Redis database %2$d, since its flush empties the whole database.', 'xspeed' ),
 					$label,
 					$target['database']
 				);
@@ -1346,7 +1430,173 @@ final class Object_Cache_Takeover {
 				);
 			}
 		}
+		$meta = self::metadata_check();
+		if ( '' !== $meta ) {
+			return self::metadata_message( $label, $meta );
+		}
 		return '';
+	}
+
+	/**
+	 * Whether the guarded plugin's metadata key is still in Redis where its
+	 * config points now, and still describes that config.
+	 *
+	 * Without that key the plugin treats the whole database as suspect on
+	 * its first load and runs FLUSHDB, which deletes every other app's keys
+	 * in a shared database. The key can go while xSpeed runs the cache: an
+	 * LRU eviction on a full Redis, a restart without persistence, a manual
+	 * delete, or a WP_REDIS_CONFIG now naming another prefix or database.
+	 * The plugin flushes the same way when the key no longer matches: a
+	 * WordPress update since the switch (minor updates are automatic), or a
+	 * changed serializer, compression, split_alloptions or client. Handing
+	 * back is refused then; the key's contents are the plugin's own, so
+	 * xSpeed cannot write it back. (#1130)
+	 *
+	 * @return string '' when the key is there and matches; 'missing',
+	 *                'unreadable', 'changed:<field>', or the Redis error.
+	 */
+	public static function metadata_check(): string {
+		$live = self::source_connection();
+		if ( null === $live || '' === $live['prefix'] ) {
+			// restore_blocker() refuses these cases with its own message.
+			return '';
+		}
+		$client = Object_Cache::open_redis( $live['settings'] );
+		if ( null === $client ) {
+			return 'unreachable';
+		}
+		$raw   = $client->get( $live['prefix'] . ':' . self::SPARED_KEYS[0] );
+		$error = $client->last_error();
+		$client->close();
+		if ( false === $raw ) {
+			return '' !== $error ? $error : 'missing';
+		}
+		if ( ! self::strict_mode() ) {
+			// Out of strict mode the plugin logs a changed config and flushes nothing.
+			return '';
+		}
+		$meta = json_decode( (string) $raw, true );
+		if ( ! is_array( $meta ) || ! is_array( $meta['config'] ?? null ) ) {
+			return 'unreadable';
+		}
+		$changed = self::metadata_mismatch( $meta, $live['prefix'] );
+		return '' === $changed ? '' : 'changed:' . $changed;
+	}
+
+	/**
+	 * The first field of the stored metadata that differs from what the
+	 * plugin would record now, or ''.
+	 *
+	 * @param array  $meta   Decoded metadata key.
+	 * @param string $prefix Normalised prefix.
+	 * @return string database|prefix|split_alloptions|serializer|compression|client|wordpress, or ''.
+	 */
+	private static function metadata_mismatch( array $meta, string $prefix ): string {
+		$read   = Redis_Config_Import::read();
+		$config = null !== $read ? $read['config'] : array();
+		$stored = $meta['config'];
+		$now    = array(
+			'database'         => (int) ( $config['database'] ?? 0 ),
+			'prefix'           => $prefix,
+			'split_alloptions' => self::truthy( $config['split_alloptions'] ?? false ),
+			'serializer'       => strtolower( (string) ( $config['serializer'] ?? 'php' ) ),
+			'compression'      => strtolower( (string) ( $config['compression'] ?? 'none' ) ),
+		);
+		foreach ( $now as $field => $value ) {
+			if ( ! array_key_exists( $field, $stored ) ) {
+				return $field;
+			}
+			$was = $stored[ $field ];
+			if ( 'database' === $field ) {
+				$same = is_numeric( $was ) && (int) $was === $value;
+			} elseif ( 'split_alloptions' === $field ) {
+				$same = self::truthy( $was ) === $value;
+			} else {
+				$same = strtolower( (string) $was ) === $value;
+			}
+			if ( ! $same ) {
+				return $field;
+			}
+		}
+		$client = strtolower( (string) preg_replace( '/[^A-Za-z]/', '', (string) ( $config['client'] ?? 'phpredis' ) ) );
+		if ( ! array_key_exists( 'client', $stored ) || strtolower( (string) preg_replace( '/[^A-Za-z]/', '', (string) $stored['client'] ) ) !== $client ) {
+			return 'client';
+		}
+		global $wp_version;
+		$version = is_array( $meta['versions'] ?? null ) ? (string) ( $meta['versions']['wordpress'] ?? '0' ) : '0';
+		if ( is_string( $wp_version ) && '' !== $wp_version && 0 !== version_compare( $wp_version, $version ) ) {
+			return 'wordpress';
+		}
+		return '';
+	}
+
+	/** Whether the plugin runs in strict mode, which flushes on a mismatch. On unless set off. */
+	private static function strict_mode(): bool {
+		$env = getenv( 'OBJECTCACHE_STRICT' );
+		if ( is_string( $env ) && '' !== $env ) {
+			return self::truthy( $env );
+		}
+		$read = Redis_Config_Import::read();
+		if ( null !== $read && array_key_exists( 'strict', $read['config'] ) ) {
+			return self::truthy( $read['config']['strict'] );
+		}
+		return true;
+	}
+
+	/** @param mixed $value Config value such as true, 1, '1', 'true', 'on' or 'yes'. */
+	private static function truthy( $value ): bool {
+		if ( is_bool( $value ) ) {
+			return $value;
+		}
+		return in_array( strtolower( trim( (string) $value ) ), array( '1', 'true', 'on', 'yes' ), true );
+	}
+
+	/**
+	 * The refusal for a metadata key that is missing, out of date or cannot
+	 * be read. Every surface (dialog, REST, WP-CLI, MCP) shows this text.
+	 *
+	 * @param string $label Plugin name.
+	 * @param string $check metadata_check() result.
+	 * @return string
+	 */
+	private static function metadata_message( string $label, string $check ): string {
+		$live = self::source_connection();
+		$key  = null !== $live ? $live['prefix'] . ':' . self::SPARED_KEYS[0] : self::SPARED_KEYS[0];
+		$db   = null !== $live ? $live['database'] : 0;
+		if ( 0 === strpos( $check, 'changed:' ) || 'unreadable' === $check ) {
+			$field = 'unreadable' === $check ? '' : substr( $check, strlen( 'changed:' ) );
+			$what  = 'wordpress' === $field
+				/* translators: %s: plugin name. */
+				? sprintf( __( 'WordPress was updated since %s last ran', 'xspeed' ), $label )
+				: ( '' === $field
+					? __( 'its contents cannot be read', 'xspeed' )
+					/* translators: %s: a WP_REDIS_CONFIG field such as serializer or compression. */
+					: sprintf( __( 'its %s setting is not the one in WP_REDIS_CONFIG now', 'xspeed' ), $field ) );
+			return sprintf(
+				/* translators: 1: plugin name, 2: Redis key name, 3: database number, 4: what changed. */
+				__( 'The metadata key %2$s of %1$s no longer matches: %4$s. %1$s then empties the whole Redis database %3$d on its first load, deleting the keys of every other site or app that shares it. It was not put back and nothing was changed: xSpeed is still running the object cache. If nothing else uses database %3$d, disable without restore and turn %1$s on yourself; otherwise give %1$s a database of its own first.', 'xspeed' ),
+				$label,
+				$key,
+				$db,
+				$what
+			);
+		}
+		if ( 'missing' !== $check ) {
+			return sprintf(
+				/* translators: 1: plugin name, 2: Redis key name, 3: database number. */
+				__( 'xSpeed could not check that the metadata key %2$s of %1$s is still in Redis database %3$d. Without it, %1$s empties the whole database on its first load. It was not put back and nothing was changed.', 'xspeed' ),
+				$label,
+				$key,
+				$db
+			);
+		}
+		return sprintf(
+			/* translators: 1: plugin name, 2: Redis key name, 3: database number. */
+			__( 'The metadata key %2$s of %1$s is no longer in Redis database %3$d (evicted when Redis was full, lost in a restart, deleted, or WP_REDIS_CONFIG now names another prefix or database). Without it, %1$s empties the whole database on its first load, deleting the keys of every other site or app that shares it. It was not put back and nothing was changed: xSpeed is still running the object cache. If nothing else uses database %3$d, disable without restore and turn %1$s on yourself; otherwise give %1$s a database of its own first.', 'xspeed' ),
+			$label,
+			$key,
+			$db
+		);
 	}
 
 	/**
@@ -1948,8 +2198,9 @@ final class Object_Cache_Takeover {
 
 	/**
 	 * Regex for the keys xSpeed's drop-in writes under $salt, or null when
-	 * it has none there. Only its real shapes: `{salt}:g{n}:{blog}:` and the
-	 * `{salt}:generation` counter, plus the flat `{salt}:{blog}:` keys of
+	 * it has none there. Only its real shapes: `{salt}:{G}{blog}.` and the
+	 * `{salt}:gen` counter, `{salt}:g{n}:{blog}:` and the
+	 * `{salt}:generation` counter before #1181, plus the flat `{salt}:{blog}:` keys of
 	 * 1.4.4 and earlier when the salt is not the old plugin's prefix.
 	 *
 	 * Everything below the salt used to be kept. With xSpeed saved on the old
@@ -1960,6 +2211,10 @@ final class Object_Cache_Takeover {
 	 * key turned into `-`; the flat shape is the multisite one, so it is only
 	 * kept when the two prefixes differ. (#936)
 	 *
+	 * The salt of before the derived salt was shortened (#1181) counts as
+	 * xSpeed's too: a drop-in from before the update may still use it, and
+	 * the reclaim clears it.
+	 *
 	 * @param string $salt   xSpeed's key prefix, '' when it is elsewhere.
 	 * @param string $prefix The old plugin's prefix.
 	 * @return string|null
@@ -1968,8 +2223,16 @@ final class Object_Cache_Takeover {
 		if ( '' === $salt ) {
 			return null;
 		}
-		$flat = $salt !== $prefix ? '|:[0-9]+:' : '';
-		return '/\A' . preg_quote( $salt, '/' ) . '(?::g[0-9]+:[0-9]+:|' . preg_quote( Object_Cache::REDIS_COUNTER_SUFFIX, '/' ) . '\z' . $flat . ')/';
+		$opts = class_exists( __NAMESPACE__ . '\\Settings_Manager' ) ? (array) Settings_Manager::get( 'object-cache' ) : array();
+		$own  = array();
+		foreach ( array_unique( array( $salt, Object_Cache::legacy_salt( $opts ) ) ) as $ns ) {
+			if ( '' === $ns ) {
+				continue;
+			}
+			$flat  = $ns !== $prefix ? '|:[0-9]+:' : '';
+			$own[] = preg_quote( $ns, '/' ) . '(?::[A-Z]+(?:[1-9][0-9]*)?\.|:g[0-9]+:[0-9]+:|' . preg_quote( Object_Cache::REDIS_COUNTER_SUFFIX, '/' ) . '\z|' . preg_quote( Object_Cache::LEGACY_COUNTER_SUFFIX, '/' ) . '\z' . $flat . ')';
+		}
+		return '/\A(?:' . implode( '|', $own ) . ')/';
 	}
 
 	/**
@@ -2115,6 +2378,13 @@ final class Object_Cache_Takeover {
 			return 'stale';
 		}
 
+		// Checked again at the last moment: the key can be evicted between
+		// Disable's first check and here, and the plugin's first load would
+		// then run FLUSHDB. (#1130)
+		if ( self::is_guarded( $record['plugin'] ) && '' !== self::metadata_check() ) {
+			return 'meta';
+		}
+
 		$back = false;
 		switch ( $record['strategy'] ) {
 			case self::STRATEGY_DEACTIVATE:
@@ -2198,8 +2468,9 @@ final class Object_Cache_Takeover {
 		if ( '' === $record['backup'] || ! is_readable( $record['backup'] ) ) {
 			return false;
 		}
-		$fs = Object_Cache::filesystem();
-		$ok = $fs && $fs->copy( $record['backup'], self::dropin_path(), true, FS_CHMOD_FILE );
+		$fs    = Object_Cache::filesystem();
+		$bytes = $fs ? $fs->get_contents( $record['backup'] ) : false;
+		$ok    = is_string( $bytes ) && $fs->put_contents( self::dropin_path(), self::backup_bytes( $bytes ), FS_CHMOD_FILE );
 		clearstatcache( true, self::dropin_path() );
 		Object_Cache::invalidate_compiled( self::dropin_path() );
 		return $ok && file_exists( self::dropin_path() );
@@ -2477,6 +2748,9 @@ final class Object_Cache_Takeover {
 				$record['label']
 			);
 		}
+		if ( 'meta' === $problem ) {
+			return self::metadata_message( $record['label'], self::metadata_check() );
+		}
 		if ( 'stale_on' === $problem ) {
 			return sprintf(
 				/* translators: %s: plugin name. */
@@ -2566,8 +2840,18 @@ final class Object_Cache_Takeover {
 	 * @return string Backup path, or '' on failure.
 	 */
 	private static function backup(): string {
-		$path = self::dropin_path();
-		$fs   = Object_Cache::filesystem();
+		return self::backup_file( self::dropin_path() );
+	}
+
+	/**
+	 * Keep a copy of a drop-in in uploads/xspeed-backups/ that the web server
+	 * never shows. Also used by a plain Enable over a foreign drop-in.
+	 *
+	 * @param string $path The drop-in to copy.
+	 * @return string The copy's path, '' when none was written.
+	 */
+	public static function backup_file( string $path ): string {
+		$fs = Object_Cache::filesystem();
 		if ( ! $fs || '' === $path ) {
 			return '';
 		}
@@ -2577,11 +2861,36 @@ final class Object_Cache_Takeover {
 			return '';
 		}
 		$source = is_link( $path ) ? (string) realpath( $path ) : $path;
-		$target = $dir . '/object-cache.foreign-' . gmdate( 'Ymd-His' ) . '.php.bak';
-		if ( '' === $source || ! $fs->copy( $source, $target, true, FS_CHMOD_FILE ) ) {
+		$bytes  = '' === $source ? false : @file_get_contents( $source ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents, WordPress.PHP.NoSilencedErrors.Discouraged -- a local file; an unreadable one means no backup, reported by the caller.
+		if ( ! is_string( $bytes ) ) {
+			return '';
+		}
+		// Host drop-ins often carry Redis credentials, and uploads is public:
+		// a .php.bak was served as plain text (#1071). The copy is a .php file
+		// that exits before its first byte, under a name nobody can guess,
+		// in a folder with no listing. copy_backup() strips the guard.
+		if ( ! $fs->exists( $dir . '/index.php' ) ) {
+			$fs->put_contents( $dir . '/index.php', "<?php\n// Silence is golden.\n", FS_CHMOD_FILE );
+		}
+		$target = $dir . '/object-cache.foreign-' . gmdate( 'Ymd-His' ) . '-' . wp_generate_password( 12, false, false ) . '.php';
+		if ( ! $fs->put_contents( $target, self::BACKUP_GUARD . $bytes, FS_CHMOD_FILE ) ) {
 			return '';
 		}
 		return $target;
+	}
+
+	/** First line of a backup, so a request for the file runs nothing and shows nothing. */
+	private const BACKUP_GUARD = "<?php exit; ?>\n";
+
+	/**
+	 * The drop-in a backup holds: without the guard, or as it is for a
+	 * .php.bak written before the guard.
+	 *
+	 * @param string $bytes Backup file contents.
+	 * @return string
+	 */
+	private static function backup_bytes( string $bytes ): string {
+		return 0 === strpos( $bytes, self::BACKUP_GUARD ) ? (string) substr( $bytes, strlen( self::BACKUP_GUARD ) ) : $bytes;
 	}
 
 	/**

@@ -49,6 +49,10 @@ final class Cli_Shim {
 	 * the real one isn't present (i.e. we're not under actual wp-cli).
 	 */
 	private static function ensure_class(): void {
+		// Commands print lists with \WP_CLI\Utils\format_items(), which a
+		// web request lacks even when a \WP_CLI class is present (#1077).
+		// The file defines only what is missing, so real WP-CLI keeps its own.
+		require_once __DIR__ . '/wp-cli-shim-utils.php';
 		if ( class_exists( '\\WP_CLI', false ) ) {
 			return;
 		}

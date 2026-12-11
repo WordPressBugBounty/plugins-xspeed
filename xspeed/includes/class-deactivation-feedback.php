@@ -223,7 +223,7 @@ class Deactivation_Feedback {
 					</form>
 
 					<p class="xspeed-deactivate__privacy">
-						<?php esc_html_e( 'Your response is sent to WPDeveloper along with your site URL and plugin version. Choose “Skip & Deactivate” to leave without sharing anything.', 'xspeed' ); ?>
+						<?php esc_html_e( 'Your response is sent to WPDeveloper along with your site URL, plugin version and which plugin installed xSpeed. Choose “Skip & Deactivate” to leave without sharing anything.', 'xspeed' ); ?>
 					</p>
 				</div>
 

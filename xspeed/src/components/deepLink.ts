@@ -7,7 +7,7 @@
  * there is one, the recommended value:
  *
  *   #cache                                  panel only
- *   #health/pagespeed                       panel + tab
+ *   #health/visitors                        panel + tab
  *   #cache?focus=cache:cache_expiry          panel + scroll/blink that field
  *   #cache?focus=cache:cache_expiry&suggest=24
  *                                           …and offer that value

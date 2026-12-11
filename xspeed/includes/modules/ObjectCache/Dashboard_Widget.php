@@ -22,11 +22,6 @@ final class Dashboard_Widget {
 	/** Hours the chart covers. */
 	public const HOURS = 6;
 
-	public static function boot(): void {
-		add_action( 'wp_dashboard_setup', array( __CLASS__, 'register' ) );
-		add_action( 'wp_network_dashboard_setup', array( __CLASS__, 'register' ) );
-	}
-
 	/**
 	 * Shown to admins while our drop-in is installed, unless
 	 * XSPEED_OC_DISABLE_WIDGET is true or the filter says no.

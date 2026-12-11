@@ -226,9 +226,9 @@ final class GzipModule extends Module {
 		if ( $old_gzip !== $new_gzip ) {
 			LegacyGzip::apply( $new_gzip );
 			// Settings just changed — current "probe says active" answer
-			// is stale. Drop the transient so the next dashboard load
-			// re-checks the live response.
-			delete_transient( 'xspeed_gzip_active' );
+			// is stale. Drop it so the next dashboard load re-checks the
+			// live response.
+			\XSpeed\Durable_Memo::delete( 'gzip_active' );
 		}
 	}
 

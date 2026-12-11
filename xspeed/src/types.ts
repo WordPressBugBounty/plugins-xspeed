@@ -564,6 +564,12 @@ export interface ModuleDescriptor {
    */
   status_label?: string | null;
   /**
+   * A module that is switched on but cannot do its work right now, in a few
+   * words ("Not reachable"). Shown as a warning in place of "Off", and
+   * counted as on: the admin turned it on. `active` stays false. (#1071)
+   */
+  fault?: string | null;
+  /**
    * A sold-separately add-on's own answer to "is there still something to
    * buy?" Read before `status_label` when present, so the add-on can label a
    * setup step ("Setting up") without the sidebar offering it again.

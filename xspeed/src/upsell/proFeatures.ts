@@ -172,12 +172,6 @@ export const PRO_FEATURES: Record<string, ProFeature> = {
     title: 'Real-User Monitoring',
     body: 'See actual LCP / CLS / INP from your visitors’ browsers, not synthetic Lighthouse. Per-URL percentiles.',
   },
-  pagespeed: {
-    id: 'pagespeed',
-    icon: 'Gauge',
-    title: 'PageSpeed Insights, in-dashboard',
-    body: 'Run Google PSI on any URL without leaving xSpeed. Scores + Core Web Vitals + cached for 24h.',
-  },
   recommendations: {
     id: 'recommendations',
     icon: 'Lightbulb',

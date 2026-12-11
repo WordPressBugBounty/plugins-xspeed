@@ -198,9 +198,13 @@ final class Cloudflare {
 	private static function request( array $opts, string $method, string $path, ?array $payload = null ): array {
 		$headers = self::build_headers( $opts );
 		$args    = array(
-			'method'  => $method,
-			'headers' => $headers,
-			'timeout' => 12,
+			'method'      => $method,
+			'headers'     => $headers,
+			'timeout'     => 12,
+			// The API token or Global API Key rides in a header, and WordPress
+			// re-sends headers to wherever a redirect points. The Cloudflare API
+			// never answers with a 3xx, so one is a failure, not a hop. (#714)
+			'redirection' => 0,
 		);
 		if ( null !== $payload ) {
 			$args['body'] = wp_json_encode( $payload );
@@ -212,6 +216,11 @@ final class Cloudflare {
 			return self::fail( 0, $response->get_error_message() );
 		}
 		$status = (int) wp_remote_retrieve_response_code( $response );
+		// Refused before the body is read: a redirect carrying a
+		// success-shaped body is still a failed call. (#714)
+		if ( $status >= 300 && $status < 400 ) {
+			return self::fail( $status, 'Cloudflare answered with a redirect, which is not followed.' );
+		}
 		$body   = wp_remote_retrieve_body( $response );
 		$decoded = is_string( $body ) ? json_decode( $body, true ) : null;
 		if ( ! is_array( $decoded ) ) {

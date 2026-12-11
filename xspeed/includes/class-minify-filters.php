@@ -1305,6 +1305,14 @@ final class Minify_Filters {
 		if ( ! $on_floor ) {
 			return false;
 		}
+		// A signed compatibility exclusion keeps the banner eager the same
+		// way the site's own exclusion list does: it is published because
+		// deferring that banner broke sites (#1048).
+		foreach ( Compat_Rules::js_exclusions() as $needle ) {
+			if ( self::floor_matches( $needle, $handle, $src ) ) {
+				return false;
+			}
+		}
 		$excluded = is_array( $opts['defer_js_excluded'] ?? null ) ? $opts['defer_js_excluded'] : array();
 		foreach ( $excluded as $needle ) {
 			if ( self::target_matches( (string) $needle, $handle, $src ) ) {
@@ -3232,6 +3240,17 @@ final class Minify_Filters {
 				return true;
 			}
 		}
+		// Exclusions from the signed compatibility rules file, when the site
+		// downloads it (#1048). They only add protection: nothing here can
+		// lift the floor above. Matched like a floor token, so a token that
+		// names a plugin does not catch every script on that plugin's own
+		// website. No delay target lifts them; a site that wants one of these
+		// scripts delayed turns the download off.
+		foreach ( Compat_Rules::js_exclusions() as $needle ) {
+			if ( self::floor_matches( $needle, $handle, $src ) ) {
+				return true;
+			}
+		}
 		$opts     = self::opts();
 		$excluded = is_array( $opts['defer_js_excluded'] ?? null ) ? $opts['defer_js_excluded'] : array();
 		if ( empty( $excluded ) ) {
@@ -3701,6 +3720,7 @@ final class Minify_Filters {
 		self::$async_skip              = array( 'reason' => '', 'handle' => '' );
 		self::$has_critical_css        = null;
 		self::$exclusion_floor         = null;
+		Compat_Rules::reset();
 		self::$inline_bound_handles    = null;
 		self::$needed_by_excluded             = null;
 		self::$needed_by_defer_excluded       = null;

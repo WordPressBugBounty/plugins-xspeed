@@ -370,13 +370,23 @@ final class Affected_Pages {
 		$was_public     = $before instanceof \WP_Post && self::is_public( $before );
 		$status_changed = self::is_public( $post ) !== $was_public;
 		$date_changed   = $before instanceof \WP_Post && (string) ( $before->post_date ?? '' ) !== (string) ( $post->post_date ?? '' );
+		// A post that changed type is matched on the type it had as well.
+		$types = array( (string) $post->post_type );
+		if ( $before instanceof \WP_Post ) {
+			$types[] = (string) $before->post_type;
+		}
 
 		foreach ( $specs as $spec ) {
+			// A list known to show only some types (a store's product lists)
+			// cannot change when a post of another type does. (#877)
+			if ( isset( $spec['types'] ) && array() === array_intersect( $types, (array) $spec['types'] ) ) {
+				continue;
+			}
 			if ( 'any' === $spec['kind'] ) {
 				return true;
 			}
 			if ( 'unknown' === $spec['kind'] ) {
-				if ( self::unknown_list_may_show( $post, $before ) ) {
+				if ( isset( $spec['types'] ) || self::unknown_list_may_show( $post, $before ) ) {
 					return true;
 				}
 				continue;
@@ -411,12 +421,7 @@ final class Affected_Pages {
 				}
 				continue;
 			}
-			// 'recent': the newest N of a type, or of `any` type. A post that
-			// changed type is matched on the type it had as well.
-			$types = array( (string) $post->post_type );
-			if ( $before instanceof \WP_Post ) {
-				$types[] = (string) $before->post_type;
-			}
+			// 'recent': the newest N of a type, or of `any` type.
 			if ( 'any' !== $spec['type'] && ! in_array( $spec['type'], $types, true ) ) {
 				continue;
 			}
@@ -619,6 +624,7 @@ final class Affected_Pages {
 		self::$old_terms_by_taxonomy = array();
 		self::$post_list_specs       = null;
 		self::$static_widget_bases   = null;
+		self::$list_types_by_prefix  = null;
 		self::$theme_blocks          = null;
 		self::$site_lists_comments   = null;
 		self::$sticky_changed        = array();
@@ -1179,6 +1185,82 @@ final class Affected_Pages {
 	}
 
 	/** Per-request answer of static_widget_bases(). @var string[]|null */
+
+	/**
+	 * Plugin widgets and blocks that list only some post types, keyed by
+	 * name prefix.
+	 *
+	 * @return array<string,string[]>
+	 */
+	private static function list_post_types_by_prefix(): array {
+		if ( null !== self::$list_types_by_prefix ) {
+			return self::$list_types_by_prefix;
+		}
+		/**
+		 * Filter: xspeed_list_post_types_by_prefix
+		 *
+		 * Plugin widget id bases and block names, by prefix, whose lists
+		 * show only the given post types and run through WP_Query. A save
+		 * of any other type ignores them; a save of one of these types is
+		 * judged from the lists recorded at render. Without the prefix, an
+		 * unknown widget or block makes every custom post type save clear
+		 * the whole site.
+		 *
+		 * @param array<string,string[]> $map Prefix => post types.
+		 */
+		$map = (array) apply_filters(
+			'xspeed_list_post_types_by_prefix',
+			array(
+				'woocommerce/' => array( 'product', 'product_variation' ),
+				'woocommerce_' => array( 'product', 'product_variation' ),
+			)
+		);
+		$out = array();
+		foreach ( $map as $prefix => $types ) {
+			$types = array_values( array_filter( array_map( 'strval', (array) $types ) ) );
+			if ( is_string( $prefix ) && '' !== $prefix && array() !== $types ) {
+				$out[ $prefix ] = $types;
+			}
+		}
+		self::$list_types_by_prefix = $out;
+		return $out;
+	}
+
+	/** Per-request answer of list_post_types_by_prefix(). @var array<string,string[]>|null */
+	private static $list_types_by_prefix = null;
+
+	/** Store widgets and blocks that show product counts by category or tag. */
+	private const PRODUCT_TERM_LISTS = array( 'woocommerce_product_categories', 'woocommerce_product_tag_cloud', 'woocommerce/product-categories' );
+
+	/**
+	 * The spec for a plugin widget or block whose post types are known.
+	 *
+	 * WooCommerce's templates carry dozens of blocks (prices, notices,
+	 * breadcrumbs, product collections), and each counted as a list of
+	 * anything, so every custom post type save on a store cleared the whole
+	 * site (#877). Their lists show products only, and they draw them with
+	 * WP_Query, which Listing_Pages records at render with the pages that
+	 * show them. A category list shows counts, which a product moving
+	 * between terms changes on every page that draws it.
+	 *
+	 * @param string $name Widget id base or block name.
+	 * @return array|null|false The spec, null for none, false when the
+	 *                          name's post types are not known.
+	 */
+	private static function typed_list_spec( string $name ) {
+		foreach ( self::list_post_types_by_prefix() as $prefix => $types ) {
+			if ( 0 !== strpos( $name, $prefix ) ) {
+				continue;
+			}
+			if ( in_array( $name, self::PRODUCT_TERM_LISTS, true ) ) {
+				return array( 'kind' => 'terms', 'types' => $types );
+			}
+			// Without the record the pages showing the list are unknown.
+			return Listing_Pages::enabled() ? null : array( 'kind' => 'unknown', 'types' => $types );
+		}
+		return false;
+	}
+
 	private static $static_widget_bases = null;
 
 	/**
@@ -1228,6 +1310,14 @@ final class Affected_Pages {
 			} elseif ( 0 === strpos( $widget_id, 'categories-' ) || 0 === strpos( $widget_id, 'tag_cloud-' ) ) {
 				$specs[] = array( 'kind' => 'terms' );
 			} elseif ( ! in_array( (string) preg_replace( '/-\d+$/', '', $widget_id ), $static, true ) ) {
+				$base  = (string) preg_replace( '/-\d+$/', '', $widget_id );
+				$typed = self::typed_list_spec( $base );
+				if ( false !== $typed ) {
+					if ( null !== $typed ) {
+						$specs[] = $typed;
+					}
+					continue;
+				}
 				// A widget we can't read may list posts with its own SQL, which
 				// no recorded list sees. Events Manager's shows upcoming events
 				// on every page, and a new event cleared none of them. (#759)
@@ -1345,12 +1435,15 @@ final class Affected_Pages {
 		// events list, say), in a widget area or a template part. (#759)
 		if ( 'core/legacy-widget' === $name ) {
 			$base = (string) ( $attrs['idBase'] ?? '' );
-			return '' !== $base && ! in_array( $base, self::static_widget_bases(), true ) && ! in_array( $base, array( 'recent-posts', 'archives', 'calendar', 'pages', 'categories', 'tag_cloud' ), true )
-				? array( 'kind' => 'unknown' )
-				: null;
+			if ( '' === $base || in_array( $base, self::static_widget_bases(), true ) || in_array( $base, array( 'recent-posts', 'archives', 'calendar', 'pages', 'categories', 'tag_cloud' ), true ) ) {
+				return null;
+			}
+			$typed = self::typed_list_spec( $base );
+			return false !== $typed ? $typed : array( 'kind' => 'unknown' );
 		}
 		if ( '' !== $name && 0 !== strpos( $name, 'core/' ) && ! in_array( $name, self::static_widget_bases(), true ) ) {
-			return array( 'kind' => 'unknown' );
+			$typed = self::typed_list_spec( $name );
+			return false !== $typed ? $typed : array( 'kind' => 'unknown' );
 		}
 
 		return null;

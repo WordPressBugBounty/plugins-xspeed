@@ -69,14 +69,6 @@ export const PRO_MODULE_MANIFEST: ProModuleManifestEntry[] = [
     soldSeparately: true,
   },
   {
-    slug: 'pagespeed',
-    label: 'PageSpeed',
-    icon: 'Gauge',
-    description: 'Run Google PageSpeed Insights audits without leaving the dashboard. Scores + CWV cached 24h.',
-    teaser: 'pagespeed',
-    embedded: true,
-  },
-  {
     slug: 'recommendations',
     label: 'Recommendations',
     icon: 'Lightbulb',

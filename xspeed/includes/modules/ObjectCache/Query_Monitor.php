@@ -23,8 +23,12 @@ final class Query_Monitor {
 		 * modules boot at 20, so by now the filter has already run. Add the
 		 * collector straight to its registry instead; the filter is kept for
 		 * a Query Monitor that collects later.
+		 *
+		 * The registry is asked without autoloading: Query Monitor has loaded
+		 * it by then if it is active, and asking every other plugin's
+		 * autoloader for it cost each page view a few dozen lookups. (#1159)
 		 */
-		if ( did_action( 'plugins_loaded' ) && class_exists( '\QM_Collectors' ) && method_exists( '\QM_Collectors', 'add' ) && class_exists( '\QM_Collector' ) ) {
+		if ( did_action( 'plugins_loaded' ) && class_exists( '\QM_Collectors', false ) && method_exists( '\QM_Collectors', 'add' ) && class_exists( '\QM_Collector' ) ) {
 			if ( null !== Insights::cache() && null === \QM_Collectors::get( self::ID ) ) {
 				\QM_Collectors::add( new Qm_Collector() );
 			}

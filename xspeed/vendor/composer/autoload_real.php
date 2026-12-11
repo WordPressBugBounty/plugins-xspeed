@@ -31,6 +31,7 @@ class ComposerAutoloaderInitdf04e86b4edc700a2afcbe671d8a7d20
         require __DIR__ . '/autoload_static.php';
         call_user_func(\Composer\Autoload\ComposerStaticInitdf04e86b4edc700a2afcbe671d8a7d20::getInitializer($loader));
 
+        $loader->setClassMapAuthoritative(true);
         $loader->register(true);
 
         return $loader;

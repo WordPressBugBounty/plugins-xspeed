@@ -2,9 +2,9 @@
 /**
  * Plugin Name: xSpeed Cache
  * Description: Minimal, ultra-fast caching plugin for WordPress.
- * Version: 1.5.1
+ * Version: 1.5.2
  * Requires at least: 6.0
- * Tested up to: 7.1
+ * Tested up to: 7.2
  * Requires PHP: 7.4
  * Author: WPDeveloper
  * Author URI: https://wpdeveloper.com
@@ -20,7 +20,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'XSPEED_VERSION', '1.5.1' );
+define( 'XSPEED_VERSION', '1.5.2' );
 define( 'XSPEED_FILE', __FILE__ );
 define( 'XSPEED_DIR', plugin_dir_path( __FILE__ ) );
 define( 'XSPEED_URL', plugin_dir_url( __FILE__ ) );
@@ -127,6 +127,34 @@ if ( ! function_exists( 'xspeed_log_autoload_miss' ) ) {
 	}
 }
 
+if ( ! function_exists( 'xspeed_class_file' ) ) {
+	/**
+	 * The file the autoloader below loads $class from, or null for a class
+	 * outside the XSpeed namespace.
+	 *
+	 * @param string $class Fully qualified class name, without a leading
+	 *                      backslash.
+	 * @return string|null
+	 */
+	function xspeed_class_file( $class ) {
+		if ( strpos( $class, 'XSpeed\\' ) !== 0 ) {
+			return null;
+		}
+		// substr, not str_replace — str_replace strips EVERY occurrence of
+		// the prefix, so a class whose sub-namespace repeats it resolves to
+		// the wrong path instead of missing outright.
+		$relative = substr( $class, strlen( 'XSpeed\\' ) );
+		// Module classes are composer PSR-4 (XSpeed\Modules\Cache\CacheModule
+		// → includes/modules/Cache/CacheModule.php); the rest follow the
+		// class-<kebab>.php layout.
+		if ( strpos( $relative, 'Modules\\' ) === 0 ) {
+			return XSPEED_DIR . 'includes/modules/'
+				. str_replace( '\\', '/', substr( $relative, strlen( 'Modules\\' ) ) ) . '.php';
+		}
+		return XSPEED_DIR . 'includes/class-' . strtolower( str_replace( '_', '-', $relative ) ) . '.php';
+	}
+}
+
 spl_autoload_register(
 	function ( $class ) {
 		if ( strpos( $class, 'XSpeed\\' ) !== 0 ) {
@@ -149,11 +177,18 @@ spl_autoload_register(
 		 * naming — a quarantined includes/modules/Cache/CacheModule.php
 		 * otherwise reproduces the original incident exactly, with a bare
 		 * class name and no path.
+		 *
+		 * Release builds make composer's class map authoritative (#1159), so
+		 * composer no longer runs the PSR-4 lookup itself. A module file the
+		 * map does not list (one added by a half-applied update) is loaded
+		 * here instead, from the same path that lookup would have used.
 		 */
 		if ( strpos( $relative, 'Modules\\' ) === 0 ) {
 			$module_file = XSPEED_DIR . 'includes/modules/'
 				. str_replace( '\\', '/', substr( $relative, strlen( 'Modules\\' ) ) ) . '.php';
-			if ( ! file_exists( $module_file ) ) {
+			if ( file_exists( $module_file ) ) {
+				require_once $module_file;
+			} else {
 				xspeed_log_autoload_miss( $class, $module_file );
 				if ( class_exists( '\\XSpeed\\Plugin', false ) && method_exists( '\\XSpeed\\Plugin', 'files_changed_under_us' ) ) {
 					\XSpeed\Plugin::files_changed_under_us();
@@ -259,17 +294,39 @@ register_deactivation_hook( __FILE__, array( 'XSpeed\\Plugin', 'deactivate' ) );
  */
 function xspeed_missing_core_classes() {
 	$missing = array();
-	foreach ( array( 'Plugin', 'Cache', 'Cache_GC', 'Settings', 'Settings_Manager', 'Module_Registry' ) as $name ) {
-		if ( ! class_exists( '\\XSpeed\\' . $name ) ) {
+	/*
+	 * The *_Ops halves split out of the core classes (#1180) belong here
+	 * too: admin requests, REST calls and WP-CLI reach them through the core
+	 * class, so a missing Ops file takes down all of wp-admin just as a
+	 * missing core file does. The check is an is_file() through the class
+	 * map, so a page view still loads no Ops file.
+	 */
+	// Upgrade_Guard is in the list so a lone missing copy of it (a partial
+	// upload, a quarantined file) gets this notice. Plugin::init() stood down
+	// on it silently and dropped the plugin's compiled files on every
+	// request (#1128). After a rollback the check below still finds the
+	// version on disk changed and has the files compiled again (R10).
+	$core = array(
+		'Plugin',
+		'Cache',
+		'Cache_Ops',
+		'Cache_GC',
+		'Settings',
+		'Settings_Manager',
+		'Module_Registry',
+		'Upgrade_Guard',
+	);
+	foreach ( $core as $name ) {
+		if ( ! xspeed_class_file_present( 'XSpeed\\' . $name ) ) {
 			$missing[] = 'XSpeed\\' . $name;
 		}
 	}
 
 	/*
-	 * Module classes matter just as much: register_free_modules() does an
-	 * unconditional `new` on every one, from this same `plugins_loaded`
-	 * hook, so a single missing file under includes/modules/ fatals every
-	 * request exactly like a missing engine class does.
+	 * Module classes matter just as much: the registry builds each one the
+	 * first time it is asked for, so a single missing file under
+	 * includes/modules/ fatals a request exactly like a missing engine class
+	 * does.
 	 *
 	 * Plugin::FREE_MODULES is the list register_free_modules() walks, so a
 	 * module added or removed there cannot leave this check out of date. It
@@ -277,15 +334,46 @@ function xspeed_missing_core_classes() {
 	 * calls, a 44 KB read and a regex on every request (#1028). Without
 	 * class-plugin.php there is no list, as there was no file to read.
 	 */
-	if ( class_exists( '\\XSpeed\\Plugin' ) ) {
+	if ( xspeed_class_file_present( 'XSpeed\\Plugin' ) ) {
 		foreach ( \XSpeed\Plugin::FREE_MODULES as $class ) {
-			if ( ! class_exists( $class ) ) {
+			if ( ! xspeed_class_file_present( $class ) ) {
 				$missing[] = ltrim( $class, '\\' );
 			}
 		}
 	}
 
+	/*
+	 * Durable_Memo (#1187) is reached from Gzip, Browser_Cache and the page
+	 * cache detector on admin requests, so a missing file fatals wp-admin
+	 * like a missing core class. is_file(), not class_exists(), so a page
+	 * view does not load the class just to check for it.
+	 */
+	if ( ! class_exists( '\\XSpeed\\Durable_Memo', false ) && ! is_file( XSPEED_DIR . 'includes/class-durable-memo.php' ) ) {
+		$missing[] = 'XSpeed\\Durable_Memo';
+	}
+
 	return $missing;
+}
+
+/**
+ * Whether the file that declares $class is on disk, without loading it.
+ *
+ * class_exists() loaded every module class and the 600 KB cache engine on
+ * every request, a page view included, just to check them; with a full
+ * opcache that code was compiled again on each request (#1180). Checking
+ * the file the autoloader below would load finds the same missing files
+ * without compiling them.
+ *
+ * @param string $class Fully qualified class name.
+ * @return bool
+ */
+function xspeed_class_file_present( $class ) {
+	$class = ltrim( $class, '\\' );
+	if ( class_exists( $class, false ) ) {
+		return true;
+	}
+	$file = xspeed_class_file( $class );
+	return null === $file ? class_exists( $class ) : is_file( $file );
 }
 
 add_action(

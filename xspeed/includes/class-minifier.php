@@ -56,22 +56,24 @@ class Minifier {
 			return;
 		}
 
+		// Settings now live in the per-module option (xspeed_module_minify),
+		// owned by XSpeed\Modules\Minify\MinifyModule. We read through
+		// Settings_Manager so schema-validated values are returned even
+		// if the option was hand-edited.
+		// Every hook below needs one of these on. MinifyModule lists them
+		// in PLAIN_FIELDS. Asked before the builder check below, which asks
+		// the page builders themselves (Elementor loads the page's document
+		// for it): with every option off there is nothing to skip. (#1159)
+		if ( Settings_Manager::plain_fields_empty( 'minify', array_keys( \XSpeed\Modules\Minify\MinifyModule::PLAIN_FIELDS ) ) ) {
+			return;
+		}
+
 		// A page-builder editing screen is a front-end URL, so none of the
 		// guards above catch it. Optimizing it breaks the editor outright --
 		// Combine JS reorders the builder's own dependency graph and the
 		// toolbar never renders. There is no speed to win on a logged-in,
 		// uncacheable editing request anyway. (#281)
 		if ( Builder_Editor::is_active() ) {
-			return;
-		}
-
-		// Settings now live in the per-module option (xspeed_module_minify),
-		// owned by XSpeed\Modules\Minify\MinifyModule. We read through
-		// Settings_Manager so schema-validated values are returned even
-		// if the option was hand-edited.
-		// Every hook below needs one of these on. MinifyModule lists them
-		// in PLAIN_FIELDS.
-		if ( Settings_Manager::plain_fields_empty( 'minify', array_keys( \XSpeed\Modules\Minify\MinifyModule::PLAIN_FIELDS ) ) ) {
 			return;
 		}
 		$opts = Settings_Manager::get( 'minify' );
@@ -569,6 +571,9 @@ class Minifier {
 		if ( null === $key ) {
 			return $src;
 		}
+		if ( 'css' === $type ) {
+			self::$css_sources[ $key . '.css' ] = $path;
+		}
 
 		// A purge can leave this file behind a dropped manifest. Its mtime is
 		// all Cache_GC has to go on once no local page references it.
@@ -601,11 +606,46 @@ class Minifier {
 	 */
 	private static $swap_font_display = null;
 
+	/**
+	 * Source path of each stylesheet minified in this request, by the name of
+	 * its min/ file.
+	 *
+	 * @var array<string,string>
+	 */
+	private static $css_sources = array();
+
 	/** Forget the per-request answers. Tests only. */
 	public static function reset_request_state(): void {
 		self::$writable          = null;
 		self::$builds            = 0;
 		self::$swap_font_display = null;
+		self::$css_sources       = array();
+	}
+
+	/**
+	 * The sheet a min/ file in this request was built from, or null.
+	 *
+	 * The min/ name is a content hash, so it hides the source's path. CSS
+	 * combining needs that path to keep a builder's per-post sheet out of the
+	 * bundle; without it, minification put every post's sheet back in and each
+	 * post got a bundle of its own again (#741).
+	 *
+	 * @param string $path Absolute path of a stylesheet linked from the page.
+	 */
+	public static function css_source( string $path ): ?string {
+		$name = basename( $path );
+		if ( ! isset( self::$css_sources[ $name ] ) ) {
+			return null;
+		}
+		$dir = dirname( $path );
+		$min = self::min_dir();
+		if ( $dir !== $min ) {
+			$real = realpath( $dir );
+			if ( false === $real || realpath( $min ) !== $real ) {
+				return null;
+			}
+		}
+		return self::$css_sources[ $name ];
 	}
 
 	/**
